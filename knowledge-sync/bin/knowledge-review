@@ -28,6 +28,9 @@ fi
 cmd="$1"
 shift
 
+diff_file=""
+trap '[ -z "$diff_file" ] || rm -f "$diff_file" "$diff_file.err"' EXIT
+
 cd "$repo" 2>/dev/null || die 2 "cannot enter $repo"
 
 fm() { # fm FILE KEY -> frontmatter value
@@ -150,7 +153,7 @@ cmd_facts() {
 
 cmd_approve() {
   [ "$#" -eq 1 ] || die 2 "usage: approve ID"
-  local id="$1" f target diff="" pre
+  local id="$1" f target pre diff=""
   sync_first
   f="$(find_proposal "$id")"
   pre="$(git rev-parse HEAD)"
@@ -163,6 +166,7 @@ cmd_approve() {
     git add "$dec"
   else
     diff="$(mktemp)"
+    diff_file="$diff"
     awk '
       $0 == "## Change" { on = 1; next }
       on && /^## / { exit }
@@ -170,31 +174,32 @@ cmd_approve() {
       on && inblock && /^```/ { exit }
       on && inblock { print }
     ' "$f" >"$diff"
-    local bad
-    bad="$(awk -v t="$target" '
-      /^(---|\+\+\+) / {
-        p = $2
-        if (p == "/dev/null") next
-        sub(/^[ab]\//, "", p)
-        if (p != t) print p
-      }' "$diff" | head -1)"
+    local bad="" path n=0
+    # Paths come from git itself, with the same -p1 the apply uses.
+    while IFS= read -r -d '' path; do
+      path="${path#*$'\t'*$'\t'}"
+      n=$((n + 1))
+      [ "$path" = "$target" ] || bad="$path"
+    done < <(git apply --numstat -z -p1 "$diff" 2>/dev/null || true)
+    if grep -Eq '^(rename|copy) (from|to) |^GIT binary patch|^Binary files ' "$diff"; then
+      bad="rename, copy or binary section"
+    fi
+    if [ "$n" -eq 0 ] && [ -z "$bad" ]; then
+      bad="no file"
+    fi
     if [ -n "$bad" ]; then
-      rm -f "$diff"
       die 1 "diff touches $bad, not the target $target; refusing, nothing changed"
     fi
-    if [ ! -s "$diff" ] || ! git apply --check "$diff" 2>"$diff.err"; then
+    if [ ! -s "$diff" ] || ! git apply --check -p1 "$diff" 2>"$diff.err"; then
       printf 'knowledge-review: diff does not apply to the current tree (stale?); nothing changed\n' >&2
       cat "$diff.err" >&2 2>/dev/null || true
-      rm -f "$diff" "$diff.err"
       exit 1
     fi
-    git apply --index "$diff"
-    rm -f "$diff.err"
+    git apply --index -p1 "$diff"
     git rm -q "$f"
   fi
   owner_commit "Approve $id"
-  push_or_reset "$id" "$pre" "$diff"
-  [ -z "$diff" ] || rm -f "$diff"
+  push_or_reset "$id" "$pre" "$diff_file"
   printf 'Approved %s\n' "$id"
 }
 

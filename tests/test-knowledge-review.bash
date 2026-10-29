@@ -176,6 +176,38 @@ approve_refuses_diff_outside_target() {
   check "${FUNCNAME[0]} nothing pushed" test "$(git -C "$server" rev-parse main)" = "$before"
 }
 
+# bypass ID BODY: a proposal on agents/AGENTS.md whose diff block is BODY
+bypass_case() {
+  local name="$1" body="$2" id="20261029-m1-b$1" before
+  {
+    printf -- '---\nkind: proposal\nid: %s\ntarget: agents/AGENTS.md\nmachine: m1\ndate: 2026-10-29\nsession: s\nonboarding: true\ncases: []\n---\n' "$id"
+    printf '## Change\n```diff\n%s\n```\n## Failure\nf\n' "$body"
+  } >"$A/knowledge/inbox/$id.md"
+  echo other >"$A/other.md"
+  echo bin >"$A/blob.bin"
+  git -C "$A" add -A; git -C "$A" commit -q -m "bypass $name"
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  before="$(git -C "$server" rev-parse main)"
+  run approve "$id"
+  check "bypass_$name exit 1" test "$code" -eq 1
+  check "bypass_$name tree clean" test -z "$(git -C "$A" status --porcelain)"
+  check "bypass_$name other.md intact" test -f "$A/other.md"
+  check "bypass_$name nothing pushed" test "$(git -C "$server" rev-parse main)" = "$before"
+  check "bypass_$name inbox stays" test -f "$A/knowledge/inbox/$id.md"
+}
+approve_refuses_bypasses() {
+  fresh
+  bypass_case rename $'diff --git a/other.md b/moved.md\nsimilarity index 100%\nrename from other.md\nrename to moved.md'
+  fresh
+  bypass_case mode $'diff --git a/other.md b/other.md\nold mode 100644\nnew mode 100755'
+  fresh
+  bypass_case unprefixed $'--- agents/AGENTS.md\n+++ agents/AGENTS.md\n@@ -1 +1 @@\n-old line\n+x'
+  fresh
+  bypass_case copy $'diff --git a/other.md b/copied.md\nsimilarity index 100%\ncopy from other.md\ncopy to copied.md'
+  fresh
+  bypass_case binary $'diff --git a/blob.bin b/blob.bin\nindex 1111111..2222222 100644\nGIT binary patch\nliteral 0\nHcmV?d00001\n'
+}
+
 diff_shown_before_touch_prompt() {
   run approve 20261029-m1-good
   check "${FUNCNAME[0]} diff then prompt" bash -c '
@@ -195,6 +227,7 @@ for fn in list_json_fields facts_since_filters_by_date approve_applies_diff_and_
   approve_requires_owner_role unknown_id_exit_2 commit_identity_is_ntwest approve_refuses_diff_outside_target diff_shown_before_touch_prompt; do
   t "$fn"
 done
+approve_refuses_bypasses
 
 if [ "$failures" -ne 0 ]; then
   printf '%d failure(s)\n' "$failures"
