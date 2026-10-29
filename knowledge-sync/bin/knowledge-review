@@ -77,15 +77,25 @@ owner_push() {
     git push origin main
 }
 
-push_or_reset() { # push_or_reset ID: on failure drop the local commit
-  local id="$1" err
+owner_commit() { # owner_commit MESSAGE: commit as ntwest regardless of config or env
+  local email='7564298+ntwest@users.noreply.github.com'
+  GIT_AUTHOR_NAME=ntwest GIT_AUTHOR_EMAIL="$email" GIT_COMMITTER_NAME=ntwest GIT_COMMITTER_EMAIL="$email" \
+    git -c user.name=ntwest -c "user.email=$email" commit -q -m "$1"
+}
+
+push_or_reset() { # push_or_reset ID PRE_HEAD [DIFF_FILE]: on failure drop the local commit
+  local id="$1" pre="$2" diff="${3-}" err
   err="$(mktemp)"
+  if [ -n "$diff" ]; then
+    printf 'Diff to be pushed under the owner key:\n' >&2
+    cat "$diff" >&2
+  fi
   printf 'Touch your YubiKey to approve %s\n' "$id" >&2
   if owner_push 2>"$err"; then
     rm -f "$err"
     return 0
   fi
-  git reset -q --hard origin/main
+  git reset -q --hard "$pre"
   printf 'knowledge-review: push failed, local commit dropped: %s\n' "$(tr '\n' ' ' <"$err")" >&2
   rm -f "$err"
   exit 1
@@ -140,9 +150,10 @@ cmd_facts() {
 
 cmd_approve() {
   [ "$#" -eq 1 ] || die 2 "usage: approve ID"
-  local id="$1" f target diff
+  local id="$1" f target diff="" pre
   sync_first
   f="$(find_proposal "$id")"
+  pre="$(git rev-parse HEAD)"
   target="$(fm "$f" target)"
   if [[ "$target" == skill:* ]]; then
     local dec="knowledge/decisions/$id.md"
@@ -159,6 +170,18 @@ cmd_approve() {
       on && inblock && /^```/ { exit }
       on && inblock { print }
     ' "$f" >"$diff"
+    local bad
+    bad="$(awk -v t="$target" '
+      /^(---|\+\+\+) / {
+        p = $2
+        if (p == "/dev/null") next
+        sub(/^[ab]\//, "", p)
+        if (p != t) print p
+      }' "$diff" | head -1)"
+    if [ -n "$bad" ]; then
+      rm -f "$diff"
+      die 1 "diff touches $bad, not the target $target; refusing, nothing changed"
+    fi
     if [ ! -s "$diff" ] || ! git apply --check "$diff" 2>"$diff.err"; then
       printf 'knowledge-review: diff does not apply to the current tree (stale?); nothing changed\n' >&2
       cat "$diff.err" >&2 2>/dev/null || true
@@ -166,26 +189,28 @@ cmd_approve() {
       exit 1
     fi
     git apply --index "$diff"
-    rm -f "$diff" "$diff.err"
+    rm -f "$diff.err"
     git rm -q "$f"
   fi
-  git commit -q -m "Approve $id"
-  push_or_reset "$id"
+  owner_commit "Approve $id"
+  push_or_reset "$id" "$pre" "$diff"
+  [ -z "$diff" ] || rm -f "$diff"
   printf 'Approved %s\n' "$id"
 }
 
 cmd_reject() {
   [ "$#" -ge 2 ] && [ -n "$2" ] || die 2 "usage: reject ID REASON"
-  local id="$1" reason="$2" f dest
+  local id="$1" reason="$2" f dest pre
   sync_first
   f="$(find_proposal "$id")"
+  pre="$(git rev-parse HEAD)"
   dest="knowledge/rejected/$id.md"
   mkdir -p knowledge/rejected
   git mv "$f" "$dest"
   printf '\n## Rejected\n\n%s %s\n' "$(date +%F)" "$reason" >>"$dest"
   git add "$dest"
-  git commit -q -m "Reject $id"
-  push_or_reset "$id"
+  owner_commit "Reject $id"
+  push_or_reset "$id" "$pre"
   printf 'Rejected %s\n' "$id"
 }
 

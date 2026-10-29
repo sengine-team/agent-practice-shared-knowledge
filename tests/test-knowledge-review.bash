@@ -136,15 +136,51 @@ reject_moves_with_reason() {
 }
 
 approve_requires_owner_role() {
-  local before
+  local before pre
   before="$(git -C "$server" rev-parse main)"
+  pre="$(git -C "$A" rev-parse HEAD)"
   code=0
   KNOWLEDGE_ROLE=agent "$REVIEW" --repo "$A" approve 20261029-m1-good >/dev/null 2>"$scratch/err" || code=$?
   check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
   check "${FUNCNAME[0]} server unchanged" test "$(git -C "$server" rev-parse main)" = "$before"
+  check "${FUNCNAME[0]} HEAD is pre-commit HEAD" test "$(git -C "$A" rev-parse HEAD)" = "$pre"
   check "${FUNCNAME[0]} local reset" test -f "$A/knowledge/inbox/20261029-m1-good.md"
   check "${FUNCNAME[0]} local tree clean" test -z "$(git -C "$A" status --porcelain)"
   check "${FUNCNAME[0]} AGENTS reset" grep -qx "old line" "$A/agents/AGENTS.md"
+}
+
+commit_identity_is_ntwest() {
+  git -C "$A" config user.name Other
+  git -C "$A" config user.email other@example.com
+  code=0
+  env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL \
+    "$REVIEW" --repo "$A" approve 20261029-m1-good >/dev/null 2>&1 || code=$?
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} author+committer" test "$(git -C "$server" log -1 main --format='%an <%ae> %cn <%ce>')" = "ntwest <$OWNER_EMAIL> ntwest <$OWNER_EMAIL>"
+}
+
+approve_refuses_diff_outside_target() {
+  echo other >"$A/agents/other.md"
+  git -C "$A" add -A; git -C "$A" commit -q -m other
+  proposal 20261029-m1-evil agents/AGENTS.md "x" "y" >"$A/knowledge/inbox/20261029-m1-evil.md"
+  sed -i 's#^+++ b/agents/AGENTS.md#+++ b/agents/other.md#; s#^--- a/agents/AGENTS.md#--- a/agents/other.md#; s#^-x#-other#' "$A/knowledge/inbox/20261029-m1-evil.md"
+  git -C "$A" add -A; git -C "$A" commit -q -m evil
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  local before
+  before="$(git -C "$server" rev-parse main)"
+  run approve 20261029-m1-evil
+  check "${FUNCNAME[0]} reason is path check" grep -q "not the target" "$scratch/err"
+  check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
+  check "${FUNCNAME[0]} other untouched" grep -qx other "$A/agents/other.md"
+  check "${FUNCNAME[0]} tree clean" test -z "$(git -C "$A" status --porcelain)"
+  check "${FUNCNAME[0]} nothing pushed" test "$(git -C "$server" rev-parse main)" = "$before"
+}
+
+diff_shown_before_touch_prompt() {
+  run approve 20261029-m1-good
+  check "${FUNCNAME[0]} diff then prompt" bash -c '
+    d=$(grep -n "^+new line" "$1" | head -1 | cut -d: -f1); t=$(grep -n "Touch your YubiKey" "$1" | cut -d: -f1)
+    [ -n "$d" ] && [ -n "$t" ] && [ "$d" -lt "$t" ]' _ "$scratch/err"
 }
 
 unknown_id_exit_2() {
@@ -156,7 +192,7 @@ unknown_id_exit_2() {
 
 for fn in list_json_fields facts_since_filters_by_date approve_applies_diff_and_removes_inbox \
   approve_skill_target_records_decision_only approve_stale_diff_fails_clean reject_moves_with_reason \
-  approve_requires_owner_role unknown_id_exit_2; do
+  approve_requires_owner_role unknown_id_exit_2 commit_identity_is_ntwest approve_refuses_diff_outside_target diff_shown_before_touch_prompt; do
   t "$fn"
 done
 
