@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REVIEW="$ROOT/knowledge-sync/bin/knowledge-review"
+HOOK_SRC="$ROOT/knowledge-server/hooks/pre-receive"
+LIB_SRC="$ROOT/knowledge-server/lib"
+
+failures=0
+ok() { printf 'ok   - %s\n' "$1"; }
+bad() { printf 'FAIL - %s\n' "$1"; failures=$((failures + 1)); }
+check() {
+  local description="$1"
+  shift
+  if "$@"; then ok "$description"; else bad "$description"; fi
+}
+
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+
+export HOME="$scratch/home"
+mkdir -p "$HOME"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0
+OWNER_EMAIL='7564298+ntwest@users.noreply.github.com'
+export GIT_AUTHOR_NAME=ntwest GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
+export GIT_COMMITTER_NAME=ntwest GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
+export KNOWLEDGE_ROLE=owner KNOWLEDGE_HOST=testhost KNOWLEDGE_HOSTNAME=testhost
+unset ROLLOUT_DIR KNOWLEDGE_REPO
+
+server="$scratch/server.git"
+A="$scratch/A"
+code=0
+out=""
+
+proposal() { # proposal ID TARGET [DIFF_OLD DIFF_NEW]
+  local id="$1" target="$2"
+  printf -- '---\nkind: proposal\nid: %s\ntarget: %s\nmachine: m1\ndate: 2026-10-29\nsession: s\nonboarding: true\ncases: []\n---\n' "$id" "$target"
+  printf '## Change\n```diff\n'
+  if [ "$#" -ge 4 ]; then
+    printf -- '--- a/%s\n+++ b/%s\n@@ -1 +1 @@\n-%s\n+%s\n' "$target" "$target" "$3" "$4"
+  fi
+  printf '```\n## Failure\nFirst failure line.\nSecond.\n## Cause\nc\n## Risk\nr\n## Case results\nn\n'
+}
+
+fresh() {
+  rm -rf "$server" "$A"
+  git init -q --bare -b main "$server"
+  mkdir -p "$server/hooks"
+  cp "$HOOK_SRC" "$server/hooks/pre-receive"
+  cp "$LIB_SRC"/*.sh "$server/hooks/"
+  chmod +x "$server/hooks/pre-receive"
+  git init -q -b main "$A"
+  git -C "$A" remote add origin "file://$server"
+  mkdir -p "$A/knowledge/facts" "$A/knowledge/inbox" "$A/agents/machines"
+  echo "old line" >"$A/agents/AGENTS.md"
+  proposal 20261029-m1-good agents/AGENTS.md "old line" "new line" >"$A/knowledge/inbox/20261029-m1-good.md"
+  git -C "$A" add -A
+  git -C "$A" commit -q -m seed
+  KNOWLEDGE_ROLE=owner git -C "$A" push -q -u origin main >/dev/null 2>&1
+}
+
+run() { # run ARGS... -> sets code, out
+  code=0
+  out="$("$REVIEW" --repo "$A" "$@" 2>"$scratch/err")" || code=$?
+}
+server_msgs() { git -C "$server" log main --format=%s; }
+t() { fresh; "$1"; }
+
+list_json_fields() {
+  run list --json
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} fields" bash -c '
+    jq -e ".[0] | .id==\"20261029-m1-good\" and .target==\"agents/AGENTS.md\" and .machine==\"m1\" and .date==\"2026-10-29\" and .summary==\"First failure line.\" and .path==\"knowledge/inbox/20261029-m1-good.md\"" <<<"$1" >/dev/null' _ "$out"
+}
+
+facts_since_filters_by_date() {
+  printf -- '---\nkind: fact\nmachine: m1\nchecked: 2026-10-20\n---\n\nOld fact.\n' >"$A/knowledge/facts/old.md"
+  git -C "$A" add -A
+  GIT_AUTHOR_DATE='2026-10-19T12:00:00' GIT_COMMITTER_DATE='2026-10-19T12:00:00' git -C "$A" commit -q -m old
+  printf -- '---\nkind: fact\nmachine: m2\nchecked: 2026-10-29\n---\n\nNew fact.\nmore\n' >"$A/knowledge/facts/new.md"
+  git -C "$A" add -A
+  git -C "$A" commit -q -m new
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  run facts --since 1d --json
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} only new" bash -c '
+    jq -e "length==1 and .[0].path==\"knowledge/facts/new.md\" and .[0].machine==\"m2\" and .[0].checked==\"2026-10-29\" and .[0].first_line==\"New fact.\"" <<<"$1" >/dev/null' _ "$out"
+}
+
+approve_applies_diff_and_removes_inbox() {
+  run approve 20261029-m1-good
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} diff applied" grep -qx "new line" "$A/agents/AGENTS.md"
+  check "${FUNCNAME[0]} inbox gone locally" test ! -e "$A/knowledge/inbox/20261029-m1-good.md"
+  check "${FUNCNAME[0]} server has commit" bash -c "git -C '$server' log main --format=%s | grep -qx 'Approve 20261029-m1-good'"
+  check "${FUNCNAME[0]} server inbox gone" bash -c "! git -C '$server' cat-file -e main:knowledge/inbox/20261029-m1-good.md 2>/dev/null"
+  check "${FUNCNAME[0]} yubikey prompt" grep -q 'Touch your YubiKey to approve 20261029-m1-good' "$scratch/err"
+}
+
+approve_skill_target_records_decision_only() {
+  proposal 20261029-m1-skill "skill:some/repo:SKILL.md" >"$A/knowledge/inbox/20261029-m1-skill.md"
+  git -C "$A" add -A; git -C "$A" commit -q -m skillprop
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  run approve 20261029-m1-skill
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} decision written" test -f "$A/knowledge/decisions/20261029-m1-skill.md"
+  check "${FUNCNAME[0]} AGENTS unchanged" grep -qx "old line" "$A/agents/AGENTS.md"
+  check "${FUNCNAME[0]} only decision+inbox changed" bash -c "[ \"\$(git -C '$A' diff --no-renames --name-only HEAD~1 HEAD | sort | tr '\n' ' ')\" = 'knowledge/decisions/20261029-m1-skill.md knowledge/inbox/20261029-m1-skill.md ' ]"
+  check "${FUNCNAME[0]} pushed" bash -c "git -C '$server' log main --format=%s | grep -qx 'Approve 20261029-m1-skill'"
+}
+
+approve_stale_diff_fails_clean() {
+  echo "changed upstream" >"$A/agents/AGENTS.md"
+  git -C "$A" add -A; git -C "$A" commit -q -m drift
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  local before
+  before="$(git -C "$server" rev-parse main)"
+  run approve 20261029-m1-good
+  check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
+  check "${FUNCNAME[0]} inbox stays" test -f "$A/knowledge/inbox/20261029-m1-good.md"
+  check "${FUNCNAME[0]} tree clean" test -z "$(git -C "$A" status --porcelain)"
+  check "${FUNCNAME[0]} nothing pushed" test "$(git -C "$server" rev-parse main)" = "$before"
+}
+
+reject_moves_with_reason() {
+  run reject 20261029-m1-good "not needed"
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} moved" test -f "$A/knowledge/rejected/20261029-m1-good.md"
+  check "${FUNCNAME[0]} inbox gone" test ! -e "$A/knowledge/inbox/20261029-m1-good.md"
+  check "${FUNCNAME[0]} reason appended" grep -q '^2[0-9-]* not needed$' "$A/knowledge/rejected/20261029-m1-good.md"
+  check "${FUNCNAME[0]} heading" grep -qx '## Rejected' "$A/knowledge/rejected/20261029-m1-good.md"
+  check "${FUNCNAME[0]} server has it" bash -c "git -C '$server' cat-file -e main:knowledge/rejected/20261029-m1-good.md"
+  run reject 20261029-m1-other
+  check "${FUNCNAME[0]} no reason exit 2" test "$code" -eq 2
+}
+
+approve_requires_owner_role() {
+  local before
+  before="$(git -C "$server" rev-parse main)"
+  code=0
+  KNOWLEDGE_ROLE=agent "$REVIEW" --repo "$A" approve 20261029-m1-good >/dev/null 2>"$scratch/err" || code=$?
+  check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
+  check "${FUNCNAME[0]} server unchanged" test "$(git -C "$server" rev-parse main)" = "$before"
+  check "${FUNCNAME[0]} local reset" test -f "$A/knowledge/inbox/20261029-m1-good.md"
+  check "${FUNCNAME[0]} local tree clean" test -z "$(git -C "$A" status --porcelain)"
+  check "${FUNCNAME[0]} AGENTS reset" grep -qx "old line" "$A/agents/AGENTS.md"
+}
+
+unknown_id_exit_2() {
+  run approve nope
+  check "${FUNCNAME[0]} approve" test "$code" -eq 2
+  run reject nope why
+  check "${FUNCNAME[0]} reject" test "$code" -eq 2
+}
+
+for fn in list_json_fields facts_since_filters_by_date approve_applies_diff_and_removes_inbox \
+  approve_skill_target_records_decision_only approve_stale_diff_fails_clean reject_moves_with_reason \
+  approve_requires_owner_role unknown_id_exit_2; do
+  t "$fn"
+done
+
+if [ "$failures" -ne 0 ]; then
+  printf '%d failure(s)\n' "$failures"
+  exit 1
+fi
+printf 'all passed\n'

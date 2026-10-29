@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# Review agent proposals in knowledge/inbox/ and recent facts.
+#
+# Usage: knowledge-review [--repo DIR] list [--json]
+#        knowledge-review [--repo DIR] facts --since Nd [--json]
+#        knowledge-review [--repo DIR] approve ID
+#        knowledge-review [--repo DIR] reject ID REASON
+# Exit codes: 0 done; 1 the change could not be applied or pushed (nothing changed); 2 bad use.
+# Environment: KNOWLEDGE_REPO (default repo), KNOWLEDGE_OWNER_SSH (ssh command for owner pushes).
+set -euo pipefail
+
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+
+die() { # die CODE MESSAGE
+  local c="$1"
+  shift
+  printf 'knowledge-review: %s\n' "$*" >&2
+  exit "$c"
+}
+
+repo="${KNOWLEDGE_REPO:-/mnt/work/projects/machine-configuration-common}"
+if [ "${1-}" = --repo ]; then
+  [ "$#" -ge 2 ] || die 2 "--repo needs a directory"
+  repo="$2"
+  shift 2
+fi
+[ "$#" -ge 1 ] || die 2 "usage: knowledge-review list|facts|approve|reject"
+cmd="$1"
+shift
+
+cd "$repo" 2>/dev/null || die 2 "cannot enter $repo"
+
+fm() { # fm FILE KEY -> frontmatter value
+  awk -v k="$2" '
+    NR == 1 && $0 == "---" { inside = 1; next }
+    inside && $0 == "---" { exit }
+    inside && index($0, k ": ") == 1 { print substr($0, length(k) + 3); exit }
+  ' "$1"
+}
+
+section_first_line() { # section_first_line FILE HEADING -> first non-empty line
+  awk -v h="## $2" '
+    $0 == h { on = 1; next }
+    on && /^## / { exit }
+    on && NF { print; exit }
+  ' "$1"
+}
+
+body_first_line() { # first non-empty line after the frontmatter
+  awk '
+    NR == 1 && $0 == "---" { inside = 1; next }
+    inside { if ($0 == "---") inside = 0; next }
+    NF { print; exit }
+  ' "$1"
+}
+
+sync_first() {
+  local rc=0
+  "$here/knowledge-sync" --repo "$repo" >&2 || rc=$?
+  [ "$rc" -ne 2 ] || die 2 "knowledge-sync could not run; not acting"
+}
+
+find_proposal() { # find_proposal ID -> prints path
+  local f
+  for f in knowledge/inbox/*.md; do
+    [ -f "$f" ] || continue
+    if [ "$(fm "$f" id)" = "$1" ] && [ "$(basename "$f" .md)" = "$1" ]; then
+      printf '%s\n' "$f"
+      return 0
+    fi
+  done
+  die 2 "unknown proposal id: $1"
+}
+
+owner_push() {
+  GIT_SSH_COMMAND="${KNOWLEDGE_OWNER_SSH:-ssh -i $HOME/.ssh/id_ed25519_sk_ntw_0407 -o IdentitiesOnly=yes}" \
+    git push origin main
+}
+
+push_or_reset() { # push_or_reset ID: on failure drop the local commit
+  local id="$1" err
+  err="$(mktemp)"
+  printf 'Touch your YubiKey to approve %s\n' "$id" >&2
+  if owner_push 2>"$err"; then
+    rm -f "$err"
+    return 0
+  fi
+  git reset -q --hard origin/main
+  printf 'knowledge-review: push failed, local commit dropped: %s\n' "$(tr '\n' ' ' <"$err")" >&2
+  rm -f "$err"
+  exit 1
+}
+
+cmd_list() {
+  local json=0 f
+  [ "${1-}" = --json ] && json=1
+  sync_first
+  local rows=""
+  for f in knowledge/inbox/*.md; do
+    [ -f "$f" ] || continue
+    local row
+    row="$(jq -nc --arg id "$(fm "$f" id)" --arg target "$(fm "$f" target)" \
+      --arg machine "$(fm "$f" machine)" --arg date "$(fm "$f" date)" \
+      --arg summary "$(section_first_line "$f" Failure)" --arg path "$f" \
+      '{id: $id, target: $target, machine: $machine, date: $date, summary: $summary, path: $path}')"
+    rows+="$row"$'\n'
+  done
+  if [ "$json" -eq 1 ]; then
+    printf '%s' "$rows" | jq -s '.'
+  else
+    printf '%s' "$rows" | jq -r '[.id, .target, .machine, .summary] | @tsv'
+  fi
+}
+
+cmd_facts() {
+  local since="" json=0 days f
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --since) since="${2-}"; shift 2 || die 2 "--since needs a value" ;;
+      --json) json=1; shift ;;
+      *) die 2 "unknown argument: $1" ;;
+    esac
+  done
+  [[ "$since" =~ ^[0-9]+d$ ]] || die 2 "--since takes Nd (days), for example 1d"
+  days="${since%d}"
+  sync_first
+  local rows=""
+  while IFS= read -r f; do
+    [ -n "$f" ] && [ -f "$f" ] || continue
+    rows+="$(jq -nc --arg path "$f" --arg machine "$(fm "$f" machine)" \
+      --arg checked "$(fm "$f" checked)" --arg first_line "$(body_first_line "$f")" \
+      '{path: $path, machine: $machine, checked: $checked, first_line: $first_line}')"$'\n'
+  done < <(git log --since="$days days ago" --diff-filter=AM --name-only --format= -- knowledge/facts/ | awk 'NF && !seen[$0]++')
+  if [ "$json" -eq 1 ]; then
+    printf '%s' "$rows" | jq -s '.'
+  else
+    printf '%s' "$rows" | jq -r '[.path, .machine, .checked, .first_line] | @tsv'
+  fi
+}
+
+cmd_approve() {
+  [ "$#" -eq 1 ] || die 2 "usage: approve ID"
+  local id="$1" f target diff
+  sync_first
+  f="$(find_proposal "$id")"
+  target="$(fm "$f" target)"
+  if [[ "$target" == skill:* ]]; then
+    local dec="knowledge/decisions/$id.md"
+    mkdir -p knowledge/decisions
+    git mv "$f" "$dec"
+    printf '\n## Approved\n\n%s Decision recorded; the skill change is made separately in its repo.\n' "$(date +%F)" >>"$dec"
+    git add "$dec"
+  else
+    diff="$(mktemp)"
+    awk '
+      $0 == "## Change" { on = 1; next }
+      on && /^## / { exit }
+      on && /^```diff/ { inblock = 1; next }
+      on && inblock && /^```/ { exit }
+      on && inblock { print }
+    ' "$f" >"$diff"
+    if [ ! -s "$diff" ] || ! git apply --check "$diff" 2>"$diff.err"; then
+      printf 'knowledge-review: diff does not apply to the current tree (stale?); nothing changed\n' >&2
+      cat "$diff.err" >&2 2>/dev/null || true
+      rm -f "$diff" "$diff.err"
+      exit 1
+    fi
+    git apply --index "$diff"
+    rm -f "$diff" "$diff.err"
+    git rm -q "$f"
+  fi
+  git commit -q -m "Approve $id"
+  push_or_reset "$id"
+  printf 'Approved %s\n' "$id"
+}
+
+cmd_reject() {
+  [ "$#" -ge 2 ] && [ -n "$2" ] || die 2 "usage: reject ID REASON"
+  local id="$1" reason="$2" f dest
+  sync_first
+  f="$(find_proposal "$id")"
+  dest="knowledge/rejected/$id.md"
+  mkdir -p knowledge/rejected
+  git mv "$f" "$dest"
+  printf '\n## Rejected\n\n%s %s\n' "$(date +%F)" "$reason" >>"$dest"
+  git add "$dest"
+  git commit -q -m "Reject $id"
+  push_or_reset "$id"
+  printf 'Rejected %s\n' "$id"
+}
+
+case "$cmd" in
+  list) cmd_list "$@" ;;
+  facts) cmd_facts "$@" ;;
+  approve) cmd_approve "$@" ;;
+  reject) cmd_reject "$@" ;;
+  *) die 2 "unknown command: $cmd" ;;
+esac
