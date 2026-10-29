@@ -67,9 +67,14 @@ if [ "$print_plan" = 1 ]; then
   exit 0
 fi
 
-if [ "$account" = 1 ] && ! id "$user" >/dev/null 2>&1; then
-  # No --create-home: the home is created below, root-owned, without skeleton files.
-  useradd --system --home-dir "$home" --no-create-home --shell /usr/bin/git-shell "$user"
+if [ "$account" = 1 ]; then
+  if ! id "$user" >/dev/null 2>&1; then
+    # No --create-home: the home is created below, root-owned, without skeleton files.
+    useradd --system --home-dir "$home" --no-create-home --shell /usr/bin/git-shell "$user"
+  else
+    # The shell and home decide what the account can do; a rerun puts them back.
+    usermod --home "$home" --shell /usr/bin/git-shell "$user"
+  fi
 fi
 
 mkdir -p "$root$home"
@@ -143,4 +148,5 @@ done < <(ownership_plan)
 
 echo "knowledge server installed at $repo"
 echo "GitHub mirror: put the deploy key in $home/mirror-key/ (owned by $user) and set"
-echo "  git -C $home/$repo_name config core.sshCommand 'ssh -i $home/mirror-key/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=$home/mirror-key/known_hosts'"
+# git config --file: as root, git -C refuses this repo, which the account owns.
+echo "  git config --file $home/$repo_name/config core.sshCommand 'ssh -i $home/mirror-key/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=$home/mirror-key/known_hosts'"

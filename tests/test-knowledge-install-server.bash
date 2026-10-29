@@ -120,6 +120,45 @@ unknown_setting_rejected() {
   grep -q 'unknown setting' "$scratch/install.out"
 }
 
+mirror_instruction_works_as_root() {
+  # The repo config is root-owned and the repo is not, so git -C as root refuses the repo
+  # ("dubious ownership"); git config --file does not look at ownership.
+  run_install || return 1
+  grep -qF "git config --file /var/lib/knowledge-git/machine-configuration-common.git/config core.sshCommand 'ssh -i /var/lib/knowledge-git/mirror-key/id_ed25519" "$scratch/install.out" &&
+    ! grep -q 'git -C ' "$scratch/install.out"
+}
+
+# account_stubs EXISTS: id, useradd, usermod and chown stubs that log to $scratch/account.log.
+account_stubs() {
+  local bin="$scratch/account-bin" c
+  mkdir -p "$bin"
+  printf '#!/usr/bin/env bash\nexit %s\n' "$([ "$1" = yes ] && echo 0 || echo 1)" >"$bin/id"
+  for c in useradd usermod chown; do
+    printf '#!/usr/bin/env bash\necho "%s $*" >>"%s"\n' "$c" "$scratch/account.log" >"$bin/$c"
+  done
+  chmod +x "$bin"/*
+  : >"$scratch/account.log"
+  echo "$bin"
+}
+
+rerun_corrects_existing_account() {
+  local bin
+  bin="$(account_stubs yes)"
+  PATH="$bin:$PATH" bash "$INSTALL" --root "$fakeroot" --keys "$keys" --config "$conf" \
+    >"$scratch/install.out" 2>&1 || return 1
+  grep -qx 'usermod --home /var/lib/knowledge-git --shell /usr/bin/git-shell knowledge-git' "$scratch/account.log" &&
+    ! grep -q '^useradd' "$scratch/account.log"
+}
+
+new_account_is_created() {
+  local bin
+  bin="$(account_stubs no)"
+  PATH="$bin:$PATH" bash "$INSTALL" --root "$fakeroot" --keys "$keys" --config "$conf" \
+    >"$scratch/install.out" 2>&1 || return 1
+  grep -qx 'useradd --system --home-dir /var/lib/knowledge-git --no-create-home --shell /usr/bin/git-shell knowledge-git' "$scratch/account.log" &&
+    ! grep -q '^usermod' "$scratch/account.log"
+}
+
 rerun_is_idempotent() {
   run_install || return 1
   local before after
@@ -319,7 +358,8 @@ for name in creates_bare_repo_with_hooks authorized_keys_agent_line authorized_k
   install_never_chowns_home_recursively post_receive_mirror_push_times_out \
   post_receive_default_timeout_is_60 owner_touch_only_by_default owner_pin_adds_verify_required \
   owner_pin_false_is_touch_only owner_pin_needs_security_key bad_pin_setting_rejected \
-  unknown_setting_rejected; do
+  unknown_setting_rejected mirror_instruction_works_as_root rerun_corrects_existing_account \
+  new_account_is_created; do
   rm -rf "$fakeroot"
   check "$name" "$name"
 done
