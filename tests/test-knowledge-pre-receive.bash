@@ -1,0 +1,246 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HOOK_SRC="$ROOT/knowledge-server/hooks/pre-receive"
+LIB_SRC="$ROOT/knowledge-server/lib"
+
+failures=0
+ok() { printf 'ok   - %s\n' "$1"; }
+bad() { printf 'FAIL - %s\n' "$1"; failures=$((failures + 1)); }
+check() {
+  local description="$1"
+  shift
+  if "$@"; then ok "$description"; else bad "$description"; fi
+}
+
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+
+export HOME="$scratch/home"
+mkdir -p "$HOME"
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_SYSTEM=/dev/null
+export GIT_TERMINAL_PROMPT=0
+OWNER_EMAIL='7564298+ntwest@users.noreply.github.com'
+export GIT_AUTHOR_NAME=ntwest GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
+export GIT_COMMITTER_NAME=ntwest GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
+
+server="$scratch/server.git"
+work="$scratch/work"
+out="$scratch/push.out"
+status=0
+
+fact() { # fact MACHINE CHECKED BODY_LINES
+  printf -- '---\nkind: fact\n'
+  [ -z "$1" ] || printf 'machine: %s\n' "$1"
+  [ -z "$2" ] || printf 'checked: %s\n' "$2"
+  printf -- '---\n'
+  local i
+  for ((i = 1; i <= $3; i++)); do printf 'line %d\n' "$i"; done
+}
+
+# A fresh bare repo with the hook installed flat, and a seeded main pushed as owner.
+fresh() {
+  rm -rf "$server" "$work"
+  git init -q --bare -b main "$server"
+  mkdir -p "$server/hooks"
+  cp "$HOOK_SRC" "$server/hooks/pre-receive"
+  cp "$LIB_SRC"/*.sh "$server/hooks/"
+  chmod +x "$server/hooks/pre-receive"
+  git init -q -b main "$work"
+  git -C "$work" remote add origin "file://$server"
+  mkdir -p "$work/knowledge/facts" "$work/knowledge/inbox" "$work/agents/cases"
+  fact m1 2026-10-01 3 >"$work/knowledge/facts/a.md"
+  echo seed >"$work/knowledge/inbox/i.md"
+  echo seed >"$work/agents/AGENTS.md"
+  echo seed >"$work/agents/cases/c1.md"
+  echo seed >"$work/DECISIONS.md"
+  echo seed >"$work/MACHINES.md"
+  git -C "$work" add -A
+  git -C "$work" commit -q -m seed
+  KNOWLEDGE_ROLE=owner KNOWLEDGE_HOST=omarchy-main git -C "$work" push -q origin main >/dev/null 2>&1
+}
+
+commit() { git -C "$work" add -A && git -C "$work" commit -q -m "$1"; }
+
+# push ROLE HOST REFSPEC...  -> sets $status, writes $out
+push() {
+  local role="$1" host="$2"
+  shift 2
+  status=0
+  KNOWLEDGE_ROLE="$role" KNOWLEDGE_HOST="$host" git -C "$work" push origin "$@" >"$out" 2>&1 || status=$?
+}
+
+server_main() { git -C "$server" rev-parse refs/heads/main; }
+accepted() { [ "$status" -eq 0 ]; }
+rejected() { [ "$status" -ne 0 ] && grep -q 'remote: knowledge: ' "$out"; }
+
+t() { # t NAME  (runs function NAME in a fresh repo)
+  fresh
+  "$1"
+}
+
+agent_fact_add_accepted() {
+  fact m2 2026-10-29 5 >"$work/knowledge/facts/b.md"; commit add
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" accepted
+}
+agent_inbox_change_accepted() {
+  echo more >>"$work/knowledge/inbox/i.md"; commit mod
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" accepted
+}
+agent_case_add_accepted() {
+  echo new >"$work/agents/cases/c2.md"; commit add
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" accepted
+}
+agent_case_modify_rejected() {
+  echo more >>"$work/agents/cases/c1.md"; commit mod
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+}
+agent_case_delete_rejected() {
+  git -C "$work" rm -q agents/cases/c1.md; commit del
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+}
+agent_agents_md_rejected() {
+  echo x >>"$work/agents/AGENTS.md"; commit mod
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+}
+agent_decisions_rejected() {
+  echo x >>"$work/DECISIONS.md"; commit mod
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+}
+agent_machines_rejected() {
+  echo x >>"$work/MACHINES.md"; commit mod
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+}
+mixed_commit_rejected() {
+  local before
+  before="$(server_main)"
+  fact m2 2026-10-29 2 >"$work/knowledge/facts/b.md"
+  echo x >>"$work/agents/AGENTS.md"; commit mixed
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+  check "${FUNCNAME[0]} leaves main unchanged" test "$(server_main)" = "$before"
+}
+rename_out_of_facts_rejected() {
+  git -C "$work" mv knowledge/facts/a.md agents/AGENTS.md -f; commit mv
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+}
+fact_missing_machine_rejected() {
+  fact '' 2026-10-29 2 >"$work/knowledge/facts/b.md"; commit add
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+}
+fact_missing_checked_rejected() {
+  fact m2 '' 2 >"$work/knowledge/facts/b.md"; commit add
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+}
+fact_21_body_lines_rejected() {
+  fact m2 2026-10-29 21 >"$work/knowledge/facts/b.md"; commit add
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+}
+fact_20_body_lines_accepted() {
+  { fact m2 2026-10-29 20; printf '\n\n'; } >"$work/knowledge/facts/b.md"; commit add
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" accepted
+}
+force_push_rejected_agent() {
+  git -C "$work" commit -q --amend -m rewritten --allow-empty
+  push agent omarchy-main +main
+  check "${FUNCNAME[0]}" rejected
+}
+force_push_rejected_owner() {
+  git -C "$work" commit -q --amend -m rewritten --allow-empty
+  push owner omarchy-main +main
+  check "${FUNCNAME[0]}" rejected
+}
+delete_branch_rejected() {
+  push owner omarchy-main :main
+  check "${FUNCNAME[0]}" rejected
+}
+other_branch_rejected() {
+  git -C "$work" push -q origin main:refs/heads/side >/dev/null 2>&1 || true # no role: denied, ignore
+  echo y >"$work/knowledge/inbox/j.md"; commit add
+  push owner omarchy-main main:refs/heads/side
+  check "${FUNCNAME[0]}" rejected
+}
+conflict_branch_create_accepted_any_content() {
+  git -C "$work" checkout -q -b c
+  echo x >>"$work/agents/AGENTS.md"; commit edit
+  push agent omarchy-legion-laptop c:refs/heads/conflict/omarchy-legion-laptop/20261029-1200
+  check "${FUNCNAME[0]}" accepted
+}
+conflict_branch_wrong_host_rejected() {
+  git -C "$work" checkout -q -b c
+  echo x >>"$work/agents/AGENTS.md"; commit edit
+  push agent omarchy-main c:refs/heads/conflict/omarchy-legion-laptop/20261029-1200
+  check "${FUNCNAME[0]}" rejected
+}
+conflict_branch_update_rejected() {
+  git -C "$work" checkout -q -b c
+  echo x >>"$work/agents/AGENTS.md"; commit edit
+  local ref=refs/heads/conflict/omarchy-legion-laptop/20261029-1200
+  push agent omarchy-legion-laptop "c:$ref"
+  echo y >>"$work/agents/AGENTS.md"; commit edit2
+  push agent omarchy-legion-laptop "c:$ref"
+  check "${FUNCNAME[0]}" rejected
+}
+owner_any_path_accepted() {
+  echo x >>"$work/agents/AGENTS.md"
+  echo x >>"$work/DECISIONS.md"
+  git -C "$work" rm -q agents/cases/c1.md; commit many
+  push owner omarchy-main main
+  check "${FUNCNAME[0]}" accepted
+}
+wrong_author_rejected() {
+  echo x >>"$work/knowledge/inbox/i.md"; git -C "$work" add -A
+  GIT_AUTHOR_EMAIL=other@example.com git -C "$work" commit -q -m mod
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+}
+wrong_committer_rejected() {
+  echo x >>"$work/knowledge/inbox/i.md"; git -C "$work" add -A
+  GIT_COMMITTER_EMAIL=other@example.com git -C "$work" commit -q -m mod
+  push owner omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+}
+missing_role_rejected() {
+  echo x >>"$work/knowledge/inbox/i.md"; commit mod
+  status=0
+  env -u KNOWLEDGE_ROLE -u KNOWLEDGE_HOST git -C "$work" push origin main >"$out" 2>&1 || status=$?
+  check "${FUNCNAME[0]}" rejected
+}
+agent_merge_commit_rejected() {
+  git -C "$work" checkout -q -b side
+  echo x >>"$work/agents/AGENTS.md"; commit side
+  git -C "$work" checkout -q main
+  echo y >>"$work/knowledge/inbox/i.md"; commit main
+  git -C "$work" merge -q --no-ff side -m merge
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+}
+
+for name in agent_fact_add_accepted agent_inbox_change_accepted agent_case_add_accepted \
+  agent_case_modify_rejected agent_case_delete_rejected agent_agents_md_rejected \
+  agent_decisions_rejected agent_machines_rejected mixed_commit_rejected \
+  rename_out_of_facts_rejected fact_missing_machine_rejected fact_missing_checked_rejected \
+  fact_21_body_lines_rejected fact_20_body_lines_accepted force_push_rejected_agent \
+  force_push_rejected_owner delete_branch_rejected other_branch_rejected \
+  conflict_branch_create_accepted_any_content conflict_branch_wrong_host_rejected \
+  conflict_branch_update_rejected owner_any_path_accepted wrong_author_rejected \
+  wrong_committer_rejected missing_role_rejected agent_merge_commit_rejected; do
+  t "$name"
+done
+
+[ "$failures" -eq 0 ] || { printf '%d failure(s)\n' "$failures"; exit 1; }

@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Decides what each push to the knowledge repo may change.
+# Environment (set by authorized_keys): KNOWLEDGE_ROLE (agent|owner), KNOWLEDGE_HOST.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+for lib in agent-paths.sh fact-check.sh; do
+  if [ -f "$here/lib/$lib" ]; then
+    # shellcheck source=/dev/null
+    . "$here/lib/$lib"
+  elif [ -f "$here/../lib/$lib" ]; then
+    # shellcheck source=/dev/null
+    . "$here/../lib/$lib"
+  else
+    # shellcheck source=/dev/null
+    . "$here/$lib"
+  fi
+done
+
+OWNER_EMAIL='7564298+ntwest@users.noreply.github.com'
+ZERO='0000000000000000000000000000000000000000'
+
+reject() {
+  printf 'knowledge: %s\n' "$*" >&2
+  exit 1
+}
+
+role="${KNOWLEDGE_ROLE:-}"
+host="${KNOWLEDGE_HOST:-}"
+case "$role" in
+  agent | owner) ;;
+  *) reject "KNOWLEDGE_ROLE must be agent or owner" ;;
+esac
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+check_identity() { # commit
+  local c="$1" ae ce
+  ae="$(git log -1 --format=%ae "$c")"
+  ce="$(git log -1 --format=%ce "$c")"
+  [ "$ae" = "$OWNER_EMAIL" ] || reject "commit ${c:0:12} has author $ae, expected $OWNER_EMAIL"
+  [ "$ce" = "$OWNER_EMAIL" ] || reject "commit ${c:0:12} has committer $ce, expected $OWNER_EMAIL"
+}
+
+check_agent_commit() { # commit
+  local c="$1" parents status p1 p2
+  parents="$(git rev-list --parents -n1 "$c")"
+  # shellcheck disable=SC2086
+  set -- $parents
+  [ "$#" -le 2 ] || reject "commit ${c:0:12} is a merge; agents may not push merges to main"
+  while IFS= read -r -d '' status; do
+    case "${status:0:1}" in
+      R | C)
+        IFS= read -r -d '' p1
+        IFS= read -r -d '' p2
+        agent_path_allowed D "$p1" || reject "agents may not rename or copy $p1 (commit ${c:0:12})"
+        agent_path_allowed A "$p2" || reject "agents may not write $p2 (commit ${c:0:12})"
+        ;;
+      *)
+        IFS= read -r -d '' p1
+        agent_path_allowed "$status" "$p1" || reject "agents may not make change $status to $p1 (commit ${c:0:12})"
+        ;;
+    esac
+  done < <(git diff-tree --root -r -z --no-commit-id --name-status -M "$c")
+}
+
+check_facts() { # newrev commit
+  local new="$1" c="$2" status p n=0 msg
+  while IFS= read -r -d '' status; do
+    case "${status:0:1}" in
+      R | C)
+        IFS= read -r -d '' p # old path
+        IFS= read -r -d '' p
+        ;;
+      *) IFS= read -r -d '' p ;;
+    esac
+    case "${status:0:1}" in D) continue ;; esac
+    case "$p" in
+      knowledge/facts/*)
+        n=$((n + 1))
+        git show "$new:$p" >"$tmp/fact.$n" 2>/dev/null || continue
+        msg="$(fact_check "$tmp/fact.$n")" || reject "invalid fact $p: $msg"
+        ;;
+    esac
+  done < <(git diff-tree --root -r -z --no-commit-id --name-status -M "$c")
+}
+
+while read -r old new ref; do
+  [ "$new" != "$ZERO" ] || reject "deleting $ref is not allowed"
+
+  case "$ref" in
+    refs/heads/main)
+      if [ "$old" != "$ZERO" ]; then
+        git merge-base --is-ancestor "$old" "$new" || reject "non-fast-forward update of main is not allowed"
+      fi
+      ;;
+    refs/heads/conflict/*/*)
+      if [ "$role" = agent ]; then
+        rest="${ref#refs/heads/conflict/}"
+        [ "$old" = "$ZERO" ] || reject "conflict branches can only be created, not updated: $ref"
+        [ -n "$host" ] && [ "${rest%%/*}" = "$host" ] || reject "conflict branch $ref is not for host '$host'"
+      fi
+      ;;
+    *) reject "pushing to $ref is not allowed" ;;
+  esac
+
+  if [ "$old" = "$ZERO" ]; then
+    range=("$new" --not --all)
+  else
+    range=("$old..$new")
+  fi
+  commits="$(git rev-list "${range[@]}")"
+
+  for c in $commits; do
+    check_identity "$c"
+  done
+
+  if [ "$role" = agent ] && [ "$ref" = refs/heads/main ]; then
+    for c in $commits; do
+      check_agent_commit "$c"
+      check_facts "$new" "$c"
+    done
+  fi
+done
+exit 0
