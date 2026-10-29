@@ -255,12 +255,37 @@ alert_never_fails() {
   check "${FUNCNAME[0]}" test "$rc" -eq 0
 }
 
+recording_notify() { # notify-send stub that records every argument
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"%s"\nexit 0\n' "$calls" >"$stubs/notify-send"
+  chmod +x "$stubs/notify-send"
+}
+alert_when_inbox_nonempty_on_main_only() {
+  recording_notify
+  echo two >"$A/knowledge/inbox/j.md"; commit "$A" "second proposal"
+  KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
+  : >"$calls"
+  KNOWLEDGE_ALERT_HOST=omarchy-main KNOWLEDGE_HOSTNAME=omarchy-main sync "$B"
+  check "${FUNCNAME[0]} alerts with count" grep -qF 'Agent rule proposals waiting 2 proposal(s) in knowledge/inbox — run knowledge-review list' "$calls"
+  : >"$calls"
+  KNOWLEDGE_ALERT_HOST=omarchy-main KNOWLEDGE_HOSTNAME=other sync "$B"
+  check "${FUNCNAME[0]} silent elsewhere" test ! -s "$calls"
+}
+no_alert_when_inbox_empty() {
+  recording_notify
+  git -C "$A" rm -q knowledge/inbox/i.md; commit "$A" "clear inbox"
+  KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
+  : >"$calls"
+  KNOWLEDGE_ALERT_HOST=omarchy-main KNOWLEDGE_HOSTNAME=omarchy-main sync "$B"
+  check "${FUNCNAME[0]}" test ! -s "$calls"
+}
+
 for fn in push_local_fact pull_remote_fact non_ff_retries_after_rebase \
   rebase_conflict_moves_commits_to_conflict_branch hook_reject_keeps_allowed_commits \
   invalid_fact_does_not_block_good_fact untracked_files_exit_2_untouched two_recoveries_two_branches \
   long_offline_rebase offline_exit_2_nothing_lost offline_after_fetch_push_fails_exit_2 \
   dirty_tree_exit_2 runs_installer_when_rules_change no_installer_when_only_facts_change \
-  no_installer_installed_is_fine alert_falls_back_to_notify_send alert_never_fails; do
+  no_installer_installed_is_fine alert_falls_back_to_notify_send alert_never_fails \
+  alert_when_inbox_nonempty_on_main_only no_alert_when_inbox_empty; do
   t "$fn"
 done
 

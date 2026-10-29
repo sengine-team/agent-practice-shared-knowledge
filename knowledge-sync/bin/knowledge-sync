@@ -3,7 +3,8 @@
 #
 # Usage: knowledge-sync [--repo DIR]
 # Exit codes: 0 in sync; 1 recovered from a conflict (alert raised); 2 could not run, nothing lost.
-# Environment: KNOWLEDGE_REPO (default repo), KNOWLEDGE_HOSTNAME (default $(hostname)).
+# Environment: KNOWLEDGE_REPO (default repo), KNOWLEDGE_HOSTNAME (default $(hostname)),
+# KNOWLEDGE_ALERT_HOST (default omarchy-main: the host that alerts about inbox proposals).
 set -euo pipefail
 
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -73,7 +74,18 @@ run_installer() {
   return 0
 }
 
+# alert_proposals: on KNOWLEDGE_ALERT_HOST only, tell the owner how many proposals wait in the inbox.
+alert_proposals() {
+  [ "$host" = "${KNOWLEDGE_ALERT_HOST:-omarchy-main}" ] || return 0
+  local n
+  n="$(git ls-tree --name-only HEAD knowledge/inbox/ 2>/dev/null | grep -c '\.md$' || true)"
+  [ "${n:-0}" -gt 0 ] || return 0
+  knowledge_alert "knowledge:proposals" "Agent rule proposals waiting" \
+    "$n proposal(s) in knowledge/inbox — run knowledge-review list"
+}
+
 finish() { # finish CODE
+  alert_proposals
   run_installer
   exit "$1"
 }
