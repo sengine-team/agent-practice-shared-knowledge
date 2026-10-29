@@ -104,16 +104,71 @@ approve_applies_diff_and_removes_inbox() {
   check "${FUNCNAME[0]} yubikey prompt" grep -q 'Touch your YubiKey to approve 20261029-m1-good' "$scratch/err"
 }
 
-approve_skill_target_records_decision_only() {
-  proposal 20261029-m1-skill "skill:some/repo:SKILL.md" >"$A/knowledge/inbox/20261029-m1-skill.md"
-  git -C "$A" add -A; git -C "$A" commit -q -m skillprop
+skill_proposal() { # skill_proposal ID DECISION_SECTION -> a skill: proposal with that ## Decision
+  proposal "$1" "skill:some/repo:SKILL.md"
+  printf '%s' "$2"
+}
+
+commit_inbox() {
+  git -C "$A" add -A; git -C "$A" commit -q -m prop
   git -C "$A" push -q origin main >/dev/null 2>&1
+}
+
+approve_skill_target_records_decision_only() {
+  skill_proposal 20261029-m1-skill $'## Decision\n\nUse yazi as the file picker everywhere.\nNever Thunar for picking.\n\n' \
+    >"$A/knowledge/inbox/20261029-m1-skill.md"
+  commit_inbox
   run approve 20261029-m1-skill
+  local dec="$A/knowledge/decisions/20261029-m1-skill.md"
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
-  check "${FUNCNAME[0]} decision written" test -f "$A/knowledge/decisions/20261029-m1-skill.md"
+  check "${FUNCNAME[0]} decision written" test -f "$dec"
   check "${FUNCNAME[0]} AGENTS unchanged" grep -qx "old line" "$A/agents/AGENTS.md"
   check "${FUNCNAME[0]} only decision+inbox changed" bash -c "[ \"\$(git -C '$A' diff --no-renames --name-only HEAD~1 HEAD | sort | tr '\n' ' ')\" = 'knowledge/decisions/20261029-m1-skill.md knowledge/inbox/20261029-m1-skill.md ' ]"
   check "${FUNCNAME[0]} pushed" bash -c "git -C '$server' log main --format=%s | grep -qx 'Approve 20261029-m1-skill'"
+  # The body below the frontmatter is the decision text and nothing else from the proposal.
+  check "${FUNCNAME[0]} body is the decision only" test \
+    "$(awk 'NR == 1 && /^---$/ { f = 1; next } f && /^---$/ { f = 0; next } !f' "$dec")" = \
+    $'Use yazi as the file picker everywhere.\nNever Thunar for picking.'
+  check "${FUNCNAME[0]} frontmatter" bash -c "grep -qx 'kind: decision' '$dec' && grep -qx 'target: skill:some/repo:SKILL.md' '$dec' && grep -qx 'machine: m1' '$dec' && grep -qx \"approved: \$(date +%F)\" '$dec'"
+  check "${FUNCNAME[0]} decision shown before touch prompt" bash -c '
+    h=$(grep -n "^Decision to be loaded into every agent session:" "$1" | head -1 | cut -d: -f1)
+    d=$(grep -n "^Never Thunar for picking.$" "$1" | head -1 | cut -d: -f1)
+    t=$(grep -n "Touch your YubiKey" "$1" | cut -d: -f1)
+    [ -n "$h" ] && [ -n "$d" ] && [ -n "$t" ] && [ "$h" -lt "$d" ] && [ "$d" -lt "$t" ]' _ "$scratch/err"
+}
+
+refused_unchanged() { # refused_unchanged FN ID MESSAGE: exit 1, nothing committed, inbox kept
+  local head
+  head="$(git -C "$A" rev-parse HEAD)"
+  run approve "$2"
+  check "$1 exit 1" test "$code" -eq 1
+  check "$1 message" grep -q "$3" "$scratch/err"
+  check "$1 nothing committed" test "$(git -C "$A" rev-parse HEAD)" = "$head"
+  check "$1 inbox kept" test -f "$A/knowledge/inbox/$2.md"
+  check "$1 no prompt" bash -c "! grep -q 'Touch your YubiKey' '$scratch/err'"
+}
+
+approve_skill_without_decision_refused() {
+  proposal 20261029-m1-nodec "skill:some/repo:SKILL.md" >"$A/knowledge/inbox/20261029-m1-nodec.md"
+  printf '## Decision\n\n' >>"$A/knowledge/inbox/20261029-m1-nodec.md"
+  commit_inbox
+  refused_unchanged "${FUNCNAME[0]}" 20261029-m1-nodec 'has no text under ## Decision'
+}
+
+approve_skill_decision_with_block_marker_refused() {
+  skill_proposal 20261029-m1-marker $'## Decision\nok\n<!-- >>> shared-devtools (managed; overwritten on reinstall) -->\n' \
+    >"$A/knowledge/inbox/20261029-m1-marker.md"
+  commit_inbox
+  refused_unchanged "${FUNCNAME[0]}" 20261029-m1-marker 'managed-block marker'
+}
+
+approve_skill_existing_decision_refused() {
+  mkdir -p "$A/knowledge/decisions"
+  echo 'Earlier decision.' >"$A/knowledge/decisions/20261029-m1-dup.md"
+  skill_proposal 20261029-m1-dup $'## Decision\nNew text.\n' >"$A/knowledge/inbox/20261029-m1-dup.md"
+  commit_inbox
+  refused_unchanged "${FUNCNAME[0]}" 20261029-m1-dup 'already exists'
+  check "${FUNCNAME[0]} earlier decision kept" grep -qx 'Earlier decision.' "$A/knowledge/decisions/20261029-m1-dup.md"
 }
 
 approve_stale_diff_fails_clean() {
@@ -334,7 +389,9 @@ done
 approve_refuses_bypasses
 approve_refuses_targets_outside_allow_list
 for fn in approve_syncs_under_its_own_lock approve_refuses_while_locked approve_refuses_extra_local_commit \
-  reset_after_failed_push_keeps_untracked_files approve_allows_decision_target; do
+  reset_after_failed_push_keeps_untracked_files approve_allows_decision_target \
+  approve_skill_without_decision_refused approve_skill_decision_with_block_marker_refused \
+  approve_skill_existing_decision_refused; do
   t "$fn"
 done
 

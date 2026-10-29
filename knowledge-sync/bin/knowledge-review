@@ -53,6 +53,19 @@ section_first_line() { # section_first_line FILE HEADING -> first non-empty line
   ' "$1"
 }
 
+section_body() { # section_body FILE HEADING -> the section's lines, outer blank lines trimmed
+  awk -v h="## $2" '
+    $0 == h { on = 1; next }
+    on && /^## / { exit }
+    on { line[++n] = $0 }
+    END {
+      first = 1; while (first <= n && line[first] !~ /[^ \t]/) first++
+      last = n; while (last >= first && line[last] !~ /[^ \t]/) last--
+      for (i = first; i <= last; i++) print line[i]
+    }
+  ' "$1"
+}
+
 body_first_line() { # first non-empty line after the frontmatter
   awk '
     NR == 1 && $0 == "---" { inside = 1; next }
@@ -116,8 +129,10 @@ drop_commit() { # drop_commit PRE: go back to PRE without touching untracked or 
     printf 'knowledge-review: could not reset to %s; run git reset --keep %s by hand\n' "$1" "$1" >&2
 }
 
-push_or_reset() { # push_or_reset ID PRE_HEAD [DIFF_FILE]: on failure drop the local commit
-  local id="$1" pre="$2" diff="${3-}" err head ahead
+# push_or_reset ID PRE_HEAD [SHOW_FILE [HEADER]]: show SHOW_FILE under HEADER (default: the diff
+# header) before the touch prompt; on failure drop the local commit.
+push_or_reset() {
+  local id="$1" pre="$2" diff="${3-}" header="${4:-Diff to be pushed under the owner key:}" err head ahead
   head="$(git rev-parse HEAD)"
   # The owner key pushes this one commit and nothing else, such as an agent commit the sync
   # left behind.
@@ -128,7 +143,7 @@ push_or_reset() { # push_or_reset ID PRE_HEAD [DIFF_FILE]: on failure drop the l
   fi
   err="$(mktemp)"
   if [ -n "$diff" ]; then
-    printf 'Diff to be pushed under the owner key:\n' >&2
+    printf '%s\n' "$header" >&2
     cat "$diff" >&2
   fi
   printf 'Touch your YubiKey to approve %s\n' "$id" >&2
@@ -191,7 +206,7 @@ cmd_facts() {
 
 cmd_approve() {
   [ "$#" -eq 1 ] || die 2 "usage: approve ID"
-  local id="$1" f target pre diff=""
+  local id="$1" f target pre diff="" header=""
   take_lock
   sync_first
   f="$(find_proposal "$id")"
@@ -199,11 +214,24 @@ cmd_approve() {
   target="$(fm "$f" target)"
   target_allowed "$target" || die 1 "target $target is not one a proposal may change; refusing, nothing changed"
   if [[ "$target" == skill:* ]]; then
-    local dec="knowledge/decisions/$id.md"
+    # Every session loads the decision file, so it holds only the ## Decision text, shown to the
+    # owner before the touch. The full proposal stays in the history of the approval commit.
+    local dec="knowledge/decisions/$id.md" text
+    text="$(section_body "$f" Decision)"
+    [ -n "$text" ] || die 1 "skill proposal $id has no text under ## Decision; refusing, nothing changed"
+    if grep -q -e '<!-- >>>' -e '<!-- <<<' <<<"$text"; then
+      die 1 "the ## Decision of $id contains a managed-block marker; refusing, nothing changed"
+    fi
+    [ ! -e "$dec" ] || die 1 "$dec already exists; refusing, nothing changed"
     mkdir -p knowledge/decisions
-    git mv "$f" "$dec"
-    printf '\n## Approved\n\n%s Decision recorded; the skill change is made separately in its repo.\n' "$(date +%F)" >>"$dec"
+    printf -- '---\nkind: decision\nid: %s\ntarget: %s\nmachine: %s\nproposed: %s\napproved: %s\n---\n%s\n' \
+      "$id" "$target" "$(fm "$f" machine)" "$(fm "$f" date)" "$(date +%F)" "$text" >"$dec"
+    git rm -q "$f"
     git add "$dec"
+    diff="$(mktemp)"
+    diff_file="$diff"
+    printf '%s\n' "$text" >"$diff"
+    header="Decision to be loaded into every agent session:"
   else
     diff="$(mktemp)"
     diff_file="$diff"
@@ -239,7 +267,7 @@ cmd_approve() {
     git rm -q "$f"
   fi
   owner_commit "Approve $id"
-  push_or_reset "$id" "$pre" "$diff_file"
+  push_or_reset "$id" "$pre" "$diff_file" "$header"
   printf 'Approved %s\n' "$id"
 }
 
