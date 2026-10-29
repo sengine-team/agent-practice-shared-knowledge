@@ -22,6 +22,10 @@ export HOME="$scratch/home"
 mkdir -p "$HOME"
 export GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_SYSTEM=/dev/null
+# No background gc or maintenance: a detached gc --auto in a scratch repo races the rm -rf
+# that resets the next test ("Directory not empty").
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 \
+  GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
 export GIT_TERMINAL_PROMPT=0
 OWNER_EMAIL='7564298+ntwest@users.noreply.github.com'
 export GIT_AUTHOR_NAME=ntwest GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
@@ -83,9 +87,15 @@ sync() { # sync DIR
   "$SYNC" --repo "$1" >"$scratch/sync.out" 2>&1 || code=$?
 }
 server_main() { git -C "$server" rev-parse refs/heads/main; }
-server_has_msg() { git -C "$server" log main --format=%s | grep -qx "$1"; }
+# Capture the log first: under pipefail, `git log | grep -q` fails whenever grep exits on the
+# first match before git log has written everything (git log dies of SIGPIPE, status 141).
+server_has_msg() { local log; log="$(git -C "$server" log main --format=%s)" && grep -qxF -- "$1" <<<"$log"; }
 conflict_ref() { git -C "$server" for-each-ref --format='%(refname)' "refs/heads/conflict/testhost/*"; }
-conflict_has_msg() { local r; r="$(conflict_ref | head -1)"; [ -n "$r" ] && git -C "$server" log "$r" --format=%s | grep -qx "$1"; }
+conflict_has_msg() {
+  local r log
+  r="$(conflict_ref | head -1)"
+  [ -n "$r" ] && log="$(git -C "$server" log "$r" --format=%s)" && grep -qxF -- "$1" <<<"$log"
+}
 alerted() { grep -q '^notify-send ' "$calls" 2>/dev/null; }
 
 t() { fresh; "$1"; }

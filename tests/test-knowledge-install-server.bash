@@ -20,6 +20,10 @@ export HOME="$scratch/home"
 mkdir -p "$HOME"
 export GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_SYSTEM=/dev/null
+# No background gc or maintenance: a detached gc --auto in a scratch repo races the rm -rf
+# that resets the next test ("Directory not empty").
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 \
+  GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
 export GIT_TERMINAL_PROMPT=0
 OWNER_EMAIL='7564298+ntwest@users.noreply.github.com'
 export GIT_AUTHOR_NAME=ntwest GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
@@ -50,7 +54,8 @@ authorized_keys_agent_line() {
   run_install || return 1
   local want='restrict,command="knowledge-shell agent omarchy-main"'
   [ "$(grep -c 'knowledge-shell agent omarchy-main' "$akeys")" = 1 ] || return 1
-  grep -F -- "$want " "$akeys" | grep -qF 'AAAAagentkey'
+  local line
+  line="$(grep -F -- "$want " "$akeys")" && grep -qF 'AAAAagentkey' <<<"$line"
 }
 
 authorized_keys_owner_line() {
