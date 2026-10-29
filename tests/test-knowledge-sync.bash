@@ -1,0 +1,227 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SYNC="$ROOT/knowledge-sync/bin/knowledge-sync"
+HOOK_SRC="$ROOT/knowledge-server/hooks/pre-receive"
+LIB_SRC="$ROOT/knowledge-server/lib"
+
+failures=0
+ok() { printf 'ok   - %s\n' "$1"; }
+bad() { printf 'FAIL - %s\n' "$1"; failures=$((failures + 1)); }
+check() {
+  local description="$1"
+  shift
+  if "$@"; then ok "$description"; else bad "$description"; fi
+}
+
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+
+export HOME="$scratch/home"
+mkdir -p "$HOME"
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_SYSTEM=/dev/null
+export GIT_TERMINAL_PROMPT=0
+OWNER_EMAIL='7564298+ntwest@users.noreply.github.com'
+export GIT_AUTHOR_NAME=ntwest GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
+export GIT_COMMITTER_NAME=ntwest GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
+export KNOWLEDGE_ROLE=agent KNOWLEDGE_HOST=testhost KNOWLEDGE_HOSTNAME=testhost
+unset ROLLOUT_DIR KNOWLEDGE_REPO
+
+server="$scratch/server.git"
+A="$scratch/A"
+B="$scratch/B"
+stubs="$scratch/stubs"
+calls="$scratch/calls"
+code=0
+ORIG_PATH="$PATH"
+
+fact() { # fact BODY_LINES [TAG]
+  printf -- '---\nkind: fact\nmachine: m1\nchecked: 2026-10-29\n---\n'
+  local i
+  for ((i = 1; i <= $1; i++)); do printf 'line %d %s\n' "$i" "${2:-}"; done
+}
+
+fresh() {
+  rm -rf "$server" "$A" "$B" "$stubs" "$calls"
+  mkdir -p "$stubs"
+  PATH="$stubs:$ORIG_PATH"
+  stub notify-send
+  git init -q --bare -b main "$server"
+  mkdir -p "$server/hooks"
+  cp "$HOOK_SRC" "$server/hooks/pre-receive"
+  cp "$LIB_SRC"/*.sh "$server/hooks/"
+  chmod +x "$server/hooks/pre-receive"
+  git init -q -b main "$A"
+  git -C "$A" remote add origin "file://$server"
+  mkdir -p "$A/knowledge/facts" "$A/knowledge/inbox" "$A/agents/cases" "$A/agents/machines"
+  fact 3 >"$A/knowledge/facts/a.md"
+  echo seed >"$A/knowledge/inbox/i.md"
+  echo seed >"$A/agents/AGENTS.md"
+  echo seed >"$A/agents/machines/testhost.md"
+  git -C "$A" add -A
+  git -C "$A" commit -q -m seed
+  KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
+  git clone -q "file://$server" "$B"
+  git -C "$A" branch -q --set-upstream-to=origin/main main 2>/dev/null || true
+}
+
+stub() { # stub NAME  (body on stdin) -> records "NAME args" in $calls
+  {
+    # shellcheck disable=SC2016
+    printf '#!/usr/bin/env bash\nprintf "%s %%s|%%s|%%s\\n" "$1" "${2-}" "${KNOWLEDGE_UNATTENDED-}" >>"%s"\nexit 0\n' "$1" "$calls"
+  } >"$stubs/$1"
+  chmod +x "$stubs/$1"
+}
+
+commit() { # commit DIR MSG
+  git -C "$1" add -A && git -C "$1" commit -q -m "$2"
+}
+sync() { # sync DIR
+  code=0
+  "$SYNC" --repo "$1" >"$scratch/sync.out" 2>&1 || code=$?
+}
+server_main() { git -C "$server" rev-parse refs/heads/main; }
+server_has_msg() { git -C "$server" log main --format=%s | grep -qx "$1"; }
+conflict_ref() { git -C "$server" for-each-ref --format='%(refname)' "refs/heads/conflict/testhost/*"; }
+conflict_has_msg() { local r; r="$(conflict_ref | head -1)"; [ -n "$r" ] && git -C "$server" log "$r" --format=%s | grep -qx "$1"; }
+alerted() { grep -q '^notify-send ' "$calls" 2>/dev/null; }
+
+t() { fresh; "$1"; }
+
+push_local_fact() {
+  fact 2 x >"$B/knowledge/facts/b.md"; commit "$B" "fact b"
+  sync "$B"
+  check "${FUNCNAME[0]}" server_has_msg "fact b"
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+}
+pull_remote_fact() {
+  fact 2 x >"$A/knowledge/facts/b.md"; commit "$A" "fact b"
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  sync "$B"
+  check "${FUNCNAME[0]}" test -f "$B/knowledge/facts/b.md"
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+}
+non_ff_retries_after_rebase() {
+  fact 2 x >"$A/knowledge/facts/a2.md"; commit "$A" "fact a2"
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  fact 2 y >"$B/knowledge/facts/b.md"; commit "$B" "fact b"
+  # B has not fetched: it must rebase onto A's commit and push.
+  sync "$B"
+  check "${FUNCNAME[0]} both on main" bash -c "git -C '$server' log main --format=%s | grep -qx 'fact a2' && git -C '$server' log main --format=%s | grep -qx 'fact b'"
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+}
+rebase_conflict_moves_commits_to_conflict_branch() {
+  echo A >>"$A/knowledge/inbox/i.md"; commit "$A" "inbox A"
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  echo B >>"$B/knowledge/inbox/i.md"; commit "$B" "inbox B"
+  sync "$B"
+  check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
+  check "${FUNCNAME[0]} commit on conflict branch" conflict_has_msg "inbox B"
+  check "${FUNCNAME[0]} B main equals server main" test "$(git -C "$B" rev-parse HEAD)" = "$(server_main)"
+  check "${FUNCNAME[0]} alert recorded" alerted
+  check "${FUNCNAME[0]} B clean" test -z "$(git -C "$B" status --porcelain)"
+}
+hook_reject_keeps_allowed_commits() {
+  fact 2 x >"$B/knowledge/facts/f1.md"; commit "$B" "fact one"
+  echo more >>"$B/agents/AGENTS.md"; commit "$B" "rules edit"
+  fact 2 z >"$B/knowledge/facts/f2.md"; commit "$B" "fact two"
+  sync "$B"
+  check "${FUNCNAME[0]} fact one on main" server_has_msg "fact one"
+  check "${FUNCNAME[0]} fact two on main" server_has_msg "fact two"
+  check "${FUNCNAME[0]} rules edit not on main" bash -c "! git -C '$server' log main --format=%s | grep -qx 'rules edit'"
+  check "${FUNCNAME[0]} rules edit on conflict" conflict_has_msg "rules edit"
+  check "${FUNCNAME[0]} alert recorded" alerted
+  check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
+  check "${FUNCNAME[0]} B main equals server" test "$(git -C "$B" rev-parse HEAD)" = "$(server_main)"
+}
+long_offline_rebase() {
+  local i
+  for i in $(seq 1 30); do
+    fact 1 "a$i" >"$A/knowledge/facts/a-$i.md"; commit "$A" "A fact $i"
+    fact 1 "b$i" >"$B/knowledge/facts/b-$i.md"; commit "$B" "B fact $i"
+  done
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  sync "$B"
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} 60 fact commits" test "$(git -C "$server" log main --format=%s | grep -c ' fact ')" -eq 60
+}
+offline_exit_2_nothing_lost() {
+  fact 2 x >"$B/knowledge/facts/b.md"; commit "$B" "fact b"
+  local head
+  head="$(git -C "$B" rev-parse HEAD)"
+  git -C "$B" remote set-url origin "file://$scratch/nonexistent.git"
+  sync "$B"
+  check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
+  check "${FUNCNAME[0]} HEAD unchanged" test "$(git -C "$B" rev-parse HEAD)" = "$head"
+}
+offline_after_fetch_push_fails_exit_2() {
+  fact 2 x >"$B/knowledge/facts/b.md"; commit "$B" "fact b"
+  local head
+  head="$(git -C "$B" rev-parse HEAD)"
+  git -C "$B" remote set-url --push origin "file://$scratch/nonexistent.git"
+  sync "$B"
+  check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
+  check "${FUNCNAME[0]} HEAD unchanged" test "$(git -C "$B" rev-parse HEAD)" = "$head"
+}
+dirty_tree_exit_2() {
+  echo dirty >>"$B/knowledge/inbox/i.md"
+  sync "$B"
+  check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
+  check "${FUNCNAME[0]} change kept" grep -q dirty "$B/knowledge/inbox/i.md"
+}
+runs_installer_when_rules_change() {
+  stub install-agent-instructions
+  echo rules >>"$A/agents/AGENTS.md"; commit "$A" "rules"
+  KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
+  sync "$B"
+  check "${FUNCNAME[0]} called unattended" grep -q '^install-agent-instructions ||1$' "$calls"
+  echo host >>"$A/agents/machines/testhost.md"; commit "$A" "host rules"
+  KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
+  : >"$calls"
+  sync "$B"
+  check "${FUNCNAME[0]} machine file triggers" grep -q '^install-agent-instructions ' "$calls"
+}
+no_installer_when_only_facts_change() {
+  stub install-agent-instructions
+  fact 2 x >"$A/knowledge/facts/b.md"; commit "$A" "fact b"
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  sync "$B"
+  check "${FUNCNAME[0]}" test ! -s "$calls"
+  check "${FUNCNAME[0]} synced" test -f "$B/knowledge/facts/b.md"
+}
+no_installer_installed_is_fine() {
+  echo rules >>"$A/agents/AGENTS.md"; commit "$A" "rules"
+  KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
+  sync "$B"
+  check "${FUNCNAME[0]}" test "$code" -eq 0
+}
+alert_falls_back_to_notify_send() {
+  stub notify-send
+  # shellcheck source=/dev/null
+  . "$ROOT/knowledge-sync/lib/alert.sh"
+  ROLLOUT_DIR="$scratch/absent" knowledge_alert id "A title" "A body"
+  check "${FUNCNAME[0]}" grep -q '^notify-send -a|' "$calls"
+}
+alert_never_fails() {
+  # shellcheck source=/dev/null
+  . "$ROOT/knowledge-sync/lib/alert.sh"
+  local rc=0
+  PATH="/usr/bin-none" knowledge_alert id t b 2>/dev/null || rc=$?
+  check "${FUNCNAME[0]}" test "$rc" -eq 0
+}
+
+for fn in push_local_fact pull_remote_fact non_ff_retries_after_rebase \
+  rebase_conflict_moves_commits_to_conflict_branch hook_reject_keeps_allowed_commits \
+  long_offline_rebase offline_exit_2_nothing_lost offline_after_fetch_push_fails_exit_2 \
+  dirty_tree_exit_2 runs_installer_when_rules_change no_installer_when_only_facts_change \
+  no_installer_installed_is_fine alert_falls_back_to_notify_send alert_never_fails; do
+  t "$fn"
+done
+
+if [ "$failures" -ne 0 ]; then
+  printf '%d failure(s)\n' "$failures"
+  exit 1
+fi
+printf 'all passed\n'

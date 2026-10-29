@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# Sync this machine's checkout with the knowledge repo on the home server.
+#
+# Usage: knowledge-sync [--repo DIR]
+# Exit codes: 0 in sync; 1 recovered from a conflict (alert raised); 2 could not run, nothing lost.
+# Environment: KNOWLEDGE_REPO (default repo), KNOWLEDGE_HOSTNAME (default $(hostname)).
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+find_lib() { # find_lib NAME -> prints path of the first existing candidate
+  local c
+  for c in "$here/../../knowledge-server/lib/$1" "$here/../lib/$1" "$here/$1"; do
+    if [ -f "$c" ]; then
+      printf '%s\n' "$c"
+      return 0
+    fi
+  done
+  printf 'knowledge-sync: cannot find %s\n' "$1" >&2
+  return 1
+}
+# shellcheck source=/dev/null
+. "$(find_lib agent-paths.sh)"
+# shellcheck source=/dev/null
+. "$(find_lib alert.sh)"
+
+die() { # die MESSAGE: could not run, nothing lost
+  printf 'knowledge-sync: %s\n' "$*" >&2
+  exit 2
+}
+
+repo="${KNOWLEDGE_REPO:-/mnt/work/projects/machine-configuration-common}"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --repo)
+      [ "$#" -ge 2 ] || die "--repo needs a directory"
+      repo="$2"
+      shift 2
+      ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+
+host="${KNOWLEDGE_HOSTNAME:-$(hostname)}"
+max_attempts=3
+
+cd "$repo" || die "cannot enter $repo"
+git rev-parse --git-dir >/dev/null 2>&1 || die "$repo is not a git repository"
+[ "$(git symbolic-ref --short -q HEAD || true)" = main ] || die "$repo is not on branch main"
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  die "uncommitted changes in $repo; not syncing"
+fi
+
+start_head="$(git rev-parse HEAD)"
+recovered=0
+alerts=0
+conflict_n=0
+
+run_installer() {
+  local changed
+  changed="$(git diff --name-only "$start_head" HEAD -- agents/AGENTS.md "agents/machines/$host.md" 2>/dev/null || true)"
+  [ -n "$changed" ] || return 0
+  if command -v install-agent-instructions >/dev/null 2>&1; then
+    KNOWLEDGE_UNATTENDED=1 install-agent-instructions || printf 'knowledge-sync: install-agent-instructions failed\n' >&2
+  fi
+  return 0
+}
+
+finish() { # finish CODE
+  run_installer
+  exit "$1"
+}
+
+# push_conflict_branch -> prints the branch name; returns 1 if the push failed.
+push_conflict_branch() {
+  local name
+  conflict_n=$((conflict_n + 1))
+  name="conflict/$host/$(date +%Y%m%d-%H%M%S)"
+  [ "$conflict_n" -eq 1 ] || name="$name-$conflict_n"
+  git push -q origin "HEAD:refs/heads/$name" >/dev/null 2>&1 || return 1
+  printf '%s\n' "$name"
+}
+
+raise() { # raise TITLE BODY
+  alerts=$((alerts + 1))
+  knowledge_alert "knowledge-sync-conflict-$host" "$1" "$2"
+}
+
+# commit_allowed COMMIT -> 0 if every path the commit changes is one an agent may change.
+commit_allowed() {
+  local c="$1" status p1 p2 any=0
+  while IFS= read -r -d '' status; do
+    any=1
+    case "${status:0:1}" in
+      R | C)
+        IFS= read -r -d '' p1
+        IFS= read -r -d '' p2
+        agent_path_allowed D "$p1" && agent_path_allowed A "$p2" || return 1
+        ;;
+      *)
+        IFS= read -r -d '' p1
+        agent_path_allowed "$status" "$p1" || return 1
+        ;;
+    esac
+  done < <(git diff-tree -r -M -C --root --no-commit-id --name-status -z "$c")
+  [ "$any" -eq 1 ]
+}
+
+# Move local commits to a conflict branch, reset to origin/main, then (first time only)
+# cherry-pick the commits an agent may push. Called after a failed rebase or a hook rejection.
+recover() { # recover MODE(rebase|hook) REASON
+  local mode="$1" reason="$2" orig branch c picked=0 skipped=0
+  orig="$(git rev-parse HEAD)"
+  local commits
+  commits="$(git rev-list --reverse --no-merges "origin/main..$orig")"
+  branch="$(push_conflict_branch)" || die "could not push a conflict branch; local commits kept"
+  git reset -q --hard origin/main
+  if [ "$mode" = hook ] && [ "$recovered" -eq 0 ]; then
+    while IFS= read -r c; do
+      [ -n "$c" ] || continue
+      if commit_allowed "$c" && git cherry-pick --allow-empty "$c" >/dev/null 2>&1; then
+        picked=$((picked + 1))
+      else
+        git cherry-pick --abort >/dev/null 2>&1 || true
+        skipped=$((skipped + 1))
+      fi
+    done <<<"$commits"
+  fi
+  recovered=1
+  raise "Knowledge sync on $host: $reason" \
+    "Local commits were saved to $branch on the server. Kept $picked, set aside $skipped. Review the branch and merge by hand."
+}
+
+attempt=0
+while :; do
+  attempt=$((attempt + 1))
+  [ "$attempt" -le "$((max_attempts + recovered))" ] || die "main kept moving; gave up after $max_attempts tries"
+
+  git fetch -q origin >/dev/null 2>&1 || die "cannot reach origin"
+  git rev-parse -q --verify origin/main >/dev/null || die "origin has no main"
+
+  if ! git rebase -q origin/main >/dev/null 2>&1; then
+    git rebase --abort >/dev/null 2>&1 || true
+    recover rebase "rebase conflict"
+    finish 1
+  fi
+
+  if [ -z "$(git rev-list "origin/main..HEAD")" ]; then
+    finish "$((recovered))"
+  fi
+
+  push_out=0
+  out="$(git push origin HEAD:main 2>&1)" || push_out=$?
+  if [ "$push_out" -eq 0 ]; then
+    if [ "$recovered" -eq 1 ]; then finish 1; fi
+    finish 0
+  fi
+  if grep -q '^remote: knowledge: ' <<<"$out"; then
+    recover hook "server rejected a push"
+    # Try once more with whatever was cherry-picked.
+    continue
+  fi
+  if grep -qiE 'non-fast-forward|fetch first|\(.*stale info\)|! \[rejected\]' <<<"$out"; then
+    continue
+  fi
+  die "push failed: $(tail -n 1 <<<"$out")"
+done
