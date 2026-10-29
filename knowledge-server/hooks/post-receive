@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Mirror the repo to remote "mirror" (GitHub) after a push touching main or conflict/*.
+# Never fails the push; failures go to $GIT_DIR/mirror.log.
+set -u
+
+git_dir="${GIT_DIR:-.}"
+touch_mirror=0
+while read -r _old _new ref; do
+  case "$ref" in
+    refs/heads/main | refs/heads/conflict/*) touch_mirror=1 ;;
+    *) ;;
+  esac
+done
+
+[ "$touch_mirror" = 1 ] || exit 0
+git remote get-url mirror >/dev/null 2>&1 || exit 0
+
+if ! out="$(git push --mirror mirror 2>&1)"; then
+  printf '%s mirror push failed:\n%s\n' "$(date -u +%FT%TZ)" "$out" >>"$git_dir/mirror.log"
+fi
+exit 0
