@@ -16,7 +16,8 @@ state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
 bin_dir="$HOME/.local/bin"
 unit_dir="$config_home/systemd/user"
 key="$HOME/.ssh/id_ed25519_knowledge_$host"
-hook_command='knowledge-sync >/dev/null 2>&1 || true'
+# The SessionStart hook names the repo, so a session syncs the same checkout the timer does.
+hook_command="KNOWLEDGE_REPO=$(printf '%q' "$repo") knowledge-sync >/dev/null 2>&1 || true"
 
 link() { # link TARGET NAME
   ln -sfn "$1" "$bin_dir/$2"
@@ -57,15 +58,19 @@ else
   printf 'install: %s is not a git repository; skipped identity and ssh config\n' "$repo" >&2
 fi
 
-# Claude Code SessionStart hook, added once.
+# Claude Code SessionStart hook, added once. An earlier knowledge-sync hook (with or without a
+# KNOWLEDGE_REPO) is removed first, so a reinstall or a moved repo leaves exactly one.
 settings="$HOME/.claude/settings.json"
 mkdir -p "$HOME/.claude"
 [ -s "$settings" ] || echo '{}' >"$settings"
-if ! jq -e --arg c "$hook_command" \
-  '[.hooks.SessionStart[]?.hooks[]? | select(.command == $c)] | length > 0' "$settings" >/dev/null; then
-  jq --arg c "$hook_command" \
-    '.hooks.SessionStart = ((.hooks.SessionStart // []) + [{hooks: [{type: "command", command: $c}]}])' \
-    "$settings" >"$tmp/settings.json"
+jq --arg c "$hook_command" '
+  def ours: (.command // "") | test("(^| )knowledge-sync >/dev/null 2>&1 \\|\\| true$");
+  .hooks.SessionStart = (
+    [(.hooks.SessionStart // [])[] | .hooks = [(.hooks // [])[] | select(ours | not)] | select(.hooks | length > 0)]
+    + [{hooks: [{type: "command", command: $c}]}])' \
+  "$settings" >"$tmp/settings.json"
+# Write only on a real change, so a second run leaves the file (and its formatting) alone.
+if ! jq -n -e --slurpfile a "$settings" --slurpfile b "$tmp/settings.json" '$a == $b' >/dev/null; then
   cat "$tmp/settings.json" >"$settings"
 fi
 

@@ -410,6 +410,19 @@ stuck_alert_every_third_exit_2() {
   check "${FUNCNAME[0]} reset to 0" test "$(cat "$count")" = 0
 }
 
+installer_gets_repo_and_runs_on_decisions() {
+  # shellcheck disable=SC2016 # the stub expands these when it runs
+  printf '#!/usr/bin/env bash\nprintf "install-agent-instructions repo=%%s unattended=%%s\\n" "${KNOWLEDGE_REPO-}" "${KNOWLEDGE_UNATTENDED-}" >>"%s"\n' "$calls" >"$stubs/install-agent-instructions"
+  chmod +x "$stubs/install-agent-instructions"
+  mkdir -p "$A/knowledge/decisions"
+  echo "Use Yazi." >"$A/knowledge/decisions/use-yazi.md"; commit "$A" "decision"
+  KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
+  : >"$calls"
+  sync "$B"
+  check "${FUNCNAME[0]} decision triggers installer" grep -q '^install-agent-instructions ' "$calls"
+  check "${FUNCNAME[0]} repo passed" grep -qxF "install-agent-instructions repo=$B unattended=1" "$calls"
+}
+
 for fn in push_local_fact pull_remote_fact non_ff_retries_after_rebase \
   rebase_conflict_moves_commits_to_conflict_branch hook_reject_keeps_allowed_commits \
   invalid_fact_does_not_block_good_fact untracked_files_exit_2_untouched two_recoveries_two_branches \
@@ -420,7 +433,7 @@ for fn in push_local_fact pull_remote_fact non_ff_retries_after_rebase \
   symlink_commit_set_aside_once copy_like_commit_kept_as_hook_sees_it \
   fetch_times_out_exit_2 push_times_out_exit_2 held_lock_exits_0_untouched \
   untracked_file_appearing_after_start_check_is_kept untracked_file_outside_knowledge_is_kept \
-  stuck_alert_every_third_exit_2; do
+  stuck_alert_every_third_exit_2 installer_gets_repo_and_runs_on_decisions; do
   t "$fn"
 done
 

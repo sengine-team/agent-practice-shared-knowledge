@@ -111,12 +111,16 @@ alerts=0
 conflict_n=0
 conflict_branch=
 
+# run_installer: reassemble ~/.agents/AGENTS.md when a part of it changed: the shared rules, this
+# machine's file or an approved decision.
 run_installer() {
   local changed
-  changed="$(git diff --name-only "$start_head" HEAD -- agents/AGENTS.md "agents/machines/$host.md" 2>/dev/null || true)"
+  changed="$(git diff --name-only "$start_head" HEAD -- agents/AGENTS.md "agents/machines/$host.md" \
+    knowledge/decisions/ 2>/dev/null || true)"
   [ -n "$changed" ] || return 0
   if command -v install-agent-instructions >/dev/null 2>&1; then
-    KNOWLEDGE_UNATTENDED=1 install-agent-instructions || printf 'knowledge-sync: install-agent-instructions failed\n' >&2
+    KNOWLEDGE_REPO="$repo" KNOWLEDGE_UNATTENDED=1 install-agent-instructions ||
+      printf 'knowledge-sync: install-agent-instructions failed\n' >&2
   fi
   return 0
 }

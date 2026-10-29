@@ -70,8 +70,10 @@ check "units installed with PATH and KNOWLEDGE_REPO" bash -c '
   test -f "$1/knowledge-sync.timer"' _ "$unit_dir" "$repo"
 check "timer enabled and started" grep -Fxq -- '--user enable --now knowledge-sync.timer' "$SYSTEMCTL_LOG"
 
-hook_count() { jq '[.hooks.SessionStart[]?.hooks[]? | select(.command == "knowledge-sync >/dev/null 2>&1 || true")] | length' "$settings"; }
-check "session hook present once" test "$(hook_count)" = 1
+hook_cmd="KNOWLEDGE_REPO=$(printf '%q' "$repo") knowledge-sync >/dev/null 2>&1 || true"
+hook_count() { jq --arg c "$hook_cmd" '[.hooks.SessionStart[]?.hooks[]? | select(.command == $c)] | length' "$settings"; }
+old_hook_count() { jq '[.hooks.SessionStart[]?.hooks[]? | select(.command == "knowledge-sync >/dev/null 2>&1 || true")] | length' "$settings"; }
+check "session hook present once, with KNOWLEDGE_REPO" test "$(hook_count)" = 1
 bash "$INSTALLER" >"$scratch/out2" 2>&1 <<<"" || { bad "second run exits 0"; cat "$scratch/out2"; }
 check "adds_session_start_hook_once" test "$(hook_count)" = 1
 check "keeps_existing_settings_keys" bash -c '
@@ -94,6 +96,15 @@ check "existing key kept on rerun" test "$fp_before" = "$(cat "$key.pub")"
 
 check "receipt records source and commit" bash -c '
   d="$1/installed-components/knowledge-sync"; grep -Fq "$2" "$d"/* && grep -Fq "$(git -C "$2" rev-parse HEAD)" "$d"/*' _ "$XDG_STATE_HOME" "$ROOT"
+
+# An older install's hook, without KNOWLEDGE_REPO, is replaced rather than kept beside the new one.
+jq '.hooks.SessionStart += [{hooks: [{type: "command", command: "knowledge-sync >/dev/null 2>&1 || true"}]}]' \
+  "$settings" >"$scratch/s.json" && cat "$scratch/s.json" >"$settings"
+bash "$INSTALLER" >/dev/null 2>&1
+check "old session hook replaced" test "$(old_hook_count)" = 0
+check "new session hook once after migration" test "$(hook_count)" = 1
+check "other session hooks kept after migration" bash -c \
+  'jq -e "[.hooks.SessionStart[].hooks[].command] | index(\"echo existing\") != null" "$1" >/dev/null' _ "$settings"
 
 # Fresh settings file is created when absent
 rm -f "$settings"
