@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016  # bash -c bodies are single-quoted on purpose
+# Tests for knowledge-sync/install.sh, run against a scratch HOME and a fake systemctl.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+INSTALLER="$ROOT/knowledge-sync/install.sh"
+UNITS="$ROOT/knowledge-sync/systemd"
+
+failures=0
+ok() { printf 'ok   - %s\n' "$1"; }
+bad() { printf 'FAIL - %s\n' "$1"; failures=$((failures + 1)); }
+check() {
+  local description="$1"
+  shift
+  if "$@"; then ok "$description"; else bad "$description"; fi
+}
+
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+
+export HOME="$scratch/home"
+export XDG_CONFIG_HOME="$HOME/.config"
+export XDG_DATA_HOME="$HOME/.local/share"
+export XDG_STATE_HOME="$HOME/.local/state"
+export XDG_CACHE_HOME="$HOME/.cache"
+export KNOWLEDGE_HOSTNAME=testhost
+mkdir -p "$HOME" "$scratch/bin"
+
+cat >"$scratch/bin/systemctl" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$SYSTEMCTL_LOG"
+exit 0
+FAKE
+chmod +x "$scratch/bin/systemctl"
+export SYSTEMCTL_LOG="$scratch/systemctl.log"
+: >"$SYSTEMCTL_LOG"
+export PATH="$scratch/bin:$PATH"
+
+repo="$scratch/repo"
+git init -q "$repo"
+git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+
+unit_dir="$XDG_CONFIG_HOME/systemd/user"
+settings="$HOME/.claude/settings.json"
+key="$HOME/.ssh/id_ed25519_knowledge_testhost"
+
+# Unit files (static)
+check "timer_is_5_minutes_persistent" bash -c \
+  'grep -Fxq "OnCalendar=*:0/5" "$1" && grep -Fxq "Persistent=true" "$1" && grep -Fxq "OnStartupSec=1min" "$1"' _ "$UNITS/knowledge-sync.timer"
+check "service_is_oneshot_success_exit_1" bash -c \
+  'grep -Fxq "Type=oneshot" "$1" && grep -Fxq "SuccessExitStatus=1" "$1"' _ "$UNITS/knowledge-sync.service"
+
+# Existing settings that must survive
+mkdir -p "$HOME/.claude"
+cat >"$settings" <<'JSON'
+{"model":"opus","permissions":{"allow":["Bash(ls)"]},"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo existing"}]}],"Stop":[{"hooks":[{"type":"command","command":"echo stop"}]}]}}
+JSON
+
+export KNOWLEDGE_REPO="$repo"
+out="$scratch/out1"
+(bash "$INSTALLER" >"$out" 2>&1) || { bad "installer exits 0"; cat "$out"; }
+
+check "links_both_binaries" bash -c '
+  [ "$(readlink "$1/knowledge-sync")" = "$2/knowledge-sync/bin/knowledge-sync" ] &&
+  [ "$(readlink "$1/knowledge-review")" = "$2/knowledge-sync/bin/knowledge-review" ]' _ "$HOME/.local/bin" "$ROOT"
+check "units installed with PATH and KNOWLEDGE_REPO" bash -c '
+  grep -Fxq "Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin" "$1/knowledge-sync.service" &&
+  grep -Fxq "Environment=KNOWLEDGE_REPO=$2" "$1/knowledge-sync.service" &&
+  test -f "$1/knowledge-sync.timer"' _ "$unit_dir" "$repo"
+check "timer enabled and started" grep -Fxq -- '--user enable --now knowledge-sync.timer' "$SYSTEMCTL_LOG"
+
+hook_count() { jq '[.hooks.SessionStart[]?.hooks[]? | select(.command == "knowledge-sync >/dev/null 2>&1 || true")] | length' "$settings"; }
+check "session hook present once" test "$(hook_count)" = 1
+bash "$INSTALLER" >"$scratch/out2" 2>&1 <<<"" || { bad "second run exits 0"; cat "$scratch/out2"; }
+check "adds_session_start_hook_once" test "$(hook_count)" = 1
+check "keeps_existing_settings_keys" bash -c '
+  jq -e ".model == \"opus\" and .permissions.allow[0] == \"Bash(ls)\" and .hooks.Stop[0].hooks[0].command == \"echo stop\"
+    and ([.hooks.SessionStart[].hooks[].command] | index(\"echo existing\") != null)" "$1" >/dev/null' _ "$settings"
+
+check "sets_repo_identity" bash -c '
+  [ "$(git -C "$1" config --local user.name)" = ntwest ] &&
+  [ "$(git -C "$1" config --local user.email)" = "7564298+ntwest@users.noreply.github.com" ]' _ "$repo"
+check "sets core.sshCommand" test "$(git -C "$repo" config --local core.sshCommand)" = "ssh -i $key -o IdentitiesOnly=yes"
+
+check "generates_agent_key_if_missing: no passphrase" bash -c \
+  'ssh-keygen -y -P "" -f "$1" >/dev/null 2>&1 && grep -q "knowledge-agent@testhost" "$1.pub"' _ "$key"
+check "public key printed with keys/ filename" bash -c \
+  'grep -Fq "$(cut -d" " -f1,2 "$1.pub")" "$2" && grep -Fq "knowledge-server/keys/testhost.pub" "$2"' _ "$key" "$out"
+fp_before="$(cat "$key.pub")"
+bash "$INSTALLER" >/dev/null 2>&1
+check "existing key kept on rerun" test "$fp_before" = "$(cat "$key.pub")"
+
+check "receipt records source and commit" bash -c '
+  d="$1/installed-components/knowledge-sync"; grep -Fq "$2" "$d"/* && grep -Fq "$(git -C "$2" rev-parse HEAD)" "$d"/*' _ "$XDG_STATE_HOME" "$ROOT"
+
+# Fresh settings file is created when absent
+rm -f "$settings"
+bash "$INSTALLER" >/dev/null 2>&1
+check "creates settings.json when absent" test "$(hook_count)" = 1
+
+# Installed symlink must still find the libraries (run from a clone that has the real tree)
+check "linked knowledge-sync resolves its libs" bash -c '"$1" --help >/dev/null 2>&1; [ $? -ne 127 ] && ! "$1" --help 2>&1 | grep -q "cannot find"' _ "$HOME/.local/bin/knowledge-sync"
+
+if [ "$failures" -gt 0 ]; then
+  printf '%d check(s) failed\n' "$failures"
+  exit 1
+fi
+printf 'all checks passed\n'

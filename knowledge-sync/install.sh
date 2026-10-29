@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Install the knowledge-sync client for the current user. Idempotent.
+#
+# Links the binaries into ~/.local/bin, installs and enables the 5-minute timer, adds a Claude Code
+# SessionStart hook, sets the repo-local git identity and ssh key, and records a receipt.
+# Environment: KNOWLEDGE_REPO (repo to configure, default: this checkout),
+#              KNOWLEDGE_HOSTNAME (default: $(hostname)).
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+checkout="$(cd "$here/.." && pwd)"
+repo="${KNOWLEDGE_REPO:-$checkout}"
+host="${KNOWLEDGE_HOSTNAME:-$(hostname)}"
+config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
+bin_dir="$HOME/.local/bin"
+unit_dir="$config_home/systemd/user"
+key="$HOME/.ssh/id_ed25519_knowledge_$host"
+hook_command='knowledge-sync >/dev/null 2>&1 || true'
+
+link() { # link TARGET NAME
+  ln -sfn "$1" "$bin_dir/$2"
+}
+
+mkdir -p "$bin_dir" "$unit_dir"
+link "$here/bin/knowledge-sync" knowledge-sync
+# knowledge-review arrives with a later task; the link is harmless until then.
+link "$here/bin/knowledge-review" knowledge-review
+
+# Units: write to a temp file and replace only on change, so a second run touches nothing.
+put() { # put CONTENT_FILE DEST
+  if ! cmp -s "$1" "$2"; then install -m 0644 "$1" "$2"; fi
+}
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+sed "s|@KNOWLEDGE_REPO@|$repo|" "$here/systemd/knowledge-sync.service" >"$tmp/service"
+put "$tmp/service" "$unit_dir/knowledge-sync.service"
+put "$here/systemd/knowledge-sync.timer" "$unit_dir/knowledge-sync.timer"
+systemctl --user daemon-reload
+systemctl --user enable --now knowledge-sync.timer
+
+# Agent key: no passphrase, one per host.
+mkdir -p "$HOME/.ssh"
+chmod 700 "$HOME/.ssh"
+if [ ! -f "$key" ]; then
+  ssh-keygen -q -t ed25519 -N '' -C "knowledge-agent@$host" -f "$key"
+fi
+
+# Repo-local identity and ssh command.
+if [ -d "$repo/.git" ] || git -C "$repo" rev-parse --git-dir >/dev/null 2>&1; then
+  git -C "$repo" config --local user.name ntwest
+  git -C "$repo" config --local user.email 7564298+ntwest@users.noreply.github.com
+  git -C "$repo" config --local core.sshCommand "ssh -i $key -o IdentitiesOnly=yes"
+else
+  printf 'install: %s is not a git repository; skipped identity and ssh config\n' "$repo" >&2
+fi
+
+# Claude Code SessionStart hook, added once.
+settings="$HOME/.claude/settings.json"
+mkdir -p "$HOME/.claude"
+[ -s "$settings" ] || echo '{}' >"$settings"
+if ! jq -e --arg c "$hook_command" \
+  '[.hooks.SessionStart[]?.hooks[]? | select(.command == $c)] | length > 0' "$settings" >/dev/null; then
+  jq --arg c "$hook_command" \
+    '.hooks.SessionStart = ((.hooks.SessionStart // []) + [{hooks: [{type: "command", command: $c}]}])' \
+    "$settings" >"$tmp/settings.json"
+  cat "$tmp/settings.json" >"$settings"
+fi
+
+# Receipt: where this install came from.
+receipt="$state_home/installed-components/knowledge-sync"
+mkdir -p "$receipt"
+printf '%s\n' "$checkout" >"$receipt/source"
+git -C "$checkout" rev-parse HEAD >"$receipt/commit" 2>/dev/null || echo unknown >"$receipt/commit"
+
+printf '\nknowledge-sync installed for host %s.\n' "$host"
+printf 'Commit this public key as knowledge-server/keys/%s.pub (the name must equal the hostname):\n\n' "$host"
+cat "$key.pub"

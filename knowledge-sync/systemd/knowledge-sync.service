@@ -1,0 +1,10 @@
+[Unit]
+Description=Sync the knowledge repo with the home server
+
+[Service]
+Type=oneshot
+# Exit 1 means a conflict was recovered and an alert raised; that is not a unit failure.
+SuccessExitStatus=1
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=KNOWLEDGE_REPO=@KNOWLEDGE_REPO@
+ExecStart=%h/.local/bin/knowledge-sync

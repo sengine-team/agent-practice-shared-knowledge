@@ -6,7 +6,7 @@
 # Environment: KNOWLEDGE_REPO (default repo), KNOWLEDGE_HOSTNAME (default $(hostname)).
 set -euo pipefail
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 find_lib() { # find_lib NAME -> prints path of the first existing candidate
   local c
   for c in "$here/../../knowledge-server/lib/$1" "$here/../lib/$1" "$here/$1"; do
