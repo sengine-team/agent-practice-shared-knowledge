@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Forced-command wrapper: knowledge-shell ROLE HOST
+# Checks the client asked for git upload/receive on the one repo, sets the role
+# environment for the hooks, then hands the command to git-shell.
+set -euo pipefail
+
+role="${1:-}"
+host="${2:-}"
+case "$role" in agent | owner) ;; *) echo "knowledge-shell: bad role" >&2; exit 1 ;; esac
+[[ "$host" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "knowledge-shell: bad host" >&2; exit 1; }
+
+cmd="${SSH_ORIGINAL_COMMAND:-}"
+re="^(git-receive-pack|git-upload-pack) '?/?(machine-configuration-common(\.git)?)'?$"
+[[ "$cmd" =~ $re ]] || { echo "knowledge-shell: command not allowed" >&2; exit 1; }
+
+# Always address the repo relative to the account home, whatever form the client sent.
+cmd="${BASH_REMATCH[1]} 'machine-configuration-common.git'"
+
+export KNOWLEDGE_ROLE="$role" KNOWLEDGE_HOST="$host"
+exec git-shell -c "$cmd"

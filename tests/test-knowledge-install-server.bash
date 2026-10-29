@@ -48,15 +48,14 @@ creates_bare_repo_with_hooks() {
 
 authorized_keys_agent_line() {
   run_install || return 1
-  # shellcheck disable=SC2016
-  local want='restrict,command="KNOWLEDGE_ROLE=agent KNOWLEDGE_HOST=omarchy-main git-shell -c \"$SSH_ORIGINAL_COMMAND\""'
-  [ "$(grep -c 'KNOWLEDGE_HOST=omarchy-main' "$akeys")" = 1 ] || return 1
+  local want='restrict,command="knowledge-shell agent omarchy-main"'
+  [ "$(grep -c 'knowledge-shell agent omarchy-main' "$akeys")" = 1 ] || return 1
   grep -F -- "$want " "$akeys" | grep -qF 'AAAAagentkey'
 }
 
 authorized_keys_owner_line() {
   run_install || return 1
-  [ "$(grep -c 'KNOWLEDGE_ROLE=owner KNOWLEDGE_HOST=owner' "$akeys")" = 1 ] || return 1
+  [ "$(grep -c 'knowledge-shell owner owner' "$akeys")" = 1 ] || return 1
   [ "$(wc -l <"$akeys")" = 2 ] || return 1
   [ "$(stat -c %a "$akeys")" = 600 ]
 }
@@ -110,9 +109,69 @@ post_receive_noop_without_mirror() {
   [ ! -s "$repo/mirror.log" ]
 }
 
+# Run the real git-shell the way sshd would, from an authorized_keys command= value.
+fake_ssh="$scratch/fake-ssh"
+cat >"$fake_ssh" <<'FAKE'
+#!/usr/bin/env bash
+# fake-ssh HOST COMMAND: act like sshd with the forced command for the key in $FAKE_KEYLINE.
+cmd="${*: -1}"
+forced="$(sed -n 's/^restrict,command="\([^"]*\)".*/\1/p' "$FAKE_AKEYS" | head -n 1)"
+SSH_ORIGINAL_COMMAND="$cmd" HOME="$FAKE_HOME" exec git-shell -c "$forced"
+FAKE
+chmod +x "$fake_ssh"
+
+via_shell() { # via_shell URL
+  GIT_SSH_COMMAND="$fake_ssh" FAKE_AKEYS="$akeys" FAKE_HOME="$fakeroot/var/lib/knowledge-git" \
+    git ls-remote "$1" >"$scratch/ls.out" 2>"$scratch/ls.err"
+}
+
+git_shell_reaches_repo() {
+  run_install || return 1
+  local w="$scratch/w3"
+  rm -rf "$w"
+  git init -q -b main "$w"
+  echo hi >"$w/f"
+  git -C "$w" add f
+  git -C "$w" commit -q -m c
+  git -C "$w" push -q "$repo" main
+  via_shell "ssh://knowledge-git@host/machine-configuration-common.git" || return 1
+  grep -q 'refs/heads/main' "$scratch/ls.out" || return 1
+  via_shell "knowledge-git@host:machine-configuration-common.git" &&
+    grep -q 'refs/heads/main' "$scratch/ls.out"
+}
+
+git_shell_refuses_non_git_command() {
+  run_install || return 1
+  local forced
+  forced="$(sed -n 's/^restrict,command="\([^"]*\)".*/\1/p' "$akeys" | head -n 1)"
+  ! SSH_ORIGINAL_COMMAND='ls /' HOME="$fakeroot/var/lib/knowledge-git" git-shell -c "$forced" >/dev/null 2>&1
+}
+
+git_shell_refuses_wrong_repo() {
+  run_install || return 1
+  ! via_shell "ssh://knowledge-git@host/other.git" &&
+    ! via_shell "ssh://knowledge-git@host/etc/passwd"
+}
+
+install_fails_keeping_akeys() { # install_fails_keeping_akeys NAME CONTENT
+  run_install || return 1
+  local before bad="$scratch/badkeys"
+  before="$(cat "$akeys")"
+  rm -rf "$bad"
+  mkdir -p "$bad"
+  if [ -n "$2" ]; then printf '%s\n' "$2" >"$bad/$1"; fi
+  ! bash "$INSTALL" --root "$fakeroot" --no-account --keys "$bad" >/dev/null 2>&1 &&
+    [ "$(cat "$akeys")" = "$before" ]
+}
+bad_key_file_name_rejected() { install_fails_keeping_akeys 'Bad_Name.pub' 'ssh-ed25519 AAAA x'; }
+key_with_leading_options_rejected() { install_fails_keeping_akeys 'h.pub' 'command="x" ssh-ed25519 AAAA x'; }
+no_keys_fails() { install_fails_keeping_akeys 'unused' ''; }
+
 for name in creates_bare_repo_with_hooks authorized_keys_agent_line authorized_keys_owner_line \
   rerun_is_idempotent existing_repo_content_kept post_receive_mirrors_when_remote_configured \
-  post_receive_noop_without_mirror; do
+  post_receive_noop_without_mirror git_shell_reaches_repo \
+  git_shell_refuses_non_git_command git_shell_refuses_wrong_repo bad_key_file_name_rejected \
+  key_with_leading_options_rejected no_keys_fails; do
   rm -rf "$fakeroot"
   check "$name" "$name"
 done

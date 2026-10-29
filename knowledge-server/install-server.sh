@@ -39,18 +39,29 @@ for f in pre-receive post-receive; do
 done
 install -m 644 "$here"/lib/fact-check.sh "$here"/lib/agent-paths.sh "$repo/hooks/"
 
+mkdir -p "$root$home/git-shell-commands"
+install -m 755 "$here/git-shell-commands/knowledge-shell" "$root$home/git-shell-commands/knowledge-shell"
+
 mkdir -p "$ssh_dir"
 chmod 700 "$ssh_dir"
 tmp="$(mktemp "$ssh_dir/authorized_keys.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+fail() { echo "install-server: $*" >&2; exit 1; }
 shopt -s nullglob
+count=0
 for pub in "$keys_dir"/*.pub; do
   name="$(basename "$pub" .pub)"
+  [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || fail "bad key file name: $name.pub"
   if [ "$name" = owner ]; then role=owner; else role=agent; fi
   key="$(head -n 1 "$pub")"
-  # shellcheck disable=SC2016
-  printf 'restrict,command="KNOWLEDGE_ROLE=%s KNOWLEDGE_HOST=%s git-shell -c \\"$SSH_ORIGINAL_COMMAND\\""' "$role" "$name" >>"$tmp"
-  printf ' %s\n' "$key" >>"$tmp"
+  case "${key%% *}" in
+    ssh-ed25519 | sk-ssh-ed25519@openssh.com | ecdsa-sha2-nistp256 | sk-ecdsa-sha2-nistp256@openssh.com | ssh-rsa) ;;
+    *) fail "$name.pub does not start with a known key type" ;;
+  esac
+  printf 'restrict,command="knowledge-shell %s %s" %s\n' "$role" "$name" "$key" >>"$tmp"
+  count=$((count + 1))
 done
+[ "$count" -gt 0 ] || fail "no *.pub keys found in $keys_dir"
 chmod 600 "$tmp"
 mv "$tmp" "$ssh_dir/authorized_keys"
 
