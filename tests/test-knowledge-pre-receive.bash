@@ -135,6 +135,32 @@ rename_out_of_facts_rejected() {
   push agent omarchy-main main
   check "${FUNCNAME[0]}" rejected
 }
+rename_to_cases_rejected() {
+  git -C "$work" mv knowledge/facts/a.md agents/cases/new.md; commit mv
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+  check "${FUNCNAME[0]} names rename" grep -q 'rename or copy' "$out"
+}
+rename_within_facts_rejected() {
+  git -C "$work" mv knowledge/facts/a.md knowledge/facts/b.md; commit mv
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+  check "${FUNCNAME[0]} names rename" grep -q 'rename or copy' "$out"
+}
+owner_bad_fact_rejected() {
+  fact '' 2026-10-29 2 >"$work/knowledge/facts/b.md"; commit add
+  push owner omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+}
+owner_conflict_branch_update_accepted() {
+  git -C "$work" checkout -q -b c
+  local ref=refs/heads/conflict/omarchy-legion-laptop/20261029-1200
+  echo x >>"$work/agents/AGENTS.md"; commit edit
+  push owner omarchy-main "c:$ref"
+  echo y >>"$work/agents/AGENTS.md"; commit edit2
+  push owner omarchy-main "c:$ref"
+  check "${FUNCNAME[0]}" accepted
+}
 fact_missing_machine_rejected() {
   fact '' 2026-10-29 2 >"$work/knowledge/facts/b.md"; commit add
   push agent omarchy-main main
@@ -234,7 +260,8 @@ agent_merge_commit_rejected() {
 for name in agent_fact_add_accepted agent_inbox_change_accepted agent_case_add_accepted \
   agent_case_modify_rejected agent_case_delete_rejected agent_agents_md_rejected \
   agent_decisions_rejected agent_machines_rejected mixed_commit_rejected \
-  rename_out_of_facts_rejected fact_missing_machine_rejected fact_missing_checked_rejected \
+  rename_out_of_facts_rejected rename_to_cases_rejected rename_within_facts_rejected \
+  owner_bad_fact_rejected owner_conflict_branch_update_accepted fact_missing_machine_rejected fact_missing_checked_rejected \
   fact_21_body_lines_rejected fact_20_body_lines_accepted force_push_rejected_agent \
   force_push_rejected_owner delete_branch_rejected other_branch_rejected \
   conflict_branch_create_accepted_any_content conflict_branch_wrong_host_rejected \

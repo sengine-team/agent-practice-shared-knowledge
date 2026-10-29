@@ -116,9 +116,9 @@ while read -r old new ref; do
     check_identity "$c"
   done
 
-  if [ "$role" = agent ] && [ "$ref" = refs/heads/main ]; then
+  if [ "$ref" = refs/heads/main ]; then
     for c in $commits; do
-      check_agent_commit "$c"
+      [ "$role" != agent ] || check_agent_commit "$c"
       check_facts "$new" "$c"
     done
   fi

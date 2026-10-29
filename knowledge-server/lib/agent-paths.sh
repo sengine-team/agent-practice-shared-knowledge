@@ -5,7 +5,8 @@
 # STATUS is a git diff-tree --name-status letter (A, M, D, R100, C75, ...).
 # Returns 0 if an agent may make that change on main, else 1.
 agent_path_allowed() {
-  local status="${1:?status}" path="${2:?path}"
+  local status="${1-}" path="${2-}"
+  [ -n "$status" ] && [ -n "$path" ] || return 1
   case "/$path/" in
     */../* | */./* | *//*) return 1 ;;
   esac
