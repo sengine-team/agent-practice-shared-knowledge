@@ -261,6 +261,63 @@ agent_merge_commit_rejected() {
   check "${FUNCNAME[0]}" rejected
 }
 
+# A bare repo with the hook but no main yet, and $work holding one allowed commit.
+empty_server() {
+  rm -rf "$server" "$work"
+  git init -q --bare -b main "$server"
+  cp "$HOOK_SRC" "$server/hooks/pre-receive"
+  cp "$LIB_SRC"/*.sh "$server/hooks/"
+  chmod +x "$server/hooks/pre-receive"
+  git init -q -b main "$work"
+  git -C "$work" remote add origin "file://$server"
+  mkdir -p "$work/knowledge/facts"
+  fact m1 2026-10-01 3 >"$work/knowledge/facts/a.md"
+  commit seed
+}
+agent_create_main_rejected() {
+  empty_server
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+  check "${FUNCNAME[0]} names it" grep -q 'may not create main' "$out"
+  check "${FUNCNAME[0]} no main" bash -c "! git -C '$server' rev-parse -q --verify refs/heads/main"
+}
+owner_create_main_accepted() {
+  empty_server
+  push owner omarchy-main main
+  check "${FUNCNAME[0]}" accepted
+}
+agent_symlink_in_inbox_rejected() {
+  ln -s ../../agents/AGENTS.md "$work/knowledge/inbox/link.md"; commit link
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+  check "${FUNCNAME[0]} names mode" grep -q 'mode 120000' "$out"
+}
+agent_gitlink_in_cases_rejected() {
+  local sha
+  sha="$(git -C "$work" rev-parse HEAD)"
+  git -C "$work" update-index --add --cacheinfo "160000,$sha,agents/cases/sub"
+  git -C "$work" commit -q -m gitlink
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+  check "${FUNCNAME[0]} names mode" grep -q 'mode 160000' "$out"
+}
+agent_executable_fact_rejected() {
+  fact m2 2026-10-29 2 >"$work/knowledge/facts/b.md"
+  chmod +x "$work/knowledge/facts/b.md"; commit exec
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+}
+agent_mode_change_only_rejected() {
+  chmod +x "$work/knowledge/inbox/i.md"; commit chmod
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+}
+owner_symlink_accepted() {
+  ln -s AGENTS.md "$work/agents/link.md"; commit link
+  push owner omarchy-main main
+  check "${FUNCNAME[0]}" accepted
+}
+
 for name in agent_fact_add_accepted agent_inbox_change_accepted agent_case_add_accepted \
   agent_case_modify_rejected agent_case_delete_rejected agent_agents_md_rejected \
   agent_decisions_rejected agent_machines_rejected mixed_commit_rejected \
@@ -270,7 +327,10 @@ for name in agent_fact_add_accepted agent_inbox_change_accepted agent_case_add_a
   force_push_rejected_owner delete_branch_rejected other_branch_rejected \
   conflict_branch_create_accepted_any_content conflict_branch_wrong_host_rejected \
   conflict_branch_update_rejected owner_any_path_accepted wrong_author_rejected \
-  wrong_committer_rejected missing_role_rejected agent_merge_commit_rejected; do
+  wrong_committer_rejected missing_role_rejected agent_merge_commit_rejected \
+  agent_create_main_rejected owner_create_main_accepted agent_symlink_in_inbox_rejected \
+  agent_gitlink_in_cases_rejected agent_executable_fact_rejected agent_mode_change_only_rejected \
+  owner_symlink_accepted; do
   t "$name"
 done
 

@@ -289,13 +289,35 @@ no_alert_when_inbox_empty() {
   check "${FUNCNAME[0]}" test ! -s "$calls"
 }
 
+symlink_commit_set_aside_once() {
+  fact 2 x >"$B/knowledge/facts/good.md"; commit "$B" "good fact"
+  ln -s ../facts/good.md "$B/knowledge/inbox/link.md"; commit "$B" "inbox link"
+  sync "$B"
+  check "${FUNCNAME[0]} good on main" server_has_msg "good fact"
+  check "${FUNCNAME[0]} link on conflict" conflict_has_msg "inbox link"
+  check "${FUNCNAME[0]} one conflict branch" test "$(conflict_ref | wc -l)" -eq 1
+  check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
+}
+copy_like_commit_kept_as_hook_sees_it() {
+  # Modify a.md and add c.md holding a.md's old content: -C would call c.md a copy (refused),
+  # the hook's -M sees an add and a modify (allowed). The client must agree with the hook.
+  cp "$B/knowledge/facts/a.md" "$B/knowledge/facts/c.md"
+  fact 3 changed >"$B/knowledge/facts/a.md"; commit "$B" "copy-like"
+  echo more >>"$B/agents/AGENTS.md"; commit "$B" "rules edit"
+  sync "$B"
+  check "${FUNCNAME[0]} copy-like on main" server_has_msg "copy-like"
+  check "${FUNCNAME[0]} rules edit on conflict" conflict_has_msg "rules edit"
+  check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
+}
+
 for fn in push_local_fact pull_remote_fact non_ff_retries_after_rebase \
   rebase_conflict_moves_commits_to_conflict_branch hook_reject_keeps_allowed_commits \
   invalid_fact_does_not_block_good_fact untracked_files_exit_2_untouched two_recoveries_two_branches \
   long_offline_rebase offline_exit_2_nothing_lost offline_after_fetch_push_fails_exit_2 \
   dirty_tree_exit_2 runs_installer_when_rules_change no_installer_when_only_facts_change \
   no_installer_installed_is_fine alert_falls_back_to_notify_send alert_never_fails \
-  alert_when_inbox_nonempty_on_main_only no_alert_when_inbox_empty; do
+  alert_when_inbox_nonempty_on_main_only no_alert_when_inbox_empty \
+  symlink_commit_set_aside_once copy_like_commit_kept_as_hook_sees_it; do
   t "$fn"
 done
 

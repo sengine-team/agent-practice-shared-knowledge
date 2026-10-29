@@ -44,25 +44,8 @@ check_identity() { # commit
 }
 
 check_agent_commit() { # commit
-  local c="$1" parents status p1 p2
-  parents="$(git rev-list --parents -n1 "$c")"
-  # shellcheck disable=SC2086
-  set -- $parents
-  [ "$#" -le 2 ] || reject "commit ${c:0:12} is a merge; agents may not push merges to main"
-  while IFS= read -r -d '' status; do
-    case "${status:0:1}" in
-      R | C)
-        IFS= read -r -d '' p1
-        IFS= read -r -d '' p2
-        agent_path_allowed D "$p1" || reject "agents may not rename or copy $p1 (commit ${c:0:12})"
-        agent_path_allowed A "$p2" || reject "agents may not write $p2 (commit ${c:0:12})"
-        ;;
-      *)
-        IFS= read -r -d '' p1
-        agent_path_allowed "$status" "$p1" || reject "agents may not make change $status to $p1 (commit ${c:0:12})"
-        ;;
-    esac
-  done < <(git diff-tree --root -r -z --no-commit-id --name-status -M "$c")
+  local msg
+  msg="$(agent_commit_violation "$1")" || reject "${msg:-commit ${1:0:12} is not allowed}"
 }
 
 check_facts() { # newrev commit
@@ -93,6 +76,8 @@ while read -r old new ref; do
     refs/heads/main)
       if [ "$old" != "$ZERO" ]; then
         git merge-base --is-ancestor "$old" "$new" || reject "non-fast-forward update of main is not allowed"
+      elif [ "$role" = agent ]; then
+        reject "agents may not create main"
       fi
       ;;
     refs/heads/conflict/*/*)

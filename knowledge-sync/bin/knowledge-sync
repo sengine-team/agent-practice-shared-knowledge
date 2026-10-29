@@ -114,25 +114,18 @@ commit_fact_ok() {
   esac
 }
 
-# commit_allowed COMMIT -> 0 if every path the commit changes is one an agent may change.
+# commit_allowed COMMIT -> 0 if the hook would accept COMMIT from an agent: the same
+# agent_commit_violation check (paths, regular files only, -M rename detection), every fact it
+# writes passes fact_check, and it changes something.
 commit_allowed() {
-  local c="$1" status p1 p2 any=0
-  while IFS= read -r -d '' status; do
+  local c="$1" header status p any=0
+  agent_commit_violation "$c" >/dev/null || return 1
+  while IFS= read -r -d '' header; do
     any=1
-    case "${status:0:1}" in
-      R | C)
-        IFS= read -r -d '' p1
-        IFS= read -r -d '' p2
-        agent_path_allowed D "$p1" && agent_path_allowed A "$p2" || return 1
-        commit_fact_ok "$c" "$p2" || return 1
-        ;;
-      *)
-        IFS= read -r -d '' p1
-        agent_path_allowed "$status" "$p1" || return 1
-        [ "${status:0:1}" = D ] || commit_fact_ok "$c" "$p1" || return 1
-        ;;
-    esac
-  done < <(git diff-tree -r -M -C --root --no-commit-id --name-status -z "$c")
+    status="${header##* }"
+    IFS= read -r -d '' p
+    [ "${status:0:1}" = D ] || commit_fact_ok "$c" "$p" || return 1
+  done < <(agent_diff "$c")
   [ "$any" -eq 1 ]
 }
 
