@@ -2,10 +2,14 @@
 # Sync this machine's checkout with the knowledge repo on the home server.
 #
 # Usage: knowledge-sync [--repo DIR]
-# Exit codes: 0 in sync; 1 recovered from a conflict (alert raised); 2 could not run, nothing lost.
+# Exit codes: 0 in sync, or skipped because another sync or review holds the lock;
+#             1 recovered from a conflict (alert raised); 2 could not run, nothing lost.
+#             Every third exit 2 in a row raises a "sync stuck" alert.
 # Environment: KNOWLEDGE_REPO (default repo), KNOWLEDGE_HOSTNAME (default $(hostname)),
 # KNOWLEDGE_ALERT_HOST (default omarchy-main: the host that alerts about inbox proposals),
-# KNOWLEDGE_NET_TIMEOUT (seconds each fetch or push may take, default 120).
+# KNOWLEDGE_NET_TIMEOUT (seconds each fetch or push may take, default 120),
+# KNOWLEDGE_SYNC_LOCKED=1 (set by knowledge-review, which already holds the lock).
+# Lock: $(git rev-parse --git-dir)/knowledge.lock, shared with knowledge-review.
 set -euo pipefail
 
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -35,9 +39,24 @@ net() {
   timeout -k 5 "$limit" "$@"
 }
 
+fail_count_file=""
 die() { # die MESSAGE: could not run, nothing lost
   printf 'knowledge-sync: %s\n' "$*" >&2
+  count_failure "$*"
   exit 2
+}
+
+# count_failure REASON: count consecutive exit-2 runs; alert on the 3rd and every 3rd after.
+count_failure() {
+  [ -n "$fail_count_file" ] || return 0
+  local n
+  n="$(cat "$fail_count_file" 2>/dev/null || true)"
+  [[ "$n" =~ ^[0-9]+$ ]] || n=0
+  n=$((n + 1))
+  printf '%s\n' "$n" >"$fail_count_file" 2>/dev/null || true
+  if [ $((n % 3)) -eq 0 ]; then
+    knowledge_alert knowledge:sync-stuck "Knowledge sync stuck on $host" "$1"
+  fi
 }
 
 repo="${KNOWLEDGE_REPO:-/mnt/work/projects/machine-configuration-common}"
@@ -56,7 +75,26 @@ host="${KNOWLEDGE_HOSTNAME:-$(hostname)}"
 max_attempts=3
 
 cd "$repo" || die "cannot enter $repo"
-git rev-parse --git-dir >/dev/null 2>&1 || die "$repo is not a git repository"
+git_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || die "$repo is not a git repository"
+
+# One sync or review at a time. A run that finds the lock taken skips quietly: the other run is
+# doing the same work. knowledge-review holds the lock itself and sets KNOWLEDGE_SYNC_LOCKED=1.
+if [ "${KNOWLEDGE_SYNC_LOCKED:-0}" != 1 ]; then
+  exec 9>>"$git_dir/knowledge.lock"
+  if ! flock -n 9; then
+    printf 'knowledge-sync: another knowledge-sync or knowledge-review is running in %s; skipping\n' "$repo" >&2
+    exit 0
+  fi
+fi
+fail_count_file="$git_dir/knowledge-sync.fail-count"
+
+# tree_clean -> 0 if nothing local could be lost: no tracked changes, no untracked files under
+# knowledge/ or agents/.
+tree_clean() {
+  [ -z "$(git status --porcelain --untracked-files=no)" ] &&
+    [ -z "$(git status --porcelain --untracked-files=all -- knowledge agents)" ]
+}
+
 [ "$(git symbolic-ref --short -q HEAD || true)" = main ] || die "$repo is not on branch main"
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   die "uncommitted changes in $repo; not syncing"
@@ -94,6 +132,7 @@ alert_proposals() {
 }
 
 finish() { # finish CODE
+  printf '0\n' >"$fail_count_file" 2>/dev/null || true
   alert_proposals
   run_installer
   exit "$1"
@@ -138,16 +177,34 @@ commit_allowed() {
   [ "$any" -eq 1 ]
 }
 
+# untracked_overwritten_by REV -> prints the first untracked (not ignored) file that REV tracks.
+untracked_overwritten_by() {
+  local f
+  while IFS= read -r -d '' f; do
+    if git cat-file -e "$1:$f" 2>/dev/null; then
+      printf '%s\n' "$f"
+      return 0
+    fi
+  done < <(git ls-files -z --others --exclude-standard)
+  return 0
+}
+
 # Move local commits to a conflict branch, reset to origin/main, then (first time only)
 # cherry-pick the commits an agent may push. Called after a failed rebase or a hook rejection.
 recover() { # recover MODE(rebase|hook) REASON
-  local mode="$1" reason="$2" orig branch c picked=0 skipped=0
+  local mode="$1" reason="$2" orig branch c picked=0 skipped=0 blocker
   orig="$(git rev-parse HEAD)"
+  # Check before pushing anything: an untracked file that origin/main would overwrite means the
+  # reset cannot run, so there is no conflict to set aside yet.
+  blocker="$(untracked_overwritten_by origin/main)"
+  [ -z "$blocker" ] || die "untracked file $blocker would be overwritten by origin/main; not syncing"
   local commits
   commits="$(git rev-list --reverse --no-merges "origin/main..$orig")"
   push_conflict_branch || die "could not push a conflict branch; local commits kept"
   branch="$conflict_branch"
-  git reset -q --hard origin/main
+  # --keep, never --hard: it refuses rather than overwrite local changes or untracked files.
+  git reset -q --keep origin/main ||
+    die "local commits saved to $branch, but resetting to origin/main failed; local commits kept"
   if [ "$mode" = hook ] && [ "$recovered" -eq 0 ]; then
     while IFS= read -r c; do
       [ -n "$c" ] || continue
@@ -169,11 +226,19 @@ while :; do
   attempt=$((attempt + 1))
   [ "$attempt" -le "$((max_attempts + recovered))" ] || die "main kept moving; gave up after $max_attempts tries"
 
+  attempt_head="$(git rev-parse HEAD)"
   net git fetch -q origin >/dev/null 2>&1 || die "cannot reach origin"
   git rev-parse -q --verify origin/main >/dev/null || die "origin has no main"
 
   if ! git rebase -q origin/main >/dev/null 2>&1; then
-    git rebase --abort >/dev/null 2>&1 || true
+    if [ -d "$git_dir/rebase-merge" ] || [ -d "$git_dir/rebase-apply" ]; then
+      git rebase --abort >/dev/null 2>&1 || true
+    fi
+    # A file that appeared after the start check can make the rebase fail; that is not a
+    # conflict, and recovering would reset over it.
+    if [ "$(git rev-parse HEAD)" != "$attempt_head" ] || ! tree_clean; then
+      die "the working tree changed during the sync; nothing changed"
+    fi
     recover rebase "rebase conflict"
     finish 1
   fi

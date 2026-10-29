@@ -338,6 +338,78 @@ push_times_out_exit_2() {
   check "${FUNCNAME[0]} HEAD unchanged" test "$(git -C "$B" rev-parse HEAD)" = "$head"
 }
 
+held_lock_exits_0_untouched() {
+  echo A >"$A/knowledge/inbox/new.md"; commit "$A" "inbox new"
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  fact 2 x >"$B/knowledge/facts/b.md"; commit "$B" "fact b"
+  local head server_before lock_fd
+  head="$(git -C "$B" rev-parse HEAD)"
+  server_before="$(server_main)"
+  exec {lock_fd}>>"$B/.git/knowledge.lock"
+  flock -n "$lock_fd"
+  sync "$B"
+  exec {lock_fd}>&-
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} says why" grep -q 'is running' "$scratch/sync.out"
+  check "${FUNCNAME[0]} HEAD unchanged" test "$(git -C "$B" rev-parse HEAD)" = "$head"
+  check "${FUNCNAME[0]} server unchanged" test "$(server_main)" = "$server_before"
+  check "${FUNCNAME[0]} no fetch" bash -c "! git -C '$B' rev-parse -q --verify origin/main >/dev/null || [ \"\$(git -C '$B' rev-parse origin/main)\" != '$server_before' ]"
+  check "${FUNCNAME[0]} no fail count" test ! -e "$B/.git/knowledge-sync.fail-count"
+  sync "$B"
+  check "${FUNCNAME[0]} runs once the lock is free" server_has_msg "fact b"
+}
+untracked_file_appearing_after_start_check_is_kept() {
+  echo A >"$A/knowledge/inbox/new.md"; commit "$A" "inbox new"
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  fact 2 x >"$B/knowledge/facts/b.md"; commit "$B" "fact b"
+  local head
+  head="$(git -C "$B" rev-parse HEAD)"
+  # The fetch creates the file, after knowledge-sync's start check has passed.
+  printf '#!/usr/bin/env bash\necho mine >"%s/knowledge/inbox/new.md"\nexec git-upload-pack "$@"\n' "$B" >"$stubs/racing-upload-pack"
+  chmod +x "$stubs/racing-upload-pack"
+  git -C "$B" config remote.origin.uploadpack "$stubs/racing-upload-pack"
+  sync "$B"
+  check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
+  check "${FUNCNAME[0]} file kept" grep -qx mine "$B/knowledge/inbox/new.md"
+  check "${FUNCNAME[0]} HEAD unchanged" test "$(git -C "$B" rev-parse HEAD)" = "$head"
+  check "${FUNCNAME[0]} no conflict branch" test -z "$(conflict_ref)"
+  check "${FUNCNAME[0]} no rebase left" test ! -d "$B/.git/rebase-merge" -a ! -d "$B/.git/rebase-apply"
+}
+untracked_file_outside_knowledge_is_kept() {
+  echo A >"$A/notes.txt"; commit "$A" "notes"
+  KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
+  fact 2 x >"$B/knowledge/facts/b.md"; commit "$B" "fact b"
+  echo mine >"$B/notes.txt"
+  local head
+  head="$(git -C "$B" rev-parse HEAD)"
+  sync "$B"
+  check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
+  check "${FUNCNAME[0]} file kept" grep -qx mine "$B/notes.txt"
+  check "${FUNCNAME[0]} HEAD unchanged" test "$(git -C "$B" rev-parse HEAD)" = "$head"
+  check "${FUNCNAME[0]} no conflict branch" test -z "$(conflict_ref)"
+}
+stuck_alert_every_third_exit_2() {
+  recording_notify
+  : >"$calls"
+  git -C "$B" remote set-url origin "file://$scratch/nonexistent.git"
+  local count="$B/.git/knowledge-sync.fail-count"
+  sync "$B"; sync "$B"
+  check "${FUNCNAME[0]} counts" test "$(cat "$count")" = 2
+  check "${FUNCNAME[0]} no alert after 2" bash -c "! grep -q 'Knowledge sync stuck' '$calls'"
+  sync "$B"
+  check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
+  check "${FUNCNAME[0]} alert on 3rd" grep -qF 'Knowledge sync stuck on testhost cannot reach origin' "$calls"
+  : >"$calls"
+  sync "$B"; sync "$B"
+  check "${FUNCNAME[0]} quiet on 4th and 5th" test ! -s "$calls"
+  sync "$B"
+  check "${FUNCNAME[0]} alert on 6th" grep -qF 'Knowledge sync stuck on testhost' "$calls"
+  git -C "$B" remote set-url origin "file://$server"
+  sync "$B"
+  check "${FUNCNAME[0]} exit 0 after recovery" test "$code" -eq 0
+  check "${FUNCNAME[0]} reset to 0" test "$(cat "$count")" = 0
+}
+
 for fn in push_local_fact pull_remote_fact non_ff_retries_after_rebase \
   rebase_conflict_moves_commits_to_conflict_branch hook_reject_keeps_allowed_commits \
   invalid_fact_does_not_block_good_fact untracked_files_exit_2_untouched two_recoveries_two_branches \
@@ -346,7 +418,9 @@ for fn in push_local_fact pull_remote_fact non_ff_retries_after_rebase \
   no_installer_installed_is_fine alert_falls_back_to_notify_send alert_never_fails \
   alert_when_inbox_nonempty_on_main_only no_alert_when_inbox_empty \
   symlink_commit_set_aside_once copy_like_commit_kept_as_hook_sees_it \
-  fetch_times_out_exit_2 push_times_out_exit_2; do
+  fetch_times_out_exit_2 push_times_out_exit_2 held_lock_exits_0_untouched \
+  untracked_file_appearing_after_start_check_is_kept untracked_file_outside_knowledge_is_kept \
+  stuck_alert_every_third_exit_2; do
   t "$fn"
 done
 
