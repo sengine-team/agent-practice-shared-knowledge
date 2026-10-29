@@ -3,8 +3,9 @@
 
 # fact_check FILE
 # Exit 0 when valid; otherwise exit 1 and print the reason on stdout.
+# Fails closed: if awk itself fails (unreadable or missing file), the fact is invalid.
 fact_check() {
-  local file="${1:?file}" reason
+  local file="${1:?file}" reason rc=0
   reason="$(awk '
     function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
     NR == 1 { if ($0 != "---") { print "fact has no frontmatter"; bad = 1; exit } ; state = 1; next }
@@ -24,7 +25,11 @@ fact_check() {
       if (checked !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) { print "fact needs checked: YYYY-MM-DD"; exit }
       if (last > 20) { print "fact body has " last " lines, at most 20 allowed"; exit }
     }
-  ' "$file")"
+  ' "$file" 2>/dev/null)" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'cannot check %s: awk failed with status %d\n' "$file" "$rc"
+    return 1
+  fi
   if [ -n "$reason" ]; then
     printf '%s\n' "$reason"
     return 1
