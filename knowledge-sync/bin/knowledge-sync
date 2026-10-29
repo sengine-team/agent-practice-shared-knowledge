@@ -5,7 +5,7 @@
 # Exit codes: 0 in sync, or skipped because another sync or review holds the lock;
 #             1 recovered from a conflict (alert raised); 2 could not run, nothing lost.
 #             Every third exit 2 in a row raises a "sync stuck" alert.
-# Environment: KNOWLEDGE_REPO (default repo), KNOWLEDGE_HOSTNAME (default $(hostname)),
+# Environment: KNOWLEDGE_REPO (default repo), KNOWLEDGE_HOSTNAME (default: git config knowledge.host, else $(hostname)),
 # KNOWLEDGE_ALERT_HOST (default omarchy-main: the host that alerts about inbox proposals),
 # KNOWLEDGE_NET_TIMEOUT (seconds each fetch or push may take, default 120),
 # KNOWLEDGE_SYNC_LOCKED=1 (set by knowledge-review, which already holds the lock).
@@ -71,11 +71,13 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-host="${KNOWLEDGE_HOSTNAME:-$(hostname)}"
 max_attempts=3
 
 cd "$repo" || die "cannot enter $repo"
 git_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || die "$repo is not a git repository"
+# The install records the host in the repo config, because the timer and the SessionStart hook do
+# not pass KNOWLEDGE_HOSTNAME, and hostname(1) need not match the host's key name.
+host="${KNOWLEDGE_HOSTNAME:-$(git config --get knowledge.host || hostname)}"
 
 # One sync or review at a time. A run that finds the lock taken skips quietly: the other run is
 # doing the same work. knowledge-review holds the lock itself and sets KNOWLEDGE_SYNC_LOCKED=1.

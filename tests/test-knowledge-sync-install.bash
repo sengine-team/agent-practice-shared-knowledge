@@ -68,6 +68,11 @@ check "units installed with PATH and KNOWLEDGE_REPO" bash -c '
   grep -Fxq "Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin" "$1/knowledge-sync.service" &&
   grep -Fxq "Environment=KNOWLEDGE_REPO=$2" "$1/knowledge-sync.service" &&
   test -f "$1/knowledge-sync.timer"' _ "$unit_dir" "$repo"
+check "repo_config_names_the_host" test "$(git -C "$repo" config --local knowledge.host)" = testhost
+# A detached gc would inherit knowledge-sync's lock fd and make later syncs skip silently.
+check "repo_config_keeps_gc_in_the_foreground" bash -c '
+  [ "$(git -C "$1" config --local gc.autoDetach)" = false ] &&
+  [ "$(git -C "$1" config --local maintenance.autoDetach)" = false ]' _ "$repo"
 check "timer enabled and started" grep -Fxq -- '--user enable --now knowledge-sync.timer' "$SYSTEMCTL_LOG"
 
 hook_cmd="KNOWLEDGE_REPO=$(printf '%q' "$repo") knowledge-sync >/dev/null 2>&1 || true"

@@ -51,6 +51,13 @@ fi
 if [ -d "$repo/.git" ] || git -C "$repo" rev-parse --git-dir >/dev/null 2>&1; then
   git -C "$repo" config --local user.name ntwest
   git -C "$repo" config --local user.email 7564298+ntwest@users.noreply.github.com
+  # knowledge-sync reads the host from here: the timer and the SessionStart hook pass no
+  # KNOWLEDGE_HOSTNAME, and hostname(1) need not match the key name on the server.
+  git -C "$repo" config --local knowledge.host "$host"
+  # A detached gc or maintenance run inherits knowledge-sync's lock fd and holds the lock after
+  # the sync exits, so later syncs would skip silently. Keep both in the foreground.
+  git -C "$repo" config --local gc.autoDetach false
+  git -C "$repo" config --local maintenance.autoDetach false
   # Fail fast on a dead network: 10 s to connect, and drop a silent link after about 30 s.
   git -C "$repo" config --local core.sshCommand \
     "ssh -i $key -o IdentitiesOnly=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=2"
