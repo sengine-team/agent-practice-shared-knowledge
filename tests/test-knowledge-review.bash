@@ -228,12 +228,115 @@ unknown_id_exit_2() {
   check "${FUNCNAME[0]} reject" test "$code" -eq 2
 }
 
+approve_syncs_under_its_own_lock() {
+  # The server moved on: approve must sync (under the lock it holds) before it pushes.
+  local C="$scratch/C"
+  rm -rf "$C"
+  git clone -q "file://$server" "$C"
+  mkdir -p "$C/knowledge/facts"
+  printf -- '---\nkind: fact\nmachine: m1\nchecked: 2026-10-29\n---\nx\n' >"$C/knowledge/facts/c.md"
+  git -C "$C" add -A; git -C "$C" commit -q -m "fact c"
+  git -C "$C" push -q origin main >/dev/null 2>&1
+  run approve 20261029-m1-good
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} both on server" bash -c "l=\$(git -C '$server' log main --format=%s); grep -qx 'fact c' <<<\"\$l\" && grep -qx 'Approve 20261029-m1-good' <<<\"\$l\""
+}
+
+approve_refuses_while_locked() {
+  local before pre lock_fd
+  before="$(git -C "$server" rev-parse main)"
+  pre="$(git -C "$A" rev-parse HEAD)"
+  exec {lock_fd}>>"$A/.git/knowledge.lock"
+  flock -n "$lock_fd"
+  KNOWLEDGE_LOCK_WAIT=1 run approve 20261029-m1-good
+  exec {lock_fd}>&-
+  check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
+  check "${FUNCNAME[0]} says why" grep -q 'is running' "$scratch/err"
+  check "${FUNCNAME[0]} server unchanged" test "$(git -C "$server" rev-parse main)" = "$before"
+  check "${FUNCNAME[0]} HEAD unchanged" test "$(git -C "$A" rev-parse HEAD)" = "$pre"
+}
+
+approve_refuses_extra_local_commit() {
+  # A review whose sync step leaves a local agent commit unpushed (here: a stub sync that does
+  # nothing) must not push that commit under the owner key.
+  local bin="$scratch/review-bin" before pre
+  rm -rf "$bin"
+  mkdir -p "$bin"
+  cp "$REVIEW" "$bin/knowledge-review"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$bin/knowledge-sync"
+  chmod +x "$bin/knowledge-review" "$bin/knowledge-sync"
+  printf -- '---\nkind: fact\nmachine: m1\nchecked: 2026-10-29\n---\nlocal\n' >"$A/knowledge/facts/local.md"
+  git -C "$A" add -A; git -C "$A" commit -q -m "local agent fact"
+  before="$(git -C "$server" rev-parse main)"
+  pre="$(git -C "$A" rev-parse HEAD)"
+  code=0
+  "$bin/knowledge-review" --repo "$A" approve 20261029-m1-good >/dev/null 2>"$scratch/err" || code=$?
+  check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
+  check "${FUNCNAME[0]} says why" grep -q 'not only the approval' "$scratch/err"
+  check "${FUNCNAME[0]} nothing pushed" test "$(git -C "$server" rev-parse main)" = "$before"
+  check "${FUNCNAME[0]} back to pre" test "$(git -C "$A" rev-parse HEAD)" = "$pre"
+  check "${FUNCNAME[0]} inbox stays" test -f "$A/knowledge/inbox/20261029-m1-good.md"
+  check "${FUNCNAME[0]} tree clean" test -z "$(git -C "$A" status --porcelain)"
+}
+
+reset_after_failed_push_keeps_untracked_files() {
+  echo mine >"$A/scratch-notes.txt"
+  KNOWLEDGE_ROLE=agent run approve 20261029-m1-good
+  check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
+  check "${FUNCNAME[0]} untracked kept" grep -qx mine "$A/scratch-notes.txt"
+  check "${FUNCNAME[0]} uses reset --keep" grep -q 'reset -q --keep' "$REVIEW"
+  check "${FUNCNAME[0]} no reset --hard" bash -c "! grep -qE 'reset( -q)? --hard' '$REVIEW'"
+}
+
+# target_case NAME TARGET: a proposal for TARGET whose diff edits TARGET; approve must refuse it.
+target_case() {
+  local name="$1" target="$2" id="20261029-m1-t$1" before
+  mkdir -p "$A/$(dirname "$target")"
+  echo "old line" >"$A/$target"
+  proposal "$id" "$target" "old line" "new line" >"$A/knowledge/inbox/$id.md"
+  git -C "$A" add -A; git -C "$A" commit -q -m "target $name"
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  before="$(git -C "$server" rev-parse main)"
+  run approve "$id"
+  check "target_$name exit 1" test "$code" -eq 1
+  check "target_$name says why" grep -q 'target .* is not one a proposal may change' "$scratch/err"
+  check "target_$name nothing pushed" test "$(git -C "$server" rev-parse main)" = "$before"
+  check "target_$name untouched" grep -qx "old line" "$A/$target"
+  check "target_$name inbox stays" test -f "$A/knowledge/inbox/$id.md"
+  check "target_$name tree clean" test -z "$(git -C "$A" status --porcelain)"
+}
+approve_refuses_targets_outside_allow_list() {
+  fresh; target_case sync knowledge-sync/bin/knowledge-sync
+  fresh; target_case hook knowledge-server/hooks/pre-receive
+  fresh; target_case nested agents/machines/sub/x.md
+  fresh; target_case upper agents/projects/Upper.md
+  fresh; target_case rejected knowledge/rejected/x.md
+}
+
+approve_allows_decision_target() {
+  local id=20261029-m1-dec
+  {
+    printf -- '---\nkind: proposal\nid: %s\ntarget: knowledge/decisions/use-yazi.md\nmachine: m1\ndate: 2026-10-29\nsession: s\nonboarding: true\ncases: []\n---\n' "$id"
+    printf '## Change\n```diff\n--- /dev/null\n+++ b/knowledge/decisions/use-yazi.md\n@@ -0,0 +1 @@\n+Use Yazi.\n```\n## Failure\nf\n'
+  } >"$A/knowledge/inbox/$id.md"
+  git -C "$A" add -A; git -C "$A" commit -q -m dec
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  run approve "$id"
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} decision on server" bash -c "git -C '$server' cat-file -e main:knowledge/decisions/use-yazi.md"
+}
+
 for fn in list_json_fields facts_since_filters_by_date approve_applies_diff_and_removes_inbox \
   approve_skill_target_records_decision_only approve_stale_diff_fails_clean reject_moves_with_reason \
   approve_requires_owner_role unknown_id_exit_2 commit_identity_is_ntwest approve_refuses_diff_outside_target diff_shown_before_touch_prompt; do
   t "$fn"
 done
 approve_refuses_bypasses
+approve_refuses_targets_outside_allow_list
+for fn in approve_syncs_under_its_own_lock approve_refuses_while_locked approve_refuses_extra_local_commit \
+  reset_after_failed_push_keeps_untracked_files approve_allows_decision_target; do
+  t "$fn"
+done
 
 if [ "$failures" -ne 0 ]; then
   printf '%d failure(s)\n' "$failures"

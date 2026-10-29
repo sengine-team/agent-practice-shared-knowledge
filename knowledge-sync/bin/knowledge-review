@@ -6,7 +6,11 @@
 #        knowledge-review [--repo DIR] approve ID
 #        knowledge-review [--repo DIR] reject ID REASON
 # Exit codes: 0 done; 1 the change could not be applied or pushed (nothing changed); 2 bad use.
-# Environment: KNOWLEDGE_REPO (default repo), KNOWLEDGE_OWNER_SSH (ssh command for owner pushes).
+# Environment: KNOWLEDGE_REPO (default repo), KNOWLEDGE_OWNER_SSH (ssh command for owner pushes),
+# KNOWLEDGE_LOCK_WAIT (seconds approve and reject wait for the sync lock, default 30).
+# approve and reject hold $(git rev-parse --git-dir)/knowledge.lock from their sync to their push.
+# A proposal target must be agents/AGENTS.md, agents/machines/<name>.md,
+# agents/projects/<name>.md, knowledge/decisions/<name>.md or skill:<repo-path>:<file>.
 set -euo pipefail
 
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -63,6 +67,27 @@ sync_first() {
   [ "$rc" -ne 2 ] || die 2 "knowledge-sync could not run; not acting"
 }
 
+# take_lock: hold the sync lock until this process exits, so no timer sync runs between the
+# review's own sync and its push. knowledge-sync, run from here, sees KNOWLEDGE_SYNC_LOCKED=1.
+take_lock() {
+  local git_dir wait="${KNOWLEDGE_LOCK_WAIT:-30}"
+  [[ "$wait" =~ ^[0-9]+$ ]] || wait=30
+  git_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || die 2 "$repo is not a git repository"
+  exec 9>>"$git_dir/knowledge.lock"
+  flock -w "$wait" 9 ||
+    die 2 "another knowledge-sync or knowledge-review is running in $repo; nothing changed, try again"
+  export KNOWLEDGE_SYNC_LOCKED=1
+}
+
+# target_allowed TARGET -> 0 if a proposal may change TARGET.
+target_allowed() {
+  local name='[a-z0-9][a-z0-9._-]*\.md'
+  [[ "$1" == agents/AGENTS.md ]] && return 0
+  [[ "$1" =~ ^(agents/machines|agents/projects|knowledge/decisions)/$name$ ]] && return 0
+  [[ "$1" =~ ^skill:[^:]+:[^:]+$ ]] && return 0
+  return 1
+}
+
 find_proposal() { # find_proposal ID -> prints path
   local f
   for f in knowledge/inbox/*.md; do
@@ -75,9 +100,9 @@ find_proposal() { # find_proposal ID -> prints path
   die 2 "unknown proposal id: $1"
 }
 
-owner_push() {
+owner_push() { # owner_push SHA: push exactly SHA to main
   GIT_SSH_COMMAND="${KNOWLEDGE_OWNER_SSH:-ssh -i $HOME/.ssh/id_ed25519_sk_ntw_0407 -o IdentitiesOnly=yes}" \
-    git push origin main
+    git push origin "$1:refs/heads/main"
 }
 
 owner_commit() { # owner_commit MESSAGE: commit as ntwest regardless of config or env
@@ -86,19 +111,32 @@ owner_commit() { # owner_commit MESSAGE: commit as ntwest regardless of config o
     git -c user.name=ntwest -c "user.email=$email" commit -q -m "$1"
 }
 
+drop_commit() { # drop_commit PRE: go back to PRE without touching untracked or unrelated files
+  git reset -q --keep "$1" ||
+    printf 'knowledge-review: could not reset to %s; run git reset --keep %s by hand\n' "$1" "$1" >&2
+}
+
 push_or_reset() { # push_or_reset ID PRE_HEAD [DIFF_FILE]: on failure drop the local commit
-  local id="$1" pre="$2" diff="${3-}" err
+  local id="$1" pre="$2" diff="${3-}" err head ahead
+  head="$(git rev-parse HEAD)"
+  # The owner key pushes this one commit and nothing else, such as an agent commit the sync
+  # left behind.
+  ahead="$(git rev-list origin/main..HEAD)"
+  if [ "$ahead" != "$head" ] || [ "$(git rev-parse HEAD^)" != "$(git rev-parse origin/main)" ]; then
+    drop_commit "$pre"
+    die 1 "local main holds commits not only the approval or rejection; not pushing, local commit dropped"
+  fi
   err="$(mktemp)"
   if [ -n "$diff" ]; then
     printf 'Diff to be pushed under the owner key:\n' >&2
     cat "$diff" >&2
   fi
   printf 'Touch your YubiKey to approve %s\n' "$id" >&2
-  if owner_push 2>"$err"; then
+  if owner_push "$head" 2>"$err"; then
     rm -f "$err"
     return 0
   fi
-  git reset -q --hard "$pre"
+  drop_commit "$pre"
   printf 'knowledge-review: push failed, local commit dropped: %s\n' "$(tr '\n' ' ' <"$err")" >&2
   rm -f "$err"
   exit 1
@@ -154,10 +192,12 @@ cmd_facts() {
 cmd_approve() {
   [ "$#" -eq 1 ] || die 2 "usage: approve ID"
   local id="$1" f target pre diff=""
+  take_lock
   sync_first
   f="$(find_proposal "$id")"
   pre="$(git rev-parse HEAD)"
   target="$(fm "$f" target)"
+  target_allowed "$target" || die 1 "target $target is not one a proposal may change; refusing, nothing changed"
   if [[ "$target" == skill:* ]]; then
     local dec="knowledge/decisions/$id.md"
     mkdir -p knowledge/decisions
@@ -206,6 +246,7 @@ cmd_approve() {
 cmd_reject() {
   [ "$#" -ge 2 ] && [ -n "$2" ] || die 2 "usage: reject ID REASON"
   local id="$1" reason="$2" f dest pre
+  take_lock
   sync_first
   f="$(find_proposal "$id")"
   pre="$(git rev-parse HEAD)"
