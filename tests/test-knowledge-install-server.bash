@@ -20,8 +20,9 @@ export HOME="$scratch/home"
 mkdir -p "$HOME"
 export GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_SYSTEM=/dev/null
-# No background gc or maintenance: a detached gc --auto in a scratch repo races the rm -rf
-# that resets the next test ("Directory not empty").
+# No background gc or maintenance: a detached gc or maintenance run in a scratch repo races the
+# rm -rf that resets the next test ("Directory not empty"). This covers client repos; git drops
+# these variables for the server side of a local push, so server repos set receive.autogc=false.
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 \
   GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
 export GIT_TERMINAL_PROMPT=0
@@ -38,7 +39,10 @@ mkdir -p "$keys"
 echo 'ssh-ed25519 AAAAagentkey agent@omarchy-main' >"$keys/omarchy-main.pub"
 echo 'ssh-ed25519 AAAAownerkey owner@x' >"$keys/owner.pub"
 
-run_install() { bash "$INSTALL" --root "$fakeroot" --no-account --keys "$keys" >"$scratch/install.out" 2>&1; }
+run_install() {
+  bash "$INSTALL" --root "$fakeroot" --no-account --keys "$keys" >"$scratch/install.out" 2>&1 &&
+    git -C "$repo" config receive.autogc false
+}
 
 creates_bare_repo_with_hooks() {
   run_install || return 1
@@ -94,6 +98,7 @@ mirror_setup() {
   rm -rf "$scratch/gh.git" "$scratch/w2"
   run_install || return 1
   git init -q --bare -b main "$scratch/gh.git"
+  git -C "$scratch/gh.git" config receive.autogc false
   git init -q -b main "$scratch/w2"
   echo hi >"$scratch/w2/f"
   git -C "$scratch/w2" add f
@@ -113,6 +118,27 @@ post_receive_noop_without_mirror() {
   git -C "$repo" remote remove mirror 2>/dev/null || true
   git -C "$scratch/w2" push -q "$repo" main || return 1
   [ ! -s "$repo/mirror.log" ]
+}
+
+post_receive_mirror_push_times_out() {
+  mirror_setup || return 1
+  local slow="$scratch/slow-ssh"
+  printf '#!/usr/bin/env bash\nsleep 30\n' >"$slow"
+  chmod +x "$slow"
+  git -C "$repo" remote remove mirror 2>/dev/null || true
+  git -C "$repo" remote add mirror "ssh://mirror.invalid/x.git"
+  git -C "$repo" config core.sshCommand "$slow"
+  git -C "$repo" config knowledge.mirrorTimeout 2
+  local start=$SECONDS
+  git -C "$scratch/w2" push -q "$repo" main || return 1
+  local took=$((SECONDS - start))
+  [ "$took" -lt 10 ] || { echo "push took ${took}s" >&2; return 1; }
+  grep -q 'mirror push failed' "$repo/mirror.log" && grep -q 'timed out' "$repo/mirror.log"
+}
+
+post_receive_default_timeout_is_60() {
+  grep -q 'knowledge.mirrorTimeout' "$ROOT/knowledge-server/hooks/post-receive" &&
+    grep -qx 'limit=60' "$ROOT/knowledge-server/hooks/post-receive"
 }
 
 # Run the real git-shell the way sshd would, from an authorized_keys command= value.
@@ -240,7 +266,8 @@ for name in creates_bare_repo_with_hooks authorized_keys_agent_line authorized_k
   key_with_leading_options_rejected no_keys_fails print_plan_changes_nothing \
   plan_roots_everything_but_the_object_store plan_never_gives_the_account_home_or_keys \
   plan_modes_not_writable_by_account no_account_install_applies_plan_modes \
-  install_never_chowns_home_recursively; do
+  install_never_chowns_home_recursively post_receive_mirror_push_times_out \
+  post_receive_default_timeout_is_60; do
   rm -rf "$fakeroot"
   check "$name" "$name"
 done

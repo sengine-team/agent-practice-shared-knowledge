@@ -22,8 +22,9 @@ export HOME="$scratch/home"
 mkdir -p "$HOME"
 export GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_SYSTEM=/dev/null
-# No background gc or maintenance: a detached gc --auto in a scratch repo races the rm -rf
-# that resets the next test ("Directory not empty").
+# No background gc or maintenance: a detached gc or maintenance run in a scratch repo races the
+# rm -rf that resets the next test ("Directory not empty"). This covers client repos; git drops
+# these variables for the server side of a local push, so server repos set receive.autogc=false.
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 \
   GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
 export GIT_TERMINAL_PROMPT=0
@@ -53,6 +54,7 @@ fresh() {
   PATH="$stubs:$ORIG_PATH"
   stub notify-send
   git init -q --bare -b main "$server"
+  git -C "$server" config receive.autogc false
   mkdir -p "$server/hooks"
   cp "$HOOK_SRC" "$server/hooks/pre-receive"
   cp "$LIB_SRC"/*.sh "$server/hooks/"
@@ -310,6 +312,32 @@ copy_like_commit_kept_as_hook_sees_it() {
   check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
 }
 
+slow_ssh() { # slow_ssh DIR: point DIR's origin at an ssh remote whose ssh just hangs
+  printf '#!/usr/bin/env bash\nsleep 30\n' >"$stubs/slow-ssh"
+  chmod +x "$stubs/slow-ssh"
+  git -C "$1" config core.sshCommand "$stubs/slow-ssh"
+}
+fetch_times_out_exit_2() {
+  slow_ssh "$B"
+  git -C "$B" remote set-url origin "ssh://server.invalid/x.git"
+  local start=$SECONDS
+  KNOWLEDGE_NET_TIMEOUT=2 sync "$B"
+  check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
+  check "${FUNCNAME[0]} within the timeout" test "$((SECONDS - start))" -lt 10
+}
+push_times_out_exit_2() {
+  fact 2 x >"$B/knowledge/facts/b.md"; commit "$B" "fact b"
+  local head
+  head="$(git -C "$B" rev-parse HEAD)"
+  slow_ssh "$B"
+  git -C "$B" remote set-url --push origin "ssh://server.invalid/x.git"
+  local start=$SECONDS
+  KNOWLEDGE_NET_TIMEOUT=2 sync "$B"
+  check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
+  check "${FUNCNAME[0]} within the timeout" test "$((SECONDS - start))" -lt 10
+  check "${FUNCNAME[0]} HEAD unchanged" test "$(git -C "$B" rev-parse HEAD)" = "$head"
+}
+
 for fn in push_local_fact pull_remote_fact non_ff_retries_after_rebase \
   rebase_conflict_moves_commits_to_conflict_branch hook_reject_keeps_allowed_commits \
   invalid_fact_does_not_block_good_fact untracked_files_exit_2_untouched two_recoveries_two_branches \
@@ -317,7 +345,8 @@ for fn in push_local_fact pull_remote_fact non_ff_retries_after_rebase \
   dirty_tree_exit_2 runs_installer_when_rules_change no_installer_when_only_facts_change \
   no_installer_installed_is_fine alert_falls_back_to_notify_send alert_never_fails \
   alert_when_inbox_nonempty_on_main_only no_alert_when_inbox_empty \
-  symlink_commit_set_aside_once copy_like_commit_kept_as_hook_sees_it; do
+  symlink_commit_set_aside_once copy_like_commit_kept_as_hook_sees_it \
+  fetch_times_out_exit_2 push_times_out_exit_2; do
   t "$fn"
 done
 

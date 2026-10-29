@@ -50,7 +50,9 @@ fi
 if [ -d "$repo/.git" ] || git -C "$repo" rev-parse --git-dir >/dev/null 2>&1; then
   git -C "$repo" config --local user.name ntwest
   git -C "$repo" config --local user.email 7564298+ntwest@users.noreply.github.com
-  git -C "$repo" config --local core.sshCommand "ssh -i $key -o IdentitiesOnly=yes"
+  # Fail fast on a dead network: 10 s to connect, and drop a silent link after about 30 s.
+  git -C "$repo" config --local core.sshCommand \
+    "ssh -i $key -o IdentitiesOnly=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=2"
 else
   printf 'install: %s is not a git repository; skipped identity and ssh config\n' "$repo" >&2
 fi

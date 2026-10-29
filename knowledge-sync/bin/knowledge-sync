@@ -4,7 +4,8 @@
 # Usage: knowledge-sync [--repo DIR]
 # Exit codes: 0 in sync; 1 recovered from a conflict (alert raised); 2 could not run, nothing lost.
 # Environment: KNOWLEDGE_REPO (default repo), KNOWLEDGE_HOSTNAME (default $(hostname)),
-# KNOWLEDGE_ALERT_HOST (default omarchy-main: the host that alerts about inbox proposals).
+# KNOWLEDGE_ALERT_HOST (default omarchy-main: the host that alerts about inbox proposals),
+# KNOWLEDGE_NET_TIMEOUT (seconds each fetch or push may take, default 120).
 set -euo pipefail
 
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -25,6 +26,14 @@ find_lib() { # find_lib NAME -> prints path of the first existing candidate
 . "$(find_lib alert.sh)"
 # shellcheck source=/dev/null
 . "$(find_lib fact-check.sh)"
+
+# net COMMAND...: run a fetch or push with a time limit, so a hung server cannot hold the timer
+# (or the review that called it). A timeout exits 124, which callers treat as offline.
+net() {
+  local limit="${KNOWLEDGE_NET_TIMEOUT:-120}"
+  [[ "$limit" =~ ^[1-9][0-9]*$ ]] || limit=120
+  timeout -k 5 "$limit" "$@"
+}
 
 die() { # die MESSAGE: could not run, nothing lost
   printf 'knowledge-sync: %s\n' "$*" >&2
@@ -96,7 +105,7 @@ push_conflict_branch() {
   conflict_n=$((conflict_n + 1))
   conflict_branch="conflict/$host/$(date +%Y%m%d-%H%M%S)"
   [ "$conflict_n" -eq 1 ] || conflict_branch="$conflict_branch-$conflict_n"
-  git push -q origin "HEAD:refs/heads/$conflict_branch" >/dev/null 2>&1
+  net git push -q origin "HEAD:refs/heads/$conflict_branch" >/dev/null 2>&1
 }
 
 raise() { # raise TITLE BODY
@@ -160,7 +169,7 @@ while :; do
   attempt=$((attempt + 1))
   [ "$attempt" -le "$((max_attempts + recovered))" ] || die "main kept moving; gave up after $max_attempts tries"
 
-  git fetch -q origin >/dev/null 2>&1 || die "cannot reach origin"
+  net git fetch -q origin >/dev/null 2>&1 || die "cannot reach origin"
   git rev-parse -q --verify origin/main >/dev/null || die "origin has no main"
 
   if ! git rebase -q origin/main >/dev/null 2>&1; then
@@ -174,7 +183,7 @@ while :; do
   fi
 
   push_out=0
-  out="$(git push origin HEAD:main 2>&1)" || push_out=$?
+  out="$(net git push origin HEAD:main 2>&1)" || push_out=$?
   if [ "$push_out" -eq 0 ]; then
     if [ "$recovered" -eq 1 ]; then finish 1; fi
     finish 0

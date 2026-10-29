@@ -22,8 +22,9 @@ trap 'rm -rf "$scratch"' EXIT
 export HOME="$scratch/home"
 mkdir -p "$HOME"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0
-# No background gc or maintenance: a detached gc --auto in a scratch repo races the rm -rf
-# that resets the next test ("Directory not empty").
+# No background gc or maintenance: a detached gc or maintenance run in a scratch repo races the
+# rm -rf that resets the next test ("Directory not empty"). This covers client repos; git drops
+# these variables for the server side of a local push, so server repos set receive.autogc=false.
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 \
   GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
 OWNER_EMAIL='7564298+ntwest@users.noreply.github.com'
@@ -50,6 +51,7 @@ proposal() { # proposal ID TARGET [DIFF_OLD DIFF_NEW]
 fresh() {
   rm -rf "$server" "$A"
   git init -q --bare -b main "$server"
+  git -C "$server" config receive.autogc false
   mkdir -p "$server/hooks"
   cp "$HOOK_SRC" "$server/hooks/pre-receive"
   cp "$LIB_SRC"/*.sh "$server/hooks/"

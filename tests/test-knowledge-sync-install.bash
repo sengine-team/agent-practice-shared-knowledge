@@ -81,7 +81,8 @@ check "keeps_existing_settings_keys" bash -c '
 check "sets_repo_identity" bash -c '
   [ "$(git -C "$1" config --local user.name)" = ntwest ] &&
   [ "$(git -C "$1" config --local user.email)" = "7564298+ntwest@users.noreply.github.com" ]' _ "$repo"
-check "sets core.sshCommand" test "$(git -C "$repo" config --local core.sshCommand)" = "ssh -i $key -o IdentitiesOnly=yes"
+check "sets core.sshCommand with timeouts" test "$(git -C "$repo" config --local core.sshCommand)" = \
+  "ssh -i $key -o IdentitiesOnly=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=2"
 
 check "generates_agent_key_if_missing: no passphrase" bash -c \
   'ssh-keygen -y -P "" -f "$1" >/dev/null 2>&1 && grep -q "knowledge-agent@testhost" "$1.pub"' _ "$key"
