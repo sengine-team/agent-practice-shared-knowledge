@@ -136,6 +136,49 @@ hook_reject_keeps_allowed_commits() {
   check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
   check "${FUNCNAME[0]} B main equals server" test "$(git -C "$B" rev-parse HEAD)" = "$(server_main)"
 }
+invalid_fact_does_not_block_good_fact() {
+  fact 2 x >"$B/knowledge/facts/good.md"; commit "$B" "good fact"
+  printf 'no frontmatter\n' >"$B/knowledge/facts/bad.md"; commit "$B" "bad fact"
+  sync "$B"
+  check "${FUNCNAME[0]} good on main" server_has_msg "good fact"
+  check "${FUNCNAME[0]} bad not on main" bash -c "! git -C '$server' log main --format=%s | grep -qx 'bad fact'"
+  check "${FUNCNAME[0]} bad on conflict" conflict_has_msg "bad fact"
+  check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
+}
+untracked_files_exit_2_untouched() {
+  echo A >"$A/knowledge/inbox/new.md"; commit "$A" "inbox new"
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  echo mine >"$B/knowledge/inbox/new.md"
+  sync "$B"
+  check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
+  check "${FUNCNAME[0]} file kept" grep -qx mine "$B/knowledge/inbox/new.md"
+  check "${FUNCNAME[0]} no alert" test ! -s "$calls"
+}
+two_recoveries_two_branches() {
+  # A wrapper hook that also refuses any main push containing a commit titled "poison",
+  # so the commit passes the client filter but is rejected again after the first recovery.
+  mv "$server/hooks/pre-receive" "$server/hooks/pre-receive.orig"
+  cat >"$server/hooks/pre-receive" <<'HOOK'
+#!/usr/bin/env bash
+here="$(cd "$(dirname "$0")" && pwd)"
+input="$(cat)"
+printf '%s\n' "$input" | "$here/pre-receive.orig" || exit 1
+while read -r old new ref; do
+  [ "$ref" = refs/heads/main ] || continue
+  if git log --format=%s "$old..$new" | grep -qx poison; then
+    echo "knowledge: poison commit" >&2
+    exit 1
+  fi
+done <<<"$input"
+HOOK
+  chmod +x "$server/hooks/pre-receive"
+  fact 2 x >"$B/knowledge/facts/f.md"; commit "$B" "poison"
+  sync "$B"
+  check "${FUNCNAME[0]} two branches" test "$(conflict_ref | wc -l)" -eq 2
+  check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
+  check "${FUNCNAME[0]} not on main" bash -c "! git -C '$server' log main --format=%s | grep -qx poison"
+  check "${FUNCNAME[0]} B main equals server" test "$(git -C "$B" rev-parse HEAD)" = "$(server_main)"
+}
 long_offline_rebase() {
   local i
   for i in $(seq 1 30); do
@@ -214,6 +257,7 @@ alert_never_fails() {
 
 for fn in push_local_fact pull_remote_fact non_ff_retries_after_rebase \
   rebase_conflict_moves_commits_to_conflict_branch hook_reject_keeps_allowed_commits \
+  invalid_fact_does_not_block_good_fact untracked_files_exit_2_untouched two_recoveries_two_branches \
   long_offline_rebase offline_exit_2_nothing_lost offline_after_fetch_push_fails_exit_2 \
   dirty_tree_exit_2 runs_installer_when_rules_change no_installer_when_only_facts_change \
   no_installer_installed_is_fine alert_falls_back_to_notify_send alert_never_fails; do

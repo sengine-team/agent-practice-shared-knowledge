@@ -22,6 +22,8 @@ find_lib() { # find_lib NAME -> prints path of the first existing candidate
 . "$(find_lib agent-paths.sh)"
 # shellcheck source=/dev/null
 . "$(find_lib alert.sh)"
+# shellcheck source=/dev/null
+. "$(find_lib fact-check.sh)"
 
 die() { # die MESSAGE: could not run, nothing lost
   printf 'knowledge-sync: %s\n' "$*" >&2
@@ -49,11 +51,17 @@ git rev-parse --git-dir >/dev/null 2>&1 || die "$repo is not a git repository"
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   die "uncommitted changes in $repo; not syncing"
 fi
+if [ -n "$(git status --porcelain --untracked-files=all -- knowledge agents)" ]; then
+  die "untracked files under knowledge/ or agents/ in $repo; not syncing"
+fi
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
 
 start_head="$(git rev-parse HEAD)"
 recovered=0
 alerts=0
 conflict_n=0
+conflict_branch=
 
 run_installer() {
   local changed
@@ -70,19 +78,28 @@ finish() { # finish CODE
   exit "$1"
 }
 
-# push_conflict_branch -> prints the branch name; returns 1 if the push failed.
+# push_conflict_branch -> sets $conflict_branch; returns 1 if the push failed.
+# Not called in a subshell, so the counter persists across recoveries.
 push_conflict_branch() {
-  local name
   conflict_n=$((conflict_n + 1))
-  name="conflict/$host/$(date +%Y%m%d-%H%M%S)"
-  [ "$conflict_n" -eq 1 ] || name="$name-$conflict_n"
-  git push -q origin "HEAD:refs/heads/$name" >/dev/null 2>&1 || return 1
-  printf '%s\n' "$name"
+  conflict_branch="conflict/$host/$(date +%Y%m%d-%H%M%S)"
+  [ "$conflict_n" -eq 1 ] || conflict_branch="$conflict_branch-$conflict_n"
+  git push -q origin "HEAD:refs/heads/$conflict_branch" >/dev/null 2>&1
 }
 
 raise() { # raise TITLE BODY
   alerts=$((alerts + 1))
   knowledge_alert "knowledge-sync-conflict-$host" "$1" "$2"
+}
+
+# commit_fact_ok COMMIT PATH -> 0 unless PATH is a fact file that fails fact_check (as the hook does).
+commit_fact_ok() {
+  case "$2" in
+    knowledge/facts/*)
+      git show "$1:$2" >"$tmp/fact" 2>/dev/null || return 0
+      fact_check "$tmp/fact" >/dev/null
+      ;;
+  esac
 }
 
 # commit_allowed COMMIT -> 0 if every path the commit changes is one an agent may change.
@@ -95,10 +112,12 @@ commit_allowed() {
         IFS= read -r -d '' p1
         IFS= read -r -d '' p2
         agent_path_allowed D "$p1" && agent_path_allowed A "$p2" || return 1
+        commit_fact_ok "$c" "$p2" || return 1
         ;;
       *)
         IFS= read -r -d '' p1
         agent_path_allowed "$status" "$p1" || return 1
+        [ "${status:0:1}" = D ] || commit_fact_ok "$c" "$p1" || return 1
         ;;
     esac
   done < <(git diff-tree -r -M -C --root --no-commit-id --name-status -z "$c")
@@ -112,7 +131,8 @@ recover() { # recover MODE(rebase|hook) REASON
   orig="$(git rev-parse HEAD)"
   local commits
   commits="$(git rev-list --reverse --no-merges "origin/main..$orig")"
-  branch="$(push_conflict_branch)" || die "could not push a conflict branch; local commits kept"
+  push_conflict_branch || die "could not push a conflict branch; local commits kept"
+  branch="$conflict_branch"
   git reset -q --hard origin/main
   if [ "$mode" = hook ] && [ "$recovered" -eq 0 ]; then
     while IFS= read -r c; do
