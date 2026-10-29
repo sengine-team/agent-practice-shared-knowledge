@@ -46,9 +46,9 @@ It never resets with `--hard`. If an untracked file anywhere would be overwritte
 
 ## Change this repo's code through a worktree and the owner key
 
-The agent key may only add or change facts and inbox proposals, and add new cases. If an owner change to the code
-or rules is committed in the live checkout, the next sync pushes it with the agent key. The server
-refuses it, and the sync moves it to a conflict branch.
+The agent key may only add or change facts and inbox proposals, and add new cases. If an owner
+change to the code or rules is committed in the live checkout, the next sync pushes it with the
+agent key. The server refuses it, and the sync moves it to a conflict branch.
 
 To change the code or rules, work in a separate worktree. Push from there with the owner key, for
 example `GIT_SSH_COMMAND='ssh -i ~/.ssh/id_ed25519_sk_ntw_0407 -o IdentitiesOnly=yes' git push
