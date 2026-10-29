@@ -39,8 +39,11 @@ mkdir -p "$keys"
 echo 'ssh-ed25519 AAAAagentkey agent@omarchy-main' >"$keys/omarchy-main.pub"
 echo 'ssh-ed25519 AAAAownerkey owner@x' >"$keys/owner.pub"
 
+conf="$scratch/server.conf"
+
 run_install() {
-  bash "$INSTALL" --root "$fakeroot" --no-account --keys "$keys" >"$scratch/install.out" 2>&1 &&
+  bash "$INSTALL" --root "$fakeroot" --no-account --keys "$keys" --config "$conf" \
+    >"$scratch/install.out" 2>&1 &&
     git -C "$repo" config receive.autogc false
 }
 
@@ -68,6 +71,53 @@ authorized_keys_owner_line() {
   [ "$(wc -l <"$akeys")" = 2 ] || return 1
   # Root-owned, readable by the account (sshd reads it as the user), writable by nobody else.
   [ "$(stat -c %a "$akeys")" = 644 ]
+}
+
+owner_touch_only_by_default() {
+  rm -f "$conf"
+  run_install || return 1
+  ! grep -q verify-required "$akeys"
+}
+
+# Each PIN test sets its own owner key and setting, then puts the defaults back.
+with_owner() {
+  local key="$1" setting="$2" rc=0
+  cp "$keys/owner.pub" "$scratch/owner.pub.saved"
+  echo "$key" >"$keys/owner.pub"
+  printf '# comment\n\nowner_requires_pin=%s\n' "$setting" >"$conf"
+  run_install || rc=$?
+  mv "$scratch/owner.pub.saved" "$keys/owner.pub"
+  rm -f "$conf"
+  return "$rc"
+}
+
+owner_pin_adds_verify_required() {
+  with_owner 'sk-ssh-ed25519@openssh.com AAAAskownerkey owner@x' true || return 1
+  grep -qxF 'restrict,verify-required,command="knowledge-shell owner owner" sk-ssh-ed25519@openssh.com AAAAskownerkey owner@x' "$akeys" || return 1
+  # Agents never get it: their keys are plain files on unattended machines.
+  ! grep 'knowledge-shell agent' "$akeys" | grep -q verify-required
+}
+
+owner_pin_false_is_touch_only() {
+  with_owner 'sk-ssh-ed25519@openssh.com AAAAskownerkey owner@x' false || return 1
+  ! grep -q verify-required "$akeys"
+}
+
+owner_pin_needs_security_key() {
+  ! with_owner 'ssh-ed25519 AAAAownerkey owner@x' true || return 1
+  grep -q 'owner_requires_pin=true needs a security key' "$scratch/install.out"
+}
+
+bad_pin_setting_rejected() {
+  ! with_owner 'sk-ssh-ed25519@openssh.com AAAAskownerkey owner@x' maybe || return 1
+  grep -q 'owner_requires_pin must be true or false' "$scratch/install.out"
+}
+
+unknown_setting_rejected() {
+  echo 'owner_require_pin=true' >"$conf"
+  ! run_install || { rm -f "$conf"; return 1; }
+  rm -f "$conf"
+  grep -q 'unknown setting' "$scratch/install.out"
 }
 
 rerun_is_idempotent() {
@@ -267,7 +317,9 @@ for name in creates_bare_repo_with_hooks authorized_keys_agent_line authorized_k
   plan_roots_everything_but_the_object_store plan_never_gives_the_account_home_or_keys \
   plan_modes_not_writable_by_account no_account_install_applies_plan_modes \
   install_never_chowns_home_recursively post_receive_mirror_push_times_out \
-  post_receive_default_timeout_is_60; do
+  post_receive_default_timeout_is_60 owner_touch_only_by_default owner_pin_adds_verify_required \
+  owner_pin_false_is_touch_only owner_pin_needs_security_key bad_pin_setting_rejected \
+  unknown_setting_rejected; do
   rm -rf "$fakeroot"
   check "$name" "$name"
 done

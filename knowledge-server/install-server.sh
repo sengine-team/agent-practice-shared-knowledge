@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Install the knowledge git server: account, bare repo, hooks, authorized_keys.
-# Usage: install-server.sh [--root DIR] [--no-account] [--keys DIR] [--print-plan]
+# Usage: install-server.sh [--root DIR] [--no-account] [--keys DIR] [--config FILE] [--print-plan]
 #   --root DIR     prefix every path with DIR (tests run unprivileged this way)
 #   --no-account   skip useradd and chown; modes are still applied
 #   --keys DIR     read *.pub from DIR (default: keys/ beside this script)
+#   --config FILE  read settings from FILE (default: server.conf beside this script; missing = defaults)
 #   --print-plan   print the ownership plan ("OWNER:GROUP MODE PATH [-R]") and change nothing
 #
 # Ownership: everything that decides what the account may do is root-owned and not writable by
@@ -19,11 +20,13 @@ root=""
 account=1
 print_plan=0
 keys_dir="$here/keys"
+config="$here/server.conf"
 while [ $# -gt 0 ]; do
   case "$1" in
     --root) root="${2:?--root needs a directory}"; shift 2 ;;
     --no-account) account=0; shift ;;
     --keys) keys_dir="${2:?--keys needs a directory}"; shift 2 ;;
+    --config) config="${2:?--config needs a file}"; shift 2 ;;
     --print-plan) print_plan=1; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -89,6 +92,20 @@ mkdir -p "$ssh_dir"
 tmp="$(mktemp "$ssh_dir/authorized_keys.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
 fail() { echo "install-server: $*" >&2; exit 1; }
+
+# Settings: "name=value" lines; blank lines and # comments are skipped.
+owner_requires_pin=false
+if [ -f "$config" ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in '' | '#'*) continue ;; esac
+    case "${line%%=*}" in
+      owner_requires_pin) owner_requires_pin="${line#*=}" ;;
+      *) fail "unknown setting in $config: ${line%%=*}" ;;
+    esac
+  done <"$config"
+fi
+case "$owner_requires_pin" in true | false) ;; *) fail "owner_requires_pin must be true or false" ;; esac
+
 shopt -s nullglob
 count=0
 for pub in "$keys_dir"/*.pub; do
@@ -100,7 +117,15 @@ for pub in "$keys_dir"/*.pub; do
     ssh-ed25519 | sk-ssh-ed25519@openssh.com | ecdsa-sha2-nistp256 | sk-ecdsa-sha2-nistp256@openssh.com | ssh-rsa) ;;
     *) fail "$name.pub does not start with a known key type" ;;
   esac
-  printf 'restrict,command="knowledge-shell %s %s" %s\n' "$role" "$name" "$key" >>"$tmp"
+  options=restrict
+  if [ "$role" = owner ] && [ "$owner_requires_pin" = true ]; then
+    # verify-required only means something for FIDO keys; refuse rather than silently not ask.
+    case "${key%% *}" in
+      sk-*) options=restrict,verify-required ;;
+      *) fail "owner_requires_pin=true needs a security key (sk-*) in owner.pub" ;;
+    esac
+  fi
+  printf '%s,command="knowledge-shell %s %s" %s\n' "$options" "$role" "$name" "$key" >>"$tmp"
   count=$((count + 1))
 done
 [ "$count" -gt 0 ] || fail "no *.pub keys found in $keys_dir"
