@@ -1,20 +1,30 @@
 #!/usr/bin/env bash
 # Install the knowledge git server: account, bare repo, hooks, authorized_keys.
-# Usage: install-server.sh [--root DIR] [--no-account] [--keys DIR]
+# Usage: install-server.sh [--root DIR] [--no-account] [--keys DIR] [--print-plan]
 #   --root DIR     prefix every path with DIR (tests run unprivileged this way)
-#   --no-account   skip useradd and chown
+#   --no-account   skip useradd and chown; modes are still applied
 #   --keys DIR     read *.pub from DIR (default: keys/ beside this script)
+#   --print-plan   print the ownership plan ("OWNER:GROUP MODE PATH [-R]") and change nothing
+#
+# Ownership: everything that decides what the account may do is root-owned and not writable by
+# the account: its home, .ssh/ and authorized_keys, git-shell-commands/ and knowledge-shell, and
+# the repo's hooks/ (hooks and their libraries) and config. The account owns the rest of the bare
+# repo (objects, refs, packed-refs, mirror.log) and mirror-key/ for the GitHub deploy key.
+# The repo dir stays account-owned: git refuses to serve a repo its user does not own
+# ("dubious ownership") unless safe.directory is set.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root=""
 account=1
+print_plan=0
 keys_dir="$here/keys"
 while [ $# -gt 0 ]; do
   case "$1" in
     --root) root="${2:?--root needs a directory}"; shift 2 ;;
     --no-account) account=0; shift ;;
     --keys) keys_dir="${2:?--keys needs a directory}"; shift 2 ;;
+    --print-plan) print_plan=1; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -24,9 +34,39 @@ home=/var/lib/knowledge-git
 repo_name=machine-configuration-common.git
 repo="$root$home/$repo_name"
 ssh_dir="$root$home/.ssh"
+mirror_dir="$root$home/mirror-key"
+hook_libs=(fact-check.sh agent-paths.sh)
+
+# ownership_plan: one "OWNER:GROUP MODE PATH [-R]" line per entry, applied in order, so a later
+# line overrides an earlier -R. MODE "-" leaves the mode alone; -R chowns the whole tree (the mode
+# applies to PATH only).
+ownership_plan() {
+  local acct="$user:$user" f
+  printf '%s %s %s\n' root:root 0755 "$root$home"
+  printf '%s %s %s\n' root:root 0755 "$ssh_dir"
+  printf '%s %s %s\n' root:root 0644 "$ssh_dir/authorized_keys"
+  printf '%s %s %s\n' root:root 0755 "$root$home/git-shell-commands"
+  printf '%s %s %s\n' root:root 0755 "$root$home/git-shell-commands/knowledge-shell"
+  printf '%s %s %s %s\n' "$acct" 0755 "$repo" -R
+  printf '%s %s %s %s\n' root:root 0755 "$repo/hooks" -R
+  for f in pre-receive post-receive; do
+    printf '%s %s %s\n' root:root 0755 "$repo/hooks/$f"
+  done
+  for f in "${hook_libs[@]}"; do
+    printf '%s %s %s\n' root:root 0644 "$repo/hooks/$f"
+  done
+  printf '%s %s %s\n' root:root 0644 "$repo/config"
+  printf '%s %s %s\n' "$acct" 0700 "$mirror_dir"
+}
+
+if [ "$print_plan" = 1 ]; then
+  ownership_plan
+  exit 0
+fi
 
 if [ "$account" = 1 ] && ! id "$user" >/dev/null 2>&1; then
-  useradd --system --home-dir "$home" --create-home --shell /usr/bin/git-shell "$user"
+  # No --create-home: the home is created below, root-owned, without skeleton files.
+  useradd --system --home-dir "$home" --no-create-home --shell /usr/bin/git-shell "$user"
 fi
 
 mkdir -p "$root$home"
@@ -37,13 +77,15 @@ fi
 for f in pre-receive post-receive; do
   install -m 755 "$here/hooks/$f" "$repo/hooks/$f"
 done
-install -m 644 "$here"/lib/fact-check.sh "$here"/lib/agent-paths.sh "$repo/hooks/"
+for f in "${hook_libs[@]}"; do
+  install -m 644 "$here/lib/$f" "$repo/hooks/$f"
+done
 
 mkdir -p "$root$home/git-shell-commands"
 install -m 755 "$here/git-shell-commands/knowledge-shell" "$root$home/git-shell-commands/knowledge-shell"
+mkdir -p "$mirror_dir"
 
 mkdir -p "$ssh_dir"
-chmod 700 "$ssh_dir"
 tmp="$(mktemp "$ssh_dir/authorized_keys.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
 fail() { echo "install-server: $*" >&2; exit 1; }
@@ -62,10 +104,18 @@ for pub in "$keys_dir"/*.pub; do
   count=$((count + 1))
 done
 [ "$count" -gt 0 ] || fail "no *.pub keys found in $keys_dir"
-chmod 600 "$tmp"
+chmod 644 "$tmp"
 mv "$tmp" "$ssh_dir/authorized_keys"
 
-if [ "$account" = 1 ]; then
-  chown -R "$user:$user" "$root$home"
-fi
+# Apply the plan: ownership only with an account, modes always.
+while read -r owner mode path recurse; do
+  [ -e "$path" ] || continue
+  if [ "$account" = 1 ]; then
+    if [ "$recurse" = -R ]; then chown -R "$owner" "$path"; else chown "$owner" "$path"; fi
+  fi
+  [ "$mode" = - ] || chmod "$mode" "$path"
+done < <(ownership_plan)
+
 echo "knowledge server installed at $repo"
+echo "GitHub mirror: put the deploy key in $home/mirror-key/ (owned by $user) and set"
+echo "  git -C $home/$repo_name config core.sshCommand 'ssh -i $home/mirror-key/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=$home/mirror-key/known_hosts'"

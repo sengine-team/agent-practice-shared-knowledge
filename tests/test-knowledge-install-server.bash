@@ -62,7 +62,8 @@ authorized_keys_owner_line() {
   run_install || return 1
   [ "$(grep -c 'knowledge-shell owner owner' "$akeys")" = 1 ] || return 1
   [ "$(wc -l <"$akeys")" = 2 ] || return 1
-  [ "$(stat -c %a "$akeys")" = 600 ]
+  # Root-owned, readable by the account (sshd reads it as the user), writable by nobody else.
+  [ "$(stat -c %a "$akeys")" = 644 ]
 }
 
 rerun_is_idempotent() {
@@ -172,11 +173,74 @@ bad_key_file_name_rejected() { install_fails_keeping_akeys 'Bad_Name.pub' 'ssh-e
 key_with_leading_options_rejected() { install_fails_keeping_akeys 'h.pub' 'command="x" ssh-ed25519 AAAA x'; }
 no_keys_fails() { install_fails_keeping_akeys 'unused' ''; }
 
+# The ownership plan, one "OWNER:GROUP MODE PATH [-R]" line per entry; nothing is changed.
+plan_out="$scratch/plan.out"
+print_plan() { bash "$INSTALL" --root "$fakeroot" --keys "$keys" --print-plan >"$plan_out" 2>&1; }
+plan_line() { # plan_line PATH -> the plan line for exactly PATH
+  awk -v p="$1" '$3 == p' "$plan_out"
+}
+plan_owner() { plan_line "$1" | awk '{print $1}'; }
+plan_mode() { plan_line "$1" | awk '{print $2}'; }
+H="$fakeroot/var/lib/knowledge-git"
+
+print_plan_changes_nothing() {
+  print_plan || return 1
+  [ ! -e "$fakeroot" ]
+}
+
+plan_roots_everything_but_the_object_store() {
+  print_plan || return 1
+  local p
+  for p in "$H" "$H/.ssh" "$H/.ssh/authorized_keys" "$H/git-shell-commands" \
+    "$H/git-shell-commands/knowledge-shell" "$repo/hooks" "$repo/hooks/pre-receive" \
+    "$repo/hooks/post-receive" "$repo/hooks/fact-check.sh" "$repo/hooks/agent-paths.sh" \
+    "$repo/config"; do
+    [ "$(plan_owner "$p")" = root:root ] || { echo "not root-owned: $p" >&2; return 1; }
+  done
+  [ "$(plan_line "$repo/hooks" | awk '{print $4}')" = -R ] || return 1
+  # The account owns the repo (objects, refs) and nothing above it; hooks/ is re-rooted after.
+  [ "$(plan_owner "$repo")" = knowledge-git:knowledge-git ] || return 1
+  [ "$(plan_line "$repo" | awk '{print $4}')" = -R ] || return 1
+  [ "$(grep -n -F " $repo -R" "$plan_out" | cut -d: -f1)" -lt "$(grep -n -F " $repo/hooks -R" "$plan_out" | cut -d: -f1)" ]
+}
+
+plan_never_gives_the_account_home_or_keys() {
+  print_plan || return 1
+  # The only account-owned entries are the bare repo and the mirror key dir.
+  [ "$(awk '$1 ~ /^knowledge-git:/ {print $3}' "$plan_out" | LC_ALL=C sort)" = \
+    "$(printf '%s\n' "$H/mirror-key" "$repo" | LC_ALL=C sort)" ]
+}
+
+plan_modes_not_writable_by_account() {
+  print_plan || return 1
+  [ "$(plan_mode "$H")" = 0755 ] && [ "$(plan_mode "$H/.ssh")" = 0755 ] &&
+    [ "$(plan_mode "$H/.ssh/authorized_keys")" = 0644 ] &&
+    [ "$(plan_mode "$H/git-shell-commands")" = 0755 ] &&
+    [ "$(plan_mode "$H/git-shell-commands/knowledge-shell")" = 0755 ] &&
+    [ "$(plan_mode "$repo/hooks")" = 0755 ] && [ "$(plan_mode "$repo/hooks/pre-receive")" = 0755 ] &&
+    [ "$(plan_mode "$repo/config")" = 0644 ] && [ "$(plan_mode "$H/mirror-key")" = 0700 ]
+}
+
+no_account_install_applies_plan_modes() {
+  run_install || return 1
+  [ "$(stat -c %a "$H")" = 755 ] && [ "$(stat -c %a "$H/.ssh")" = 755 ] &&
+    [ "$(stat -c %a "$repo")" = 755 ] && [ "$(stat -c %a "$repo/hooks")" = 755 ] &&
+    [ "$(stat -c %a "$repo/config")" = 644 ] && [ "$(stat -c %a "$H/mirror-key")" = 700 ]
+}
+
+install_never_chowns_home_recursively() {
+  # shellcheck disable=SC2016 # matching the literal script text
+  ! grep -Eq 'chown +-R[^#]*\$root\$home"?( |$)' "$INSTALL"
+}
+
 for name in creates_bare_repo_with_hooks authorized_keys_agent_line authorized_keys_owner_line \
   rerun_is_idempotent existing_repo_content_kept post_receive_mirrors_when_remote_configured \
   post_receive_noop_without_mirror git_shell_reaches_repo \
   git_shell_refuses_non_git_command git_shell_refuses_wrong_repo bad_key_file_name_rejected \
-  key_with_leading_options_rejected no_keys_fails; do
+  key_with_leading_options_rejected no_keys_fails print_plan_changes_nothing \
+  plan_roots_everything_but_the_object_store plan_never_gives_the_account_home_or_keys \
+  plan_modes_not_writable_by_account no_account_install_applies_plan_modes \
+  install_never_chowns_home_recursively; do
   rm -rf "$fakeroot"
   check "$name" "$name"
 done
