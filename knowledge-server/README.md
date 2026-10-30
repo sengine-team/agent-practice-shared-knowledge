@@ -86,3 +86,23 @@ terminal, and the hook limits it to facts, inbox proposals and new cases. The ow
   `~/.local/bin/install-agent-instructions` links to main's config repo.
 - `install-agent-instructions --check` passed. Fresh Claude Code, Codex and Grok sessions each
   quoted the `knowledge/facts/` rule from the new file.
+
+### omarchy-legion-laptop, 2026-10-30
+
+- `~/machine-configuration-common` held a 40 KB non-git copy of herdr launcher files and
+  `deployment/managed-install.sh` from 2026-10-22, which nothing installed referred to. It was moved
+  to `~/machine-configuration-common.pre-sync-20261030`, and the repo was cloned in its place from a
+  bundle of main's clone, with `origin` at basement. basement's host key was copied from main's
+  `known_hosts`.
+- `knowledge-sync/install.sh` created the agent key, committed as `keys/omarchy-legion-laptop.pub`;
+  the server was rerun, and the first sync exited 0.
+- Merge review: `~/.codex/AGENTS.md` held only Collie's walky-talky block, no owner rule. After the
+  install links that file, `collie skill status` refuses Codex as on main, so the block does not
+  return. The owner's one Legion rule, keep the NVIDIA GPU suspended unless gaming or ML, went into
+  `agents/machines/omarchy-legion-laptop.md`.
+- `install-agent-instructions` was copied to `~/.local/bin` and run with `--replace`; it moved
+  `~/.codex/AGENTS.md` to `~/.codex/AGENTS.md.bak.20261030-060812` and linked Claude, Codex and Grok.
+  `--check` passed. The assembled file has no managed blocks: the shared-devtools plugins have not
+  written any on the Legion.
+- A fresh Claude Code session quoted the GPU rule. Codex and Grok could not answer: neither is
+  logged in on the Legion (Codex: 401 Unauthorized; Grok: no API key).
