@@ -5,7 +5,7 @@
 # Exit codes: 0 in sync, or skipped because another sync or review holds the lock;
 #             1 recovered from a conflict (alert raised); 2 could not run, nothing lost.
 #             Every third exit 2 in a row raises a "sync stuck" alert.
-# Environment: KNOWLEDGE_REPO (default repo), KNOWLEDGE_HOSTNAME (default: git config knowledge.host, else $(hostname)),
+# Environment: KNOWLEDGE_REPO (default ~/.agents/common), KNOWLEDGE_HOSTNAME (default: git config knowledge.host, else $(hostname)),
 # KNOWLEDGE_ALERT_HOST (default omarchy-main: the host that alerts about inbox proposals),
 # KNOWLEDGE_NET_TIMEOUT (seconds each fetch or push may take, default 120),
 # KNOWLEDGE_SYNC_LOCKED=1 (set by knowledge-review, which already holds the lock).
@@ -59,7 +59,7 @@ count_failure() {
   fi
 }
 
-repo="${KNOWLEDGE_REPO:-/mnt/work/projects/machine-configuration-common}"
+repo="${KNOWLEDGE_REPO:-$HOME/.agents/common}"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --repo)

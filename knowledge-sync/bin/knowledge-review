@@ -6,7 +6,7 @@
 #        knowledge-review [--repo DIR] approve ID
 #        knowledge-review [--repo DIR] reject ID REASON
 # Exit codes: 0 done; 1 the change could not be applied or pushed (nothing changed); 2 bad use.
-# Environment: KNOWLEDGE_REPO (default repo), KNOWLEDGE_OWNER_SSH (ssh command for owner pushes),
+# Environment: KNOWLEDGE_REPO (default ~/.agents/common), KNOWLEDGE_OWNER_SSH (ssh command for owner pushes),
 # KNOWLEDGE_LOCK_WAIT (seconds approve and reject wait for the sync lock, default 30).
 # approve and reject hold $(git rev-parse --git-dir)/knowledge.lock from their sync to their push.
 # A proposal target must be agents/AGENTS.md, agents/machines/<name>.md,
@@ -22,7 +22,7 @@ die() { # die CODE MESSAGE
   exit "$c"
 }
 
-repo="${KNOWLEDGE_REPO:-/mnt/work/projects/machine-configuration-common}"
+repo="${KNOWLEDGE_REPO:-$HOME/.agents/common}"
 if [ "${1-}" = --repo ]; then
   [ "$#" -ge 2 ] || die 2 "--repo needs a directory"
   repo="$2"
