@@ -2,7 +2,9 @@
 
 `knowledge-sync` keeps a machine's checkout of this repo in step with the knowledge server.
 `knowledge-review` lets the owner approve or reject the proposals in `knowledge/inbox/`.
-`install.sh` sets both up for the current user.
+`install.sh` sets both up for the current user. It also links the checkout at `~/.agents/common`,
+the path the shared agent rules use on every machine, and records the host name and keeps git's
+cleanup in the foreground in the checkout's git config.
 
 ## What runs when
 

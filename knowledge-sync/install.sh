@@ -65,6 +65,15 @@ else
   printf 'install: %s is not a git repository; skipped identity and ssh config\n' "$repo" >&2
 fi
 
+# ~/.agents/common: the one path the shared rules use for the common repo on every machine.
+mkdir -p "$HOME/.agents"
+if [ -L "$HOME/.agents/common" ] || [ ! -e "$HOME/.agents/common" ]; then
+  ln -sfn "$repo" "$HOME/.agents/common"
+else
+  printf 'install: %s is not a link; left alone, the shared rules expect it to point at %s\n' \
+    "$HOME/.agents/common" "$repo" >&2
+fi
+
 # Claude Code SessionStart hook, added once. An earlier knowledge-sync hook (with or without a
 # KNOWLEDGE_REPO) is removed first, so a reinstall or a moved repo leaves exactly one.
 settings="$HOME/.claude/settings.json"

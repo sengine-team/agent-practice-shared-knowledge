@@ -73,6 +73,7 @@ check "repo_config_names_the_host" test "$(git -C "$repo" config --local knowled
 check "repo_config_keeps_gc_in_the_foreground" bash -c '
   [ "$(git -C "$1" config --local gc.autoDetach)" = false ] &&
   [ "$(git -C "$1" config --local maintenance.autoDetach)" = false ]' _ "$repo"
+check "links_common_repo_at_agents_common" test "$(readlink "$HOME/.agents/common")" = "$repo"
 check "timer enabled and started" grep -Fxq -- '--user enable --now knowledge-sync.timer' "$SYSTEMCTL_LOG"
 
 hook_cmd="KNOWLEDGE_REPO=$(printf '%q' "$repo") knowledge-sync >/dev/null 2>&1 || true"
@@ -115,6 +116,13 @@ check "other session hooks kept after migration" bash -c \
 rm -f "$settings"
 bash "$INSTALLER" >/dev/null 2>&1
 check "creates settings.json when absent" test "$(hook_count)" = 1
+
+# A real directory at ~/.agents/common is never replaced.
+rm "$HOME/.agents/common" && mkdir "$HOME/.agents/common" && touch "$HOME/.agents/common/mine"
+bash "$INSTALLER" >"$scratch/out-dir" 2>&1
+check "existing ~/.agents/common directory kept" test -f "$HOME/.agents/common/mine"
+check "existing ~/.agents/common directory reported" grep -q 'not a link' "$scratch/out-dir"
+rm -rf "$HOME/.agents/common"
 
 # Installed symlink must still find the libraries (run from a clone that has the real tree)
 check "linked knowledge-sync resolves its libs" bash -c '"$1" --help >/dev/null 2>&1; [ $? -ne 127 ] && ! "$1" --help 2>&1 | grep -q "cannot find"' _ "$HOME/.local/bin/knowledge-sync"
