@@ -66,3 +66,23 @@ passphrase-less `ssh-ed25519` file, because the sync timer runs unattended. Such
 from the four Tailscale addresses, reaches only this repo through `knowledge-shell`, gets no
 terminal, and the hook limits it to facts, inbox proposals and new cases. The owner key in
 `keys/owner.pub` stays a security key.
+
+## Onboarding
+
+### omarchy-main, 2026-10-30
+
+- The sync checkout is a separate clone at `~/machine-configuration-common`, linked at
+  `~/.agents/common`. The development checkout at `/mnt/work/projects/machine-configuration-common`
+  had another session's uncommitted work, which stops sync, so sync never uses it. Its `origin`
+  also points at basement, for owner pushes.
+- `knowledge-sync/install.sh` installed the timer and the session hook and created the agent key
+  `~/.ssh/id_ed25519_knowledge_omarchy-main`, committed as `keys/omarchy-main.pub`. The server was
+  rerun to add it. The first timer run, before the rerun, could not reach origin; every run since
+  has exited 0.
+- Merge review: `~/.grok/AGENTS.md` differed from the shared file only in an older copy of the
+  image-pipelines managed block, so it held no unique rule.
+- `install-agent-instructions --replace` moved the old files aside as
+  `~/.agents/AGENTS.md.bak.20261030-055539` and `~/.grok/AGENTS.md.bak.20261030-055539`.
+  `~/.local/bin/install-agent-instructions` links to main's config repo.
+- `install-agent-instructions --check` passed. Fresh Claude Code, Codex and Grok sessions each
+  quoted the `knowledge/facts/` rule from the new file.
