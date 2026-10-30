@@ -1,0 +1,64 @@
+# Knowledge git server on omarchy-basement
+
+The knowledge repo's server is a bare repo on omarchy-basement. Every machine syncs with it, and it
+mirrors itself to the private GitHub repo `ntwest/machine-configuration-common` after each push to
+`main` or `conflict/*`.
+
+- Repo: `knowledge-git@100.91.221.97:machine-configuration-common.git`, at
+  `/var/lib/knowledge-git/machine-configuration-common.git`.
+- Account: `knowledge-git` (uid 950), login shell `/usr/bin/git-shell`. `authorized_keys` pins every
+  key to `knowledge-shell` with its role and host.
+- sshd: [`sshd/21-knowledge-git.conf`](sshd/21-knowledge-git.conf), installed as
+  `/etc/ssh/sshd_config.d/21-knowledge-git.conf`.
+- Settings: [`server.conf`](server.conf). Keys: [`keys/`](keys/README.md).
+
+## Change the server
+
+Commit the change here, then from omarchy-main copy `knowledge-server/` to basement and rerun the
+installer as root. The rerun keeps the repo's history and puts back ownership, hooks and
+`authorized_keys`:
+
+```bash
+ssh omarchy-basement 'rm -rf ~/.cache/knowledge-server-install/knowledge-server && mkdir -p ~/.cache/knowledge-server-install'
+git -C /mnt/work/projects/machine-configuration-common archive main knowledge-server |
+  ssh omarchy-basement 'tar -x -C ~/.cache/knowledge-server-install'
+ssh root@omarchy-basement 'bash /home/ntw/.cache/knowledge-server-install/knowledge-server/install-server.sh'
+```
+
+A change to the sshd drop-in is copied to `/etc/ssh/sshd_config.d/` and checked with `sshd -t`
+before `systemctl reload sshd`.
+
+## Deployment record, 2026-10-30
+
+Run from omarchy-main over `ssh root@omarchy-basement`.
+
+1. The GitHub repo `ntwest/machine-configuration-common` already existed, private, with only `main`
+   at `fded2fb`.
+2. Ran `install-server.sh` as root. It created the account, the bare repo, the hooks and
+   `authorized_keys` with the owner key only.
+3. Created the mirror deploy key `/var/lib/knowledge-git/mirror-key/id_ed25519` as `knowledge-git`.
+   Added it to the GitHub repo as the write-access deploy key "knowledge-git mirror on
+   omarchy-basement". Wrote `mirror-key/known_hosts` from `ssh-keyscan github.com` after checking
+   GitHub's published ed25519 fingerprint `SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU`.
+4. Set `core.sshCommand` and `remote.mirror.url` with `git config --file` in the repo config.
+5. The first owner push was refused: `AllowUsers` in basement's sshd did not list `knowledge-git`.
+   Installed `21-knowledge-git.conf`, checked it with `sshd -t`, and reloaded sshd.
+6. The second push was rejected by the hook, which checked `knowledge/facts/.gitkeep` as a fact.
+   Fixed in commit `9009180` and redeployed the hooks.
+7. Pointed the omarchy-main checkout's `origin` at basement and pushed `main` (`8c4e1d6`) with the
+   owner key.
+
+Checks after the push:
+
+- basement `main`, GitHub `main` and omarchy-main's `main` were all `8c4e1d6`.
+- `mirror.log` did not exist, so the mirror push had not failed.
+- `ssh -tt knowledge-git@100.91.221.97` got "PTY allocation request failed", and sshd's log shows
+  the session closed at once.
+- sshd on basement reports `UsePAM yes`, so the account's locked password does not block key logins.
+
+## Open: agent keys and sshd
+
+basement's sshd accepts only security keys (`sk-*`) for every account, and
+`21-knowledge-git.conf` keeps that rule. Each machine's agent key is a plain `ssh-ed25519` file, so
+the machines cannot sync until `knowledge-git` also accepts `ssh-ed25519`. That is the owner's
+decision, and it is needed before onboarding.
