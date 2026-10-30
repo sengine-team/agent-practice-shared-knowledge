@@ -13,12 +13,12 @@ agent_path_allowed() {
   case "${status:0:1}" in
     A)
       case "$path" in
-        knowledge/facts/* | knowledge/inbox/* | agents/cases/*) return 0 ;;
+        knowledge/facts/*.md | knowledge/inbox/* | agents/cases/*) return 0 ;;
       esac
       ;;
     M)
       case "$path" in
-        knowledge/facts/* | knowledge/inbox/*) return 0 ;;
+        knowledge/facts/*.md | knowledge/inbox/*) return 0 ;;
       esac
       ;;
   esac

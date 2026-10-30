@@ -59,8 +59,10 @@ check_facts() { # newrev commit
       *) IFS= read -r -d '' p ;;
     esac
     case "${status:0:1}" in D) continue ;; esac
+    # A fact is knowledge/facts/*.md; other files there (.gitkeep) are not checked, and
+    # agent_path_allowed keeps agents from adding them.
     case "$p" in
-      knowledge/facts/*)
+      knowledge/facts/*.md)
         n=$((n + 1))
         git show "$new:$p" >"$tmp/fact.$n" 2>/dev/null || continue
         msg="$(fact_check "$tmp/fact.$n")" || reject "invalid fact $p: $msg"

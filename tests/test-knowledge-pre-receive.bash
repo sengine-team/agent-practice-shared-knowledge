@@ -289,6 +289,19 @@ owner_create_main_accepted() {
   push owner omarchy-main main
   check "${FUNCNAME[0]}" accepted
 }
+owner_first_push_with_gitkeep_accepted() {
+  # The real repo keeps an empty knowledge/facts/ with a .gitkeep; it is not a fact.
+  empty_server
+  : >"$work/knowledge/facts/.gitkeep"; commit gitkeep
+  push owner omarchy-main main
+  check "${FUNCNAME[0]}" accepted
+}
+agent_non_md_fact_rejected() {
+  # Only knowledge/facts/*.md is checked as a fact, so an agent may not add anything else there.
+  echo 'not a fact' >"$work/knowledge/facts/notes.txt"; commit txt
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+}
 agent_symlink_in_inbox_rejected() {
   ln -s ../../agents/AGENTS.md "$work/knowledge/inbox/link.md"; commit link
   push agent omarchy-main main
@@ -322,6 +335,7 @@ owner_symlink_accepted() {
 }
 
 for name in agent_fact_add_accepted agent_inbox_change_accepted agent_case_add_accepted \
+  agent_non_md_fact_rejected \
   agent_case_modify_rejected agent_case_delete_rejected agent_agents_md_rejected \
   agent_decisions_rejected agent_machines_rejected mixed_commit_rejected \
   rename_out_of_facts_rejected rename_to_cases_rejected rename_within_facts_rejected \
@@ -331,7 +345,7 @@ for name in agent_fact_add_accepted agent_inbox_change_accepted agent_case_add_a
   conflict_branch_create_accepted_any_content conflict_branch_wrong_host_rejected \
   conflict_branch_update_rejected owner_any_path_accepted wrong_author_rejected \
   wrong_committer_rejected missing_role_rejected agent_merge_commit_rejected \
-  agent_create_main_rejected owner_create_main_accepted agent_symlink_in_inbox_rejected \
+  agent_create_main_rejected owner_create_main_accepted owner_first_push_with_gitkeep_accepted agent_symlink_in_inbox_rejected \
   agent_gitlink_in_cases_rejected agent_executable_fact_rejected agent_mode_change_only_rejected \
   owner_symlink_accepted; do
   t "$name"
