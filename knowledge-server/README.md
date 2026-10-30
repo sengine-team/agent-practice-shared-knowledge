@@ -56,9 +56,13 @@ Checks after the push:
   the session closed at once.
 - sshd on basement reports `UsePAM yes`, so the account's locked password does not block key logins.
 
-## Open: agent keys and sshd
+## Agent keys and sshd
 
-basement's sshd accepts only security keys (`sk-*`) for every account, and
-`21-knowledge-git.conf` keeps that rule. Each machine's agent key is a plain `ssh-ed25519` file, so
-the machines cannot sync until `knowledge-git` also accepts `ssh-ed25519`. That is the owner's
-decision, and it is needed before onboarding.
+basement's sshd accepts only security keys (`sk-*`), with three exceptions that also accept
+`ssh-ed25519`: `root` and `ntw` from omarchy-main only (`15-jellyfin-backup-key.conf`,
+`16-vault-systemd-dashboard.conf`), and `knowledge-git` from the four machines (owner decision,
+2026-10-30). Each machine's agent key is a
+passphrase-less `ssh-ed25519` file, because the sync timer runs unattended. Such a key works only
+from the four Tailscale addresses, reaches only this repo through `knowledge-shell`, gets no
+terminal, and the hook limits it to facts, inbox proposals and new cases. The owner key in
+`keys/owner.pub` stays a security key.
