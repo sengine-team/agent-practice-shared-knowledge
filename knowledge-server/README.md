@@ -106,3 +106,22 @@ terminal, and the hook limits it to facts, inbox proposals and new cases. The ow
   written any on the Legion.
 - A fresh Claude Code session quoted the GPU rule. Codex and Grok could not answer: neither is
   logged in on the Legion (Codex: 401 Unauthorized; Grok: no API key).
+
+### omarchy-basement, 2026-10-30
+
+- Cloned from a bundle of main's clone, with `origin` at basement itself; basement's host key was
+  copied from main's `known_hosts`. `knowledge-sync/install.sh` created the agent key, committed
+  as `keys/omarchy-basement.pub`; the server was rerun, and the first sync exited 0.
+- Merge review: `~/.claude/CLAUDE.md` was a 15-line older copy of the shared root-commands rule
+  with plain `pkexec`, no unique rule. There was no `~/.codex/`, `~/.grok/AGENTS.md` or
+  `~/.agents/AGENTS.md`.
+- `install-agent-instructions` was copied to `~/.local/bin` and run with `--replace`; it moved
+  `~/.claude/CLAUDE.md` to `~/.claude/CLAUDE.md.bak.20261030-215826` and linked Claude and Grok.
+  Codex is not installed, so it was skipped. `--check` passed, and the assembled file ends with the
+  `# omarchy-basement` machine file.
+- No harness could quote the file: Claude Code's login on basement has expired ("OAuth session
+  expired").
+
+### omarchy-asus-l203m
+
+Not onboarded yet: offline on Tailscale since about 16:00 on 2026-10-30.
