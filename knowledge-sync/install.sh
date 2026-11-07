@@ -75,20 +75,37 @@ else
     "$HOME/.agents/common" "$repo" >&2
 fi
 
-# Claude Code SessionStart hook, added once. An earlier knowledge-sync hook (with or without a
-# KNOWLEDGE_REPO) is removed first, so a reinstall or a moved repo leaves exactly one.
-settings="$HOME/.claude/settings.json"
-mkdir -p "$HOME/.claude"
-[ -s "$settings" ] || echo '{}' >"$settings"
-jq --arg c "$hook_command" '
-  def ours: (.command // "") | test("(^| )knowledge-sync >/dev/null 2>&1 \\|\\| true$");
-  .hooks.SessionStart = (
-    [(.hooks.SessionStart // [])[] | .hooks = [(.hooks // [])[] | select(ours | not)] | select(.hooks | length > 0)]
-    + [{hooks: [{type: "command", command: $c}]}])' \
-  "$settings" >"$tmp/settings.json"
-# Write only on a real change, so a second run leaves the file (and its formatting) alone.
-if ! jq -n -e --slurpfile a "$settings" --slurpfile b "$tmp/settings.json" '$a == $b' >/dev/null; then
-  cat "$tmp/settings.json" >"$settings"
+# SessionStart hooks, one per agent, each added once. An earlier knowledge-sync hook (with or
+# without a KNOWLEDGE_REPO) is removed first, so a reinstall or a moved repo leaves exactly one.
+# add_session_hook FILE [TIMEOUT]: FILE uses the Claude Code layout, which Codex and Grok share.
+add_session_hook() {
+  local file="$1" timeout="${2-}" out
+  mkdir -p "$(dirname "$file")"
+  [ -s "$file" ] || echo '{}' >"$file"
+  out="$tmp/$(basename "$file").new"
+  jq --arg c "$hook_command" --arg t "$timeout" '
+    def ours: (.command // "") | test("(^| )knowledge-sync >/dev/null 2>&1 \\|\\| true$");
+    .hooks.SessionStart = (
+      [(.hooks.SessionStart // [])[] | .hooks = [(.hooks // [])[] | select(ours | not)] | select(.hooks | length > 0)]
+      + [{hooks: [{type: "command", command: $c} + (if $t == "" then {} else {timeout: ($t | tonumber)} end)]}])' \
+    "$file" >"$out"
+  # Write only on a real change, so a second run leaves the file (and its formatting) alone.
+  if ! jq -n -e --slurpfile a "$file" --slurpfile b "$out" '$a == $b' >/dev/null; then
+    cat "$out" >"$file"
+    return 0
+  fi
+  return 1
+}
+
+add_session_hook "$HOME/.claude/settings.json" || true
+# Codex and Grok only when installed. Codex runs a new user hook only after it is approved once
+# in its /hooks screen; Grok runs ~/.grok/hooks/*.json in any trusted folder.
+codex_hook_changed=0
+if [ -d "$HOME/.codex" ]; then
+  add_session_hook "$HOME/.codex/hooks.json" 60 && codex_hook_changed=1
+fi
+if [ -d "$HOME/.grok" ]; then
+  add_session_hook "$HOME/.grok/hooks/knowledge-sync.json" 60 || true
 fi
 
 # Receipt: where this install came from.
@@ -98,5 +115,8 @@ printf '%s\n' "$checkout" >"$receipt/source"
 git -C "$checkout" rev-parse HEAD >"$receipt/commit" 2>/dev/null || echo unknown >"$receipt/commit"
 
 printf '\nknowledge-sync installed for host %s.\n' "$host"
+if [ "$codex_hook_changed" -eq 1 ]; then
+  printf 'Codex: approve the new knowledge-sync SessionStart hook once in Codex with /hooks.\n'
+fi
 printf 'Commit this public key as knowledge-server/keys/%s.pub (the name must equal the hostname):\n\n' "$host"
 cat "$key.pub"

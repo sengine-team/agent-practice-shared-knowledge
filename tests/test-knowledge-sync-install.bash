@@ -63,7 +63,8 @@ out="$scratch/out1"
 
 check "links_both_binaries" bash -c '
   [ "$(readlink "$1/knowledge-sync")" = "$2/knowledge-sync/bin/knowledge-sync" ] &&
-  [ "$(readlink "$1/knowledge-review")" = "$2/knowledge-sync/bin/knowledge-review" ]' _ "$HOME/.local/bin" "$ROOT"
+  [ "$(readlink "$1/knowledge-review")" = "$2/knowledge-sync/bin/knowledge-review" ] &&
+  [ "$(readlink "$1/knowledge-remember")" = "$2/knowledge-sync/bin/knowledge-remember" ]' _ "$HOME/.local/bin" "$ROOT"
 check "units installed with PATH and KNOWLEDGE_REPO" bash -c '
   grep -Fxq "Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin" "$1/knowledge-sync.service" &&
   grep -Fxq "Environment=KNOWLEDGE_REPO=$2" "$1/knowledge-sync.service" &&
@@ -111,6 +112,27 @@ check "old session hook replaced" test "$(old_hook_count)" = 0
 check "new session hook once after migration" test "$(hook_count)" = 1
 check "other session hooks kept after migration" bash -c \
   'jq -e "[.hooks.SessionStart[].hooks[].command] | index(\"echo existing\") != null" "$1" >/dev/null' _ "$settings"
+
+# Codex and Grok get the same SessionStart hook, with a timeout, when they are installed.
+codex_hooks="$HOME/.codex/hooks.json"
+grok_hook="$HOME/.grok/hooks/knowledge-sync.json"
+agent_hooks() { # agent_hooks FILE -> count of our hook with timeout 60
+  jq --arg c "$hook_cmd" '[.hooks.SessionStart[]?.hooks[]? | select(.command == $c and .timeout == 60)] | length' "$1"
+}
+check "no codex or grok hook without their directories" bash -c '[ ! -e "$1" ] && [ ! -e "$2" ]' _ "$codex_hooks" "$grok_hook"
+mkdir -p "$HOME/.codex" "$HOME/.grok"
+echo '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo codex-existing","timeout":10}]}]}}' >"$codex_hooks"
+bash "$INSTALLER" >"$scratch/out-agents" 2>&1
+check "codex hook added once" test "$(agent_hooks "$codex_hooks")" = 1
+check "codex existing hook kept" bash -c \
+  'jq -e "[.hooks.SessionStart[].hooks[].command] | index(\"echo codex-existing\") != null" "$1" >/dev/null' _ "$codex_hooks"
+check "codex approval reminder printed" grep -q 'approve the new knowledge-sync SessionStart hook' "$scratch/out-agents"
+check "grok hook file written" test "$(agent_hooks "$grok_hook")" = 1
+cp "$codex_hooks" "$scratch/codex-before"
+bash "$INSTALLER" >"$scratch/out-agents2" 2>&1
+check "codex hooks unchanged on rerun" cmp -s "$codex_hooks" "$scratch/codex-before"
+check "no approval reminder on rerun" bash -c '! grep -q "approve the new" "$1"' _ "$scratch/out-agents2"
+check "grok hook still once on rerun" test "$(agent_hooks "$grok_hook")" = 1
 
 # Fresh settings file is created when absent
 rm -f "$settings"
