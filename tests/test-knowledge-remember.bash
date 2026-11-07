@@ -202,11 +202,34 @@ search_and_index() {
   "$REMEMBER" --repo "$A" fact gpu-card --no-sync <<<"The GPU is an RTX 5070 Ti." >/dev/null 2>&1
   "$REMEMBER" --repo "$A" fact gpu-driver --no-sync <<<"The GPU driver is nvidia-open." >/dev/null 2>&1
   run search gpu rtx
-  check "${FUNCNAME[0]} AND match" test "$out" = 'gpu-card: The GPU is an RTX 5070 Ti.'
+  check "${FUNCNAME[0]} best match first" test "$(head -n1 <<<"$out")" = 'gpu-card: The GPU is an RTX 5070 Ti.'
+  check "${FUNCNAME[0]} partial match listed" grep -qx 'gpu-driver: The GPU driver is nvidia-open.' <<<"$out"
+  run search drivers
+  check "${FUNCNAME[0]} stemming" test "$out" = 'gpu-driver: The GPU driver is nvidia-open.'
+  run search 'say "hi"' "it's"
+  check "${FUNCNAME[0]} quotes in terms are safe" test "$code" -eq 0
   run search nothing-like-this
   check "${FUNCNAME[0]} no match exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} index kept out of git" clean
+  check "${FUNCNAME[0]} index in git dir" test -s "$A/.git/knowledge-search.sqlite"
+  "$REMEMBER" --repo "$A" fact zebra-tool --no-sync <<<"Zebra 2 is installed." >/dev/null 2>&1
+  run search zebra
+  check "${FUNCNAME[0]} index rebuilt after a new fact" test "$out" = 'zebra-tool: Zebra 2 is installed.'
   run index
-  check "${FUNCNAME[0]} index lists all" test "$(wc -l <<<"$out")" -eq 3
+  check "${FUNCNAME[0]} index lists all" test "$(wc -l <<<"$out")" -eq 4
+  mkdir -p "$scratch/nosql"
+  printf '#!/bin/sh\nexit 1\n' >"$scratch/nosql/sqlite3"
+  chmod +x "$scratch/nosql/sqlite3"
+  code=0
+  out="$(PATH="$scratch/nosql:$PATH" "$REMEMBER" --repo "$A" search gpu rtx 2>/dev/null)" || code=$?
+  check "${FUNCNAME[0]} grep fallback needs every term" test "$out" = 'gpu-card: The GPU is an RTX 5070 Ti.'
+}
+
+help_prints_whole_header() {
+  run --help
+  check "${FUNCNAME[0]} usage" grep -q '^Usage: knowledge-remember' <<<"$out"
+  check "${FUNCNAME[0]} environment" grep -q '^Environment:' <<<"$out"
+  check "${FUNCNAME[0]} no code" bash -c '! grep -q "set -euo" <<<"$1"' _ "$out"
 }
 
 fake_xai="xa""i-$(printf 'b%.0s' {1..44})"
@@ -231,7 +254,7 @@ for test_fn in \
   fact_too_long_leaves_checkout_clean fact_leading_blank_lines_trimmed fact_empty_body_refused \
   fact_needs_writer fact_bad_slug_refused fact_commits_only_its_file fact_off_main_refused \
   propose_writes_inbox_and_is_accepted propose_needs_sections_and_cases search_and_index \
-  fact_with_secret_refused propose_with_secret_refused; do
+  fact_with_secret_refused propose_with_secret_refused help_prints_whole_header; do
   t "$test_fn"
 done
 

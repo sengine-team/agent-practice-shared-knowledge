@@ -19,7 +19,7 @@ echo 'dvdauthor 0.7.2-16 is installed at /usr/bin/dvdauthor.' |
   knowledge-remember fact omarchy-main-dvdauthor --source 'pacman -Q dvdauthor'
 knowledge-remember fact omarchy-main-dvdauthor --update <new-body.md   # recheck an existing fact
 knowledge-remember propose yazi-everywhere --target agents/AGENTS.md --case agents/cases/x.md <sections.md
-knowledge-remember search gpu driver                                    # facts containing every term
+knowledge-remember search gpu driver                                    # best matches first
 knowledge-remember index                                                # every fact, one line each
 ```
 
@@ -28,6 +28,12 @@ optional `source`. An existing slug is refused until you check it and pass `--up
 gets its id, `date`, `session` and `writer`; stdin holds the sections listed in
 [`knowledge/README.md`](../knowledge/README.md). `knowledge-remember` exits 0 when done, 1 when it refused
 and changed nothing, and 2 on bad use.
+
+`search` ranks facts by how well they match, so a fact with only some of the terms still appears,
+lower down, and word forms match: `drivers` finds `driver`. Its full-text index lives in the git
+directory as `knowledge-search.sqlite`, never in the tree, and is rebuilt when the checkout has
+moved, in well under a second for a few hundred facts. Without a working `sqlite3` it falls back to
+listing the facts that contain every term.
 
 ## What runs when
 

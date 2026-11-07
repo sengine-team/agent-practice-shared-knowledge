@@ -11,7 +11,9 @@
 #          An existing SLUG needs --update, which replaces its body and dates it today.
 # propose  writes knowledge/inbox/<YYYYMMDD>-<host>-SLUG.md. Stdin holds the sections
 #          ## Change, ## Failure, ## Cause, ## Risk and ## Case results (## Decision for skill:).
-# search   lists facts that contain every TERM, case ignored, as "SLUG: first body line".
+# search   lists facts matching any TERM, best match first, as "SLUG: first body line". It uses
+#          a full-text index in the git directory, rebuilt when the checkout moves, and falls
+#          back to facts containing every TERM if sqlite3 cannot run.
 # index    lists every fact the same way.
 #
 # fact and propose commit only their own file under the sync lock, then run knowledge-sync to
@@ -59,7 +61,7 @@ cmd="$1"
 shift
 case "$cmd" in
   -h | --help)
-    sed -n '2,23p' "$here/knowledge-remember" | sed 's/^# \{0,1\}//'
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$here/knowledge-remember"
     exit 0
     ;;
 esac
@@ -249,19 +251,87 @@ list_facts() { # list_facts FILE... -> "SLUG: first body line" per file
   done
 }
 
-cmd_search() {
-  [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember search TERM..."
+sql_quote() { # sql_quote TEXT -> TEXT as an SQL string literal
+  local s="${1//\'/\'\'}"
+  printf "'%s'" "$s"
+}
+
+fact_body() { # fact_body FILE -> the lines after the frontmatter
+  awk 'NR == 1 && $0 == "---" { fm = 1; next }
+       fm && $0 == "---" { fm = 0; next }
+       !fm' "$1"
+}
+
+search_index() { # search_index -> path of a current full-text index of the facts, or fail
+  command -v sqlite3 >/dev/null 2>&1 || return 1
+  local db head built f tmpdb
+  db="$(git rev-parse --git-dir)/knowledge-search.sqlite"
+  head="$(git rev-parse HEAD 2>/dev/null)" || return 1
+  if [ -s "$db" ]; then
+    built="$(sqlite3 "$db" "select value from meta where key = 'commit'" 2>/dev/null || true)"
+    if [ "$built" = "$head" ] && [ -z "$(git status --porcelain -- knowledge/facts)" ]; then
+      printf '%s\n' "$db"
+      return 0
+    fi
+  fi
+  tmpdb="$(mktemp "$db.XXXXXX")"
+  {
+    printf 'begin;\n'
+    printf "create virtual table facts using fts5(slug, body, first unindexed, tokenize='porter unicode61');\n"
+    printf 'create table meta (key text primary key, value text);\n'
+    printf "insert into meta values ('commit', %s);\n" "$(sql_quote "$head")"
+    shopt -s nullglob
+    for f in knowledge/facts/*.md; do
+      printf 'insert into facts values (%s, %s, %s);\n' \
+        "$(sql_quote "$(basename "$f" .md | tr '-' ' ')")" \
+        "$(sql_quote "$(fact_body "$f")")" \
+        "$(sql_quote "$(basename "$f" .md): $(first_body_line "$f")")"
+    done
+    printf 'commit;\n'
+  } | sqlite3 "$tmpdb" >/dev/null 2>&1 || {
+    rm -f "$tmpdb"
+    return 1
+  }
+  mv -f "$tmpdb" "$db"
+  printf '%s\n' "$db"
+}
+
+grep_search() { # grep_search TERM... -> facts containing every term, in name order
   local files=() f term keep
   shopt -s nullglob
   for f in knowledge/facts/*.md; do
     keep=1
     for term in "$@"; do
-      grep -qiF -- "$term" "$f" || { keep=0; break; }
+      grep -qiF -- "$term" "$f" || {
+        keep=0
+        break
+      }
     done
     [ "$keep" -eq 0 ] || files+=("$f")
   done
-  [ "${#files[@]}" -gt 0 ] || { printf 'knowledge-remember: no fact matches\n' >&2; return 0; }
+  [ "${#files[@]}" -gt 0 ] || return 0
   list_facts "${files[@]}"
+}
+
+cmd_search() {
+  [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember search TERM..."
+  local db query="" term out
+  # Each term is a quoted FTS5 phrase; OR ranks facts with more of the terms higher.
+  for term in "$@"; do
+    term="${term//\"/\"\"}"
+    query="${query:+$query OR }\"$term\""
+  done
+  if db="$(search_index)" &&
+    out="$(sqlite3 "$db" "select first from facts where facts match $(sql_quote "$query") order by bm25(facts, 3.0, 1.0) limit 20" 2>/dev/null)"; then
+    :
+  else
+    out="$(grep_search "$@")"
+  fi
+  [ -n "$out" ] || {
+    printf 'knowledge-remember: no fact matches\n' >&2
+    return 0
+  }
+  printf '%s\n' "$out"
 }
 
 cmd_index() {
