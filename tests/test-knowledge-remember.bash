@@ -31,6 +31,8 @@ export GIT_AUTHOR_NAME=ntwest GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
 export GIT_COMMITTER_NAME=ntwest GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
 export KNOWLEDGE_HOSTNAME=testhost KNOWLEDGE_HOST=testhost KNOWLEDGE_WRITER=agent:claude
 unset KNOWLEDGE_REPO VAULT_WRITER
+# No test reaches the real semantic service; semantic_merges_results uses a fake curl.
+export KNOWLEDGE_SEMANTIC_URL=''
 
 server="$scratch/server.git"
 A="$scratch/A"
@@ -225,6 +227,39 @@ search_and_index() {
   check "${FUNCNAME[0]} grep fallback needs every term" test "$out" = 'gpu-card: The GPU is an RTX 5070 Ti.'
 }
 
+semantic_merges_results() {
+  "$REMEMBER" --repo "$A" fact gpu-card --no-sync <<<"The GPU is an RTX 5070 Ti with 16 GB." >/dev/null 2>&1
+  "$REMEMBER" --repo "$A" fact zebra-tool --no-sync <<<"Zebra 2 is installed." >/dev/null 2>&1
+  local bin="$scratch/fakecurl"
+  mkdir -p "$bin"
+  # The fake service finds gpu-card for a query no keyword matches, plus a weak hit below the minimum.
+  cat >"$bin/curl" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE_CURL_LOG"
+printf '{"commit":"x","model":"m","results":[{"slug":"gpu-card","first":"The GPU is an RTX 5070 Ti with 16 GB.","score":0.71},{"slug":"zebra-tool","first":"Zebra 2 is installed.","score":0.31}]}\n'
+FAKE
+  chmod +x "$bin/curl"
+  export FAKE_CURL_LOG="$scratch/curl.log"
+  : >"$FAKE_CURL_LOG"
+  code=0
+  out="$(PATH="$bin:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 "$REMEMBER" --repo "$A" search graphics card memory 2>/dev/null)" || code=$?
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} semantic hit listed" test "$(head -n1 <<<"$out")" = 'gpu-card: The GPU is an RTX 5070 Ti with 16 GB.'
+  # shellcheck disable=SC2016 # $1 expands in the child shell
+  check "${FUNCNAME[0]} weak hit dropped" bash -c '! grep -q zebra <<<"$1"' _ "$out"
+  check "${FUNCNAME[0]} query sent url-encoded" grep -q -- '--data-urlencode q=graphics card memory' "$FAKE_CURL_LOG"
+  # A fact found by both searches is listed once.
+  out="$(PATH="$bin:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 "$REMEMBER" --repo "$A" search gpu 2>/dev/null)"
+  check "${FUNCNAME[0]} no duplicates" test "$(grep -c '^gpu-card:' <<<"$out")" -eq 1
+  : >"$FAKE_CURL_LOG"
+  out="$(PATH="$bin:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 "$REMEMBER" --repo "$A" search --keyword graphics 2>/dev/null)"
+  check "${FUNCNAME[0]} --keyword skips the service" test ! -s "$FAKE_CURL_LOG"
+  # An unreachable service falls back to keyword results.
+  printf '#!/usr/bin/env bash\nexit 7\n' >"$bin/curl"
+  out="$(PATH="$bin:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 "$REMEMBER" --repo "$A" search zebra 2>/dev/null)"
+  check "${FUNCNAME[0]} falls back to keywords" test "$out" = 'zebra-tool: Zebra 2 is installed.'
+}
+
 help_prints_whole_header() {
   run --help
   check "${FUNCNAME[0]} usage" grep -q '^Usage: knowledge-remember' <<<"$out"
@@ -254,7 +289,7 @@ for test_fn in \
   fact_too_long_leaves_checkout_clean fact_leading_blank_lines_trimmed fact_empty_body_refused \
   fact_needs_writer fact_bad_slug_refused fact_commits_only_its_file fact_off_main_refused \
   propose_writes_inbox_and_is_accepted propose_needs_sections_and_cases search_and_index \
-  fact_with_secret_refused propose_with_secret_refused help_prints_whole_header; do
+  fact_with_secret_refused propose_with_secret_refused help_prints_whole_header semantic_merges_results; do
   t "$test_fn"
 done
 

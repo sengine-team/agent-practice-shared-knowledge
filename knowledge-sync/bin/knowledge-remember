@@ -4,16 +4,17 @@
 # Usage: knowledge-remember [--repo DIR] fact SLUG [--machine HOST] [--source TEXT] [--update] [--no-sync] <BODY
 #        knowledge-remember [--repo DIR] propose SLUG --target TARGET [--case PATH]... [--onboarding]
 #                 [--session TEXT] [--no-sync] <SECTIONS
-#        knowledge-remember [--repo DIR] search TERM...
+#        knowledge-remember [--repo DIR] search [--keyword] TERM...
 #        knowledge-remember [--repo DIR] index
 #
 # fact     writes knowledge/facts/SLUG.md with kind, machine, checked (today), writer and source.
 #          An existing SLUG needs --update, which replaces its body and dates it today.
 # propose  writes knowledge/inbox/<YYYYMMDD>-<host>-SLUG.md. Stdin holds the sections
 #          ## Change, ## Failure, ## Cause, ## Risk and ## Case results (## Decision for skill:).
-# search   lists facts matching any TERM, best match first, as "SLUG: first body line". It uses
-#          a full-text index in the git directory, rebuilt when the checkout moves, and falls
-#          back to facts containing every TERM if sqlite3 cannot run.
+# search   lists facts matching any TERM, best match first, as "SLUG: first body line". It merges
+#          a local full-text index (in the git directory, rebuilt when the checkout moves) with
+#          the semantic service on basement when that answers within 3 s; --keyword skips the
+#          service. Without sqlite3 it lists the facts that contain every TERM.
 # index    lists every fact the same way.
 #
 # fact and propose commit only their own file under the sync lock, then run knowledge-sync to
@@ -21,7 +22,9 @@
 # Exit codes: 0 done; 1 refused (invalid, exists, wrong path, checkout not ready); 2 bad use.
 # Environment: KNOWLEDGE_REPO (default ~/.agents/common); KNOWLEDGE_WRITER, else VAULT_WRITER,
 # names the writer, e.g. agent:claude; KNOWLEDGE_HOSTNAME overrides hostname;
-# KNOWLEDGE_LOCK_WAIT (seconds to wait for the sync lock, default 30).
+# KNOWLEDGE_LOCK_WAIT (seconds to wait for the sync lock, default 30);
+# KNOWLEDGE_SEMANTIC_URL (default http://100.91.221.97:8765; empty turns semantic search off),
+# KNOWLEDGE_SEMANTIC_MIN (lowest similarity kept, default 0.45), KNOWLEDGE_SEMANTIC_TIMEOUT (s, 3).
 set -euo pipefail
 
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -313,8 +316,7 @@ grep_search() { # grep_search TERM... -> facts containing every term, in name or
   list_facts "${files[@]}"
 }
 
-cmd_search() {
-  [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember search TERM..."
+keyword_search() { # keyword_search TERM... -> "slug: first" lines, best first
   local db query="" term out
   # Each term is a quoted FTS5 phrase; OR ranks facts with more of the terms higher.
   for term in "$@"; do
@@ -323,10 +325,48 @@ cmd_search() {
   done
   if db="$(search_index)" &&
     out="$(sqlite3 "$db" "select first from facts where facts match $(sql_quote "$query") order by bm25(facts, 3.0, 1.0) limit 20" 2>/dev/null)"; then
-    :
+    [ -z "$out" ] || printf '%s\n' "$out"
   else
-    out="$(grep_search "$@")"
+    grep_search "$@"
   fi
+}
+
+semantic_search() { # semantic_search TERM... -> "slug: first" lines from the semantic service
+  local url="${KNOWLEDGE_SEMANTIC_URL-http://100.91.221.97:8765}" min="${KNOWLEDGE_SEMANTIC_MIN:-0.45}"
+  [ -n "$url" ] || return 1
+  command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || return 1
+  curl -fsS -m "${KNOWLEDGE_SEMANTIC_TIMEOUT:-3}" --get --data-urlencode "q=$*" --data k=10 \
+    "$url/search" 2>/dev/null |
+    jq -r --argjson min "$min" '.results[] | select(.score >= $min) | "\(.slug): \(.first)"' 2>/dev/null
+}
+
+# fuse LIST_A LIST_B -> the two ranked "slug: first" lists merged by reciprocal rank (k = 60):
+# a fact near the top of either list, or in both, comes first. At most 20 lines.
+fuse() {
+  awk -F': ' '
+    FNR == 1 { list++ }
+    NF { slug = $1; rank[list, slug] = FNR; score[slug] += 1 / (60 + FNR); if (!(slug in line)) line[slug] = $0 }
+    END { for (s in score) printf "%.8f\t%s\n", score[s], line[s] }
+  ' "$1" "$2" | sort -t "$(printf '\t')" -k1,1gr -k2,2 | head -n 20 | cut -f2-
+}
+
+cmd_search() {
+  local keyword_only=0
+  if [ "${1-}" = --keyword ]; then
+    keyword_only=1
+    shift
+  fi
+  [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember search [--keyword] TERM..."
+  local kw sem out
+  kw="$(mktemp)"
+  sem="$(mktemp)"
+  keyword_search "$@" >"$kw"
+  if [ "$keyword_only" -eq 0 ] && semantic_search "$@" >"$sem" && [ -s "$sem" ]; then
+    out="$(fuse "$kw" "$sem")"
+  else
+    out="$(cat "$kw")"
+  fi
+  rm -f "$kw" "$sem"
   [ -n "$out" ] || {
     printf 'knowledge-remember: no fact matches\n' >&2
     return 0
