@@ -477,11 +477,30 @@ approve_allows_project_index() {
   check "${FUNCNAME[0]} applied" grep -qx "new line" "$A/agents/projects/README.md"
 }
 
+approve_reinstalls_instructions() {
+  local bin="$scratch/iai-bin"
+  mkdir -p "$bin"
+  printf '#!/usr/bin/env bash\necho "$KNOWLEDGE_REPO" >>"%s"\n' "$scratch/iai.log" >"$bin/install-agent-instructions"
+  chmod +x "$bin/install-agent-instructions"
+  : >"$scratch/iai.log"
+  code=0
+  PATH="$bin:$PATH" "$REVIEW" --repo "$A" approve 20261029-m1-good >/dev/null 2>"$scratch/err" || code=$?
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} reinstalled for the rules" test "$(cat "$scratch/iai.log")" = "$A"
+  mkdir -p "$A/agents/projects" "$A/knowledge/inbox"
+  echo "old line" >"$A/agents/projects/p.md"
+  proposal 20261029-m1-proj agents/projects/p.md "old line" "new line" >"$A/knowledge/inbox/20261029-m1-proj.md"
+  commit_inbox
+  : >"$scratch/iai.log"
+  PATH="$bin:$PATH" "$REVIEW" --repo "$A" approve 20261029-m1-proj >/dev/null 2>&1 || true
+  check "${FUNCNAME[0]} not for a project note" test ! -s "$scratch/iai.log"
+}
+
 for fn in approve_syncs_under_its_own_lock approve_refuses_while_locked approve_refuses_extra_local_commit \
   reset_after_failed_push_keeps_untracked_files approve_allows_decision_target \
   approve_skill_without_decision_refused approve_skill_decision_with_block_marker_refused \
   approve_skill_existing_decision_refused approver_role_pushes_approvals approver_refuses_tampered_commits \
-  approver_key_skips_touch_prompt approve_allows_project_index; do
+  approver_key_skips_touch_prompt approve_allows_project_index approve_reinstalls_instructions; do
   t "$fn"
 done
 

@@ -209,6 +209,19 @@ cmd_facts() {
   fi
 }
 
+# reinstall_instructions TARGET: an approval is already in this checkout, so the next
+# knowledge-sync sees nothing new and would not reassemble ~/.agents/AGENTS.md. Do it here when the
+# approval changed a part of it: the shared rules, a machine file or an approved decision.
+reinstall_instructions() {
+  case "$1" in
+    agents/AGENTS.md | agents/machines/*.md | knowledge/decisions/*.md | skill:*) ;;
+    *) return 0 ;;
+  esac
+  command -v install-agent-instructions >/dev/null 2>&1 || return 0
+  KNOWLEDGE_REPO="$repo" KNOWLEDGE_UNATTENDED=1 install-agent-instructions >/dev/null ||
+    printf 'knowledge-review: approved, but install-agent-instructions failed; run it by hand\n' >&2
+}
+
 cmd_approve() {
   [ "$#" -eq 1 ] || die 2 "usage: approve ID"
   local id="$1" f target pre diff="" header=""
@@ -254,6 +267,7 @@ cmd_approve() {
   owner_commit "Approve $id"
   push_or_reset "$id" "$pre" "$diff_file" "$header"
   printf 'Approved %s\n' "$id"
+  reinstall_instructions "$target"
 }
 
 cmd_reject() {
