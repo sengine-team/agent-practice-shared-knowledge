@@ -38,7 +38,7 @@ repo_name=machine-configuration-common.git
 repo="$root$home/$repo_name"
 ssh_dir="$root$home/.ssh"
 mirror_dir="$root$home/mirror-key"
-hook_libs=(fact-check.sh agent-paths.sh secret-scan.sh)
+hook_libs=(fact-check.sh agent-paths.sh secret-scan.sh proposal.sh)
 
 # ownership_plan: one "OWNER:GROUP MODE PATH [-R]" line per entry, applied in order, so a later
 # line overrides an earlier -R. MODE "-" leaves the mode alone; -R chowns the whole tree (the mode
@@ -100,11 +100,13 @@ fail() { echo "install-server: $*" >&2; exit 1; }
 
 # Settings: "name=value" lines; blank lines and # comments are skipped.
 owner_requires_pin=false
+approver_from=""
 if [ -f "$config" ]; then
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in '' | '#'*) continue ;; esac
     case "${line%%=*}" in
       owner_requires_pin) owner_requires_pin="${line#*=}" ;;
+      approver_from) approver_from="${line#*=}" ;;
       *) fail "unknown setting in $config: ${line%%=*}" ;;
     esac
   done <"$config"
@@ -116,13 +118,26 @@ count=0
 for pub in "$keys_dir"/*.pub; do
   name="$(basename "$pub" .pub)"
   [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || fail "bad key file name: $name.pub"
-  if [ "$name" = owner ]; then role=owner; else role=agent; fi
+  host="$name"
+  if [ "$name" = owner ]; then
+    role=owner
+  elif [[ "$name" == approver-* ]]; then
+    role=approver
+    host="${name#approver-}"
+  else
+    role=agent
+  fi
   key="$(head -n 1 "$pub")"
   case "${key%% *}" in
     ssh-ed25519 | sk-ssh-ed25519@openssh.com | ecdsa-sha2-nistp256 | sk-ecdsa-sha2-nistp256@openssh.com | ssh-rsa) ;;
     *) fail "$name.pub does not start with a known key type" ;;
   esac
   options=restrict
+  if [ "$role" = approver ]; then
+    # An approver key needs no touch, so it is accepted only from the address that holds it.
+    [[ "$approver_from" =~ ^[0-9.,]+$ ]] || fail "approver key $name.pub needs approver_from=<address> in server.conf"
+    options="restrict,from=\"$approver_from\""
+  fi
   if [ "$role" = owner ] && [ "$owner_requires_pin" = true ]; then
     # verify-required only means something for FIDO keys; refuse rather than silently not ask.
     case "${key%% *}" in
@@ -130,7 +145,7 @@ for pub in "$keys_dir"/*.pub; do
       *) fail "owner_requires_pin=true needs a security key (sk-*) in owner.pub" ;;
     esac
   fi
-  printf '%s,command="knowledge-shell %s %s" %s\n' "$options" "$role" "$name" "$key" >>"$tmp"
+  printf '%s,command="knowledge-shell %s %s" %s\n' "$options" "$role" "$host" "$key" >>"$tmp"
   count=$((count + 1))
 done
 [ "$count" -gt 0 ] || fail "no *.pub keys found in $keys_dir"

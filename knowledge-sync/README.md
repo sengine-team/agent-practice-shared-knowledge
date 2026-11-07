@@ -1,7 +1,9 @@
 # knowledge-sync
 
 `knowledge-sync` keeps a machine's checkout of this repo in step with the knowledge server.
-`knowledge-review` lets the owner approve or reject the proposals in `knowledge/inbox/`.
+`knowledge-review` lets the owner approve or reject the proposals in `knowledge/inbox/`. It
+pushes with `~/.ssh/id_ed25519_knowledge_approver` over a connection kept open for 8 hours when
+that key exists, with no prompt, and otherwise with the owner's security key, which asks for a touch.
 `knowledge-remember` lets an agent write one fact or one proposal, commit it and push it.
 `install.sh` sets both up for the current user. It also links the checkout at `~/.agents/common`,
 the path the shared agent rules use on every machine, and records the host name and keeps git's

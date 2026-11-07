@@ -6,7 +6,8 @@
 #        knowledge-review [--repo DIR] approve ID
 #        knowledge-review [--repo DIR] reject ID REASON
 # Exit codes: 0 done; 1 the change could not be applied or pushed (nothing changed); 2 bad use.
-# Environment: KNOWLEDGE_REPO (default ~/.agents/common), KNOWLEDGE_OWNER_SSH (ssh command for owner pushes),
+# Environment: KNOWLEDGE_REPO (default ~/.agents/common), KNOWLEDGE_OWNER_SSH (ssh command for owner pushes;
+# default: ~/.ssh/id_ed25519_knowledge_approver if present, else the owner's security key),
 # KNOWLEDGE_LOCK_WAIT (seconds approve and reject wait for the sync lock, default 30).
 # approve and reject hold $(git rev-parse --git-dir)/knowledge.lock from their sync to their push.
 # A proposal target must be agents/AGENTS.md, agents/machines/<name>.md,
@@ -14,6 +15,17 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+for _lib in "$here/../../knowledge-server/lib/proposal.sh" "$here/../lib/proposal.sh" "$here/proposal.sh"; do
+  if [ -f "$_lib" ]; then
+    # shellcheck source=/dev/null
+    . "$_lib"
+    break
+  fi
+done
+declare -F proposal_fm >/dev/null || {
+  printf 'knowledge-review: cannot find proposal.sh\n' >&2
+  exit 2
+}
 
 die() { # die CODE MESSAGE
   local c="$1"
@@ -37,13 +49,7 @@ trap '[ -z "$diff_file" ] || rm -f "$diff_file" "$diff_file.err"' EXIT
 
 cd "$repo" 2>/dev/null || die 2 "cannot enter $repo"
 
-fm() { # fm FILE KEY -> frontmatter value
-  awk -v k="$2" '
-    NR == 1 && $0 == "---" { inside = 1; next }
-    inside && $0 == "---" { exit }
-    inside && index($0, k ": ") == 1 { print substr($0, length(k) + 3); exit }
-  ' "$1"
-}
+fm() { proposal_fm "$@"; } # fm FILE KEY -> frontmatter value
 
 section_first_line() { # section_first_line FILE HEADING -> first non-empty line
   awk -v h="## $2" '
@@ -53,18 +59,7 @@ section_first_line() { # section_first_line FILE HEADING -> first non-empty line
   ' "$1"
 }
 
-section_body() { # section_body FILE HEADING -> the section's lines, outer blank lines trimmed
-  awk -v h="## $2" '
-    $0 == h { on = 1; next }
-    on && /^## / { exit }
-    on { line[++n] = $0 }
-    END {
-      first = 1; while (first <= n && line[first] !~ /[^ \t]/) first++
-      last = n; while (last >= first && line[last] !~ /[^ \t]/) last--
-      for (i = first; i <= last; i++) print line[i]
-    }
-  ' "$1"
-}
+section_body() { proposal_section "$@"; } # section_body FILE HEADING
 
 body_first_line() { # first non-empty line after the frontmatter
   awk '
@@ -92,14 +87,7 @@ take_lock() {
   export KNOWLEDGE_SYNC_LOCKED=1
 }
 
-# target_allowed TARGET -> 0 if a proposal may change TARGET.
-target_allowed() {
-  local name='[a-z0-9][a-z0-9._-]*\.md'
-  [[ "$1" == agents/AGENTS.md ]] && return 0
-  [[ "$1" =~ ^(agents/machines|agents/projects|knowledge/decisions)/$name$ ]] && return 0
-  [[ "$1" =~ ^skill:[^:]+:[^:]+$ ]] && return 0
-  return 1
-}
+target_allowed() { proposal_target_allowed "$@"; } # target_allowed TARGET
 
 find_proposal() { # find_proposal ID -> prints path
   local f
@@ -113,9 +101,24 @@ find_proposal() { # find_proposal ID -> prints path
   die 2 "unknown proposal id: $1"
 }
 
+# owner_ssh -> the ssh command for approval pushes. KNOWLEDGE_OWNER_SSH wins. Otherwise this
+# machine's approver key, if it has one, over a connection kept open for 8 hours; the server takes
+# from that key only commits that are exactly an approval or rejection of an inbox proposal.
+# Otherwise the owner's security key, which asks for a touch.
+owner_ssh() {
+  local approver="$HOME/.ssh/id_ed25519_knowledge_approver"
+  if [ -n "${KNOWLEDGE_OWNER_SSH:-}" ]; then
+    printf '%s\n' "$KNOWLEDGE_OWNER_SSH"
+  elif [ -f "$approver" ]; then
+    printf 'ssh -i %q -o IdentitiesOnly=yes -o ControlMaster=auto -o ControlPath=%q -o ControlPersist=8h -o ConnectTimeout=10\n' \
+      "$approver" "$HOME/.ssh/cm-knowledge-approver-%C"
+  else
+    printf 'ssh -i %q -o IdentitiesOnly=yes\n' "$HOME/.ssh/id_ed25519_sk_ntw_0407"
+  fi
+}
+
 owner_push() { # owner_push SHA: push exactly SHA to main
-  GIT_SSH_COMMAND="${KNOWLEDGE_OWNER_SSH:-ssh -i $HOME/.ssh/id_ed25519_sk_ntw_0407 -o IdentitiesOnly=yes}" \
-    git push origin "$1:refs/heads/main"
+  GIT_SSH_COMMAND="$(owner_ssh)" git push origin "$1:refs/heads/main"
 }
 
 owner_commit() { # owner_commit MESSAGE: commit as ntwest regardless of config or env
@@ -146,7 +149,9 @@ push_or_reset() {
     printf '%s\n' "$header" >&2
     cat "$diff" >&2
   fi
-  printf 'Touch your YubiKey to approve %s\n' "$id" >&2
+  case "$(owner_ssh)" in
+    *id_ed25519_sk_*) printf 'Touch your YubiKey to approve %s\n' "$id" >&2 ;;
+  esac
   if owner_push "$head" 2>"$err"; then
     rm -f "$err"
     return 0
@@ -235,29 +240,9 @@ cmd_approve() {
   else
     diff="$(mktemp)"
     diff_file="$diff"
-    awk '
-      $0 == "## Change" { on = 1; next }
-      on && /^## / { exit }
-      on && /^```diff/ { inblock = 1; next }
-      on && inblock && /^```/ { exit }
-      on && inblock { print }
-    ' "$f" >"$diff"
-    local bad="" path n=0
-    # Paths come from git itself, with the same -p1 the apply uses.
-    while IFS= read -r -d '' path; do
-      path="${path#*$'\t'*$'\t'}"
-      n=$((n + 1))
-      [ "$path" = "$target" ] || bad="$path"
-    done < <(git apply --numstat -z -p1 "$diff" 2>/dev/null || true)
-    if grep -Eq '^(rename|copy) (from|to) |^GIT binary patch|^Binary files ' "$diff"; then
-      bad="rename, copy or binary section"
-    fi
-    if [ "$n" -eq 0 ] && [ -z "$bad" ]; then
-      bad="no file"
-    fi
-    if [ -n "$bad" ]; then
-      die 1 "diff touches $bad, not the target $target; refusing, nothing changed"
-    fi
+    proposal_diff "$f" >"$diff"
+    local problem
+    problem="$(proposal_diff_problem "$diff" "$target")" || die 1 "$problem; refusing, nothing changed"
     if [ ! -s "$diff" ] || ! git apply --check -p1 "$diff" 2>"$diff.err"; then
       printf 'knowledge-review: diff does not apply to the current tree (stale?); nothing changed\n' >&2
       cat "$diff.err" >&2 2>/dev/null || true

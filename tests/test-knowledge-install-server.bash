@@ -51,7 +51,7 @@ creates_bare_repo_with_hooks() {
   run_install || return 1
   [ "$(git -C "$repo" rev-parse --is-bare-repository)" = true ] || return 1
   local f
-  for f in pre-receive post-receive fact-check.sh agent-paths.sh secret-scan.sh; do
+  for f in pre-receive post-receive fact-check.sh agent-paths.sh secret-scan.sh proposal.sh; do
     [ -f "$repo/hooks/$f" ] || return 1
   done
   [ -x "$repo/hooks/pre-receive" ] && [ -x "$repo/hooks/post-receive" ]
@@ -309,7 +309,7 @@ plan_roots_everything_but_the_object_store() {
   for p in "$H" "$H/.ssh" "$H/.ssh/authorized_keys" "$H/git-shell-commands" \
     "$H/git-shell-commands/knowledge-shell" "$repo/hooks" "$repo/hooks/pre-receive" \
     "$repo/hooks/post-receive" "$repo/hooks/fact-check.sh" "$repo/hooks/agent-paths.sh" \
-    "$repo/hooks/secret-scan.sh" \
+    "$repo/hooks/secret-scan.sh" "$repo/hooks/proposal.sh" \
     "$repo/config"; do
     [ "$(plan_owner "$p")" = root:root ] || { echo "not root-owned: $p" >&2; return 1; }
   done
@@ -349,7 +349,22 @@ install_never_chowns_home_recursively() {
   ! grep -Eq 'chown +-R[^#]*\$root\$home"?( |$)' "$INSTALL"
 }
 
-for name in creates_bare_repo_with_hooks authorized_keys_agent_line authorized_keys_owner_line \
+authorized_keys_approver_line() {
+  echo 'ssh-ed25519 AAAAapproverkey approver@omarchy-main' >"$keys/approver-omarchy-main.pub"
+  cp "$conf" "$scratch/conf.saved" 2>/dev/null || : >"$scratch/conf.saved"
+  echo 'approver_from=100.78.6.55' >>"$conf"
+  local rc=0
+  run_install || rc=1
+  grep -qxF 'restrict,from="100.78.6.55",command="knowledge-shell approver omarchy-main" ssh-ed25519 AAAAapproverkey approver@omarchy-main' "$akeys" || rc=1
+  # Without an address the installer refuses an approver key.
+  cp "$scratch/conf.saved" "$conf"
+  ! run_install || rc=1
+  grep -q 'needs approver_from' "$scratch/install.out" || rc=1
+  rm -f "$keys/approver-omarchy-main.pub"
+  return "$rc"
+}
+
+for name in creates_bare_repo_with_hooks authorized_keys_agent_line authorized_keys_owner_line authorized_keys_approver_line \
   rerun_is_idempotent existing_repo_content_kept post_receive_mirrors_when_remote_configured \
   post_receive_noop_without_mirror git_shell_reaches_repo \
   git_shell_refuses_non_git_command git_shell_refuses_wrong_repo bad_key_file_name_rejected \

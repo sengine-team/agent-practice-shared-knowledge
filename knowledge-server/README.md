@@ -19,6 +19,16 @@ change outside the agent paths, an invalid fact, and, for agents and the owner a
 changed text file that matches a credential pattern in [`lib/secret-scan.sh`](lib/secret-scan.sh).
 The refusal names the file, the line and the kind of secret, never the matched text.
 
+The approver key may push only to `main`, and only commits titled `Approve <id>` or `Reject <id>`.
+For each one the hook rebuilds the expected tree from the commit's parent: it removes the inbox
+proposal and applies exactly that proposal's diff, adds its `## Decision` file for a `skill:`
+target, or adds `knowledge/rejected/<id>.md` holding the unchanged proposal and a `## Rejected`
+section. Any other difference is refused. The proposal is read with
+[`lib/proposal.sh`](lib/proposal.sh), the same code `knowledge-review` uses.
+
+This trades a touch for convenience: an agent running as the owner on omarchy-main can use the
+approver key, so it could approve a proposal it wrote. It cannot push anything else with it.
+
 ## Change the server
 
 Commit the change here, then from omarchy-main copy `knowledge-server/` to basement and rerun the

@@ -6,7 +6,7 @@ set -euo pipefail
 
 role="${1:-}"
 host="${2:-}"
-case "$role" in agent | owner) ;; *) echo "knowledge-shell: bad role" >&2; exit 1 ;; esac
+case "$role" in agent | approver | owner) ;; *) echo "knowledge-shell: bad role" >&2; exit 1 ;; esac
 [[ "$host" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "knowledge-shell: bad host" >&2; exit 1; }
 
 cmd="${SSH_ORIGINAL_COMMAND:-}"

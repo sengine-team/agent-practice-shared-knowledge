@@ -318,6 +318,7 @@ approve_refuses_extra_local_commit() {
   rm -rf "$bin"
   mkdir -p "$bin"
   cp "$REVIEW" "$bin/knowledge-review"
+  cp "$LIB_SRC/proposal.sh" "$bin/proposal.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$bin/knowledge-sync"
   chmod +x "$bin/knowledge-review" "$bin/knowledge-sync"
   printf -- '---\nkind: fact\nmachine: m1\nchecked: 2026-10-29\n---\nlocal\n' >"$A/knowledge/facts/local.md"
@@ -388,10 +389,99 @@ for fn in list_json_fields facts_since_filters_by_date approve_applies_diff_and_
 done
 approve_refuses_bypasses
 approve_refuses_targets_outside_allow_list
+# The approver key pushes only what knowledge-review makes; the hook rebuilds each commit.
+approver_role_pushes_approvals() {
+  local before
+  KNOWLEDGE_ROLE=approver "$REVIEW" --repo "$A" approve 20261029-m1-good >/dev/null 2>"$scratch/err" || true
+  check "${FUNCNAME[0]} approve accepted" bash -c "git -C '$server' log main --format=%s | grep -qx 'Approve 20261029-m1-good'"
+  mkdir -p "$A/knowledge/inbox"
+  proposal 20261029-m1-other agents/AGENTS.md >"$A/knowledge/inbox/20261029-m1-other.md"
+  commit_inbox
+  KNOWLEDGE_ROLE=approver "$REVIEW" --repo "$A" reject 20261029-m1-other "not now" >/dev/null 2>"$scratch/rej" || true
+  check "${FUNCNAME[0]} reject accepted" bash -c "git -C '$server' log main --format=%s | grep -qx 'Reject 20261029-m1-other'"
+  mkdir -p "$A/knowledge/inbox"
+  skill_proposal 20261029-m1-skill $'## Decision\n\nUse yazi.\n' >"$A/knowledge/inbox/20261029-m1-skill.md"
+  commit_inbox
+  KNOWLEDGE_ROLE=approver "$REVIEW" --repo "$A" approve 20261029-m1-skill >/dev/null 2>&1 || true
+  check "${FUNCNAME[0]} skill approve accepted" bash -c "git -C '$server' log main --format=%s | grep -qx 'Approve 20261029-m1-skill'"
+  before="$(git -C "$server" rev-parse main)"
+  check "${FUNCNAME[0]} local in step" test "$(git -C "$A" rev-parse HEAD)" = "$before"
+}
+
+approver_push() { # approver_push -> status of pushing local main with the approver role
+  KNOWLEDGE_ROLE=approver KNOWLEDGE_HOST=omarchy-main git -C "$A" push -q origin main >"$scratch/push" 2>&1
+}
+approver_refused() { ! approver_push; }
+approver_refuses_tampered_commits() {
+  local before
+  before="$(git -C "$server" rev-parse main)"
+  # An approval that also changes another file.
+  sed -i 's/^old line$/new line/' "$A/agents/AGENTS.md"
+  git -C "$A" rm -q knowledge/inbox/20261029-m1-good.md
+  echo sneaky >"$A/agents/machines/m1.md"
+  git -C "$A" add -A; git -C "$A" commit -q -m "Approve 20261029-m1-good"
+  check "${FUNCNAME[0]} extra change refused" approver_refused
+  check "${FUNCNAME[0]} says more than" grep -q 'changes more than the approve' "$scratch/push"
+  git -C "$A" reset -q --hard "$before"
+  # An approval whose change is not the proposal's diff.
+  echo "other line" >"$A/agents/AGENTS.md"
+  git -C "$A" rm -q knowledge/inbox/20261029-m1-good.md
+  git -C "$A" add -A; git -C "$A" commit -q -m "Approve 20261029-m1-good"
+  check "${FUNCNAME[0]} different change refused" approver_refused
+  git -C "$A" reset -q --hard "$before"
+  # Anything that is not an approval or a rejection.
+  echo x >"$A/knowledge/facts/x.md"
+  git -C "$A" add -A; git -C "$A" commit -q -m "Fact: x"
+  check "${FUNCNAME[0]} other commit refused" approver_refused
+  git -C "$A" reset -q --hard "$before"
+  # An approval of a proposal that does not exist.
+  echo "new line" >"$A/agents/AGENTS.md"
+  git -C "$A" add -A; git -C "$A" commit -q -m "Approve 20261029-m1-missing"
+  check "${FUNCNAME[0]} unknown id refused" approver_refused
+  git -C "$A" reset -q --hard "$before"
+  # A rejection that edits the proposal on the way.
+  git -C "$A" mv knowledge/inbox/20261029-m1-good.md knowledge/rejected-tmp.md
+  mkdir -p "$A/knowledge/rejected"
+  { sed 's/new line/evil line/' "$A/knowledge/rejected-tmp.md"; printf '\n## Rejected\n\n2026-11-07 no\n'; } \
+    >"$A/knowledge/rejected/20261029-m1-good.md"
+  git -C "$A" rm -q knowledge/rejected-tmp.md 2>/dev/null || rm -f "$A/knowledge/rejected-tmp.md"
+  git -C "$A" add -A; git -C "$A" commit -q -m "Reject 20261029-m1-good"
+  check "${FUNCNAME[0]} edited rejection refused" approver_refused
+  git -C "$A" reset -q --hard "$before"
+  # The approver key may not push a conflict branch.
+  code=0
+  KNOWLEDGE_ROLE=approver KNOWLEDGE_HOST=omarchy-main git -C "$A" push -q origin \
+    HEAD:refs/heads/conflict/omarchy-main/20261107-1200 >/dev/null 2>&1 || code=$?
+  check "${FUNCNAME[0]} conflict branch refused" test "$code" -ne 0
+  check "${FUNCNAME[0]} server unchanged" test "$(git -C "$server" rev-parse main)" = "$before"
+}
+
+approver_key_skips_touch_prompt() {
+  mkdir -p "$HOME/.ssh"
+  : >"$HOME/.ssh/id_ed25519_knowledge_approver"
+  run approve 20261029-m1-good
+  rm -f "$HOME/.ssh/id_ed25519_knowledge_approver"
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  # shellcheck disable=SC2016 # $1 expands in the child shell
+  check "${FUNCNAME[0]} no touch prompt" bash -c '! grep -q "Touch your YubiKey" "$1"' _ "$scratch/err"
+}
+
+approve_allows_project_index() {
+  mkdir -p "$A/agents/projects"
+  echo "old line" >"$A/agents/projects/README.md"
+  proposal 20261029-m1-index agents/projects/README.md "old line" "new line" >"$A/knowledge/inbox/20261029-m1-index.md"
+  git -C "$A" add -A; git -C "$A" commit -q -m "index"
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  run approve 20261029-m1-index
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} applied" grep -qx "new line" "$A/agents/projects/README.md"
+}
+
 for fn in approve_syncs_under_its_own_lock approve_refuses_while_locked approve_refuses_extra_local_commit \
   reset_after_failed_push_keeps_untracked_files approve_allows_decision_target \
   approve_skill_without_decision_refused approve_skill_decision_with_block_marker_refused \
-  approve_skill_existing_decision_refused; do
+  approve_skill_existing_decision_refused approver_role_pushes_approvals approver_refuses_tampered_commits \
+  approver_key_skips_touch_prompt approve_allows_project_index; do
   t "$fn"
 done
 
