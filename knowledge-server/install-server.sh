@@ -38,7 +38,7 @@ repo_name=machine-configuration-common.git
 repo="$root$home/$repo_name"
 ssh_dir="$root$home/.ssh"
 mirror_dir="$root$home/mirror-key"
-hook_libs=(fact-check.sh agent-paths.sh)
+hook_libs=(fact-check.sh agent-paths.sh secret-scan.sh)
 
 # ownership_plan: one "OWNER:GROUP MODE PATH [-R]" line per entry, applied in order, so a later
 # line overrides an earlier -R. MODE "-" leaves the mode alone; -R chowns the whole tree (the mode

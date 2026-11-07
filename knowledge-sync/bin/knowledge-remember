@@ -45,6 +45,8 @@ find_lib() { # find_lib NAME -> prints path of the first existing candidate
 . "$(find_lib agent-paths.sh)"
 # shellcheck source=/dev/null
 . "$(find_lib fact-check.sh)"
+# shellcheck source=/dev/null
+. "$(find_lib secret-scan.sh)"
 
 repo="${KNOWLEDGE_REPO:-$HOME/.agents/common}"
 if [ "${1-}" = --repo ]; then
@@ -170,6 +172,7 @@ cmd_fact() {
     printf -- '---\n%s\n' "$body"
   } >"$tmp"
   reason="$(fact_check "$tmp")" || die 1 "invalid fact: $reason"
+  reason="$(secret_scan "$tmp" "$path")" || die 1 "refused: $reason. The repo mirrors to GitHub"
   msg="Fact: $(first_body_line "$tmp" | cut -c1-72)"
   commit_one "$path" "$msg" "$tmp"
   trap - EXIT
@@ -178,7 +181,7 @@ cmd_fact() {
 }
 
 cmd_propose() {
-  local slug="" target="" onboarding=false session="unrecorded" sync=1 id body path tmp h w
+  local slug="" target="" onboarding=false session="unrecorded" sync=1 id body path tmp h w reason
   local cases=()
   [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember propose SLUG --target TARGET [--case PATH]... <SECTIONS"
   slug="$1"
@@ -232,6 +235,7 @@ cmd_propose() {
     fi
     printf -- '---\n%s\n' "$body"
   } >"$tmp"
+  reason="$(secret_scan "$tmp" "$path")" || die 1 "refused: $reason. The repo mirrors to GitHub"
   commit_one "$path" "Proposal: $id" "$tmp"
   trap - EXIT
   exec 9>&-

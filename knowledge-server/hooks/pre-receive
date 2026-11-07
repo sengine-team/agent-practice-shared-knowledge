@@ -4,7 +4,7 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
-for lib in agent-paths.sh fact-check.sh; do
+for lib in agent-paths.sh fact-check.sh secret-scan.sh; do
   if [ -f "$here/lib/$lib" ]; then
     # shellcheck source=/dev/null
     . "$here/lib/$lib"
@@ -71,6 +71,25 @@ check_facts() { # newrev commit
   done < <(git diff-tree --root -r -z --no-commit-id --name-status -M "$c")
 }
 
+check_secrets() { # commit: refuse a credential in any file the commit adds or changes
+  local c="$1" status p n=0 msg
+  while IFS= read -r -d '' status; do
+    case "${status:0:1}" in
+      R | C)
+        IFS= read -r -d '' p # old path
+        IFS= read -r -d '' p
+        ;;
+      *) IFS= read -r -d '' p ;;
+    esac
+    case "${status:0:1}" in D) continue ;; esac
+    n=$((n + 1))
+    git cat-file blob "$c:$p" >"$tmp/secret.$n" 2>/dev/null || continue
+    grep -Iq . "$tmp/secret.$n" || continue # binary or empty
+    msg="$(secret_scan "$tmp/secret.$n" "$p")" ||
+      reject "commit ${c:0:12}: $msg. The repo mirrors to GitHub; remove it and push again"
+  done < <(git diff-tree --root -r -z --no-commit-id --name-status -M "$c")
+}
+
 while read -r old new ref; do
   [ "$new" != "$ZERO" ] || reject "deleting $ref is not allowed"
 
@@ -101,6 +120,7 @@ while read -r old new ref; do
 
   for c in $commits; do
     check_identity "$c"
+    check_secrets "$c"
   done
 
   if [ "$ref" = refs/heads/main ]; then

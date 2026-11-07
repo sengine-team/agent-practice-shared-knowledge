@@ -12,6 +12,13 @@ mirrors itself to the private GitHub repo `ntwest/machine-configuration-common` 
   `/etc/ssh/sshd_config.d/21-knowledge-git.conf`.
 - Settings: [`server.conf`](server.conf). Keys: [`keys/`](keys/README.md).
 
+## What the hook refuses
+
+`hooks/pre-receive` checks every commit pushed to `main` or a conflict branch. It refuses an agent
+change outside the agent paths, an invalid fact, and, for agents and the owner alike, any added or
+changed text file that matches a credential pattern in [`lib/secret-scan.sh`](lib/secret-scan.sh).
+The refusal names the file, the line and the kind of secret, never the matched text.
+
 ## Change the server
 
 Commit the change here, then from omarchy-main copy `knowledge-server/` to basement and rerun the

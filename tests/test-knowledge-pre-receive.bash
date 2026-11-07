@@ -334,7 +334,38 @@ owner_symlink_accepted() {
   check "${FUNCNAME[0]}" accepted
 }
 
+# Sample credentials are assembled at run time, so this file itself passes the secret scan.
+fake_gh="gh""p_$(printf 'A%.0s' {1..36})"
+fake_key_header="-----BEGIN OPENSSH ""PRIVATE KEY-----"
+agent_fact_with_token_rejected() {
+  { fact m2 2026-10-29 1; printf 'token is %s\n' "$fake_gh"; } >"$work/knowledge/facts/b.md"; commit add
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+  check "${FUNCNAME[0]} names the kind" grep -q 'looks like a GitHub token' "$out"
+  # shellcheck disable=SC2016 # $1 and $2 expand in the child shell
+  check "${FUNCNAME[0]} does not echo it" bash -c '! grep -qF -- "$1" "$2"' _ "$fake_gh" "$out"
+}
+owner_private_key_rejected() {
+  printf '%s\nabc\n' "$fake_key_header" >"$work/agents/AGENTS.md"; commit key
+  push owner omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+}
+conflict_branch_with_token_rejected() {
+  git -C "$work" checkout -q -b c
+  printf 'password = %s\n' "hunter2hunter2hunter2" >"$work/knowledge/inbox/i.md"; commit pw
+  push agent omarchy-legion-laptop c:refs/heads/conflict/omarchy-legion-laptop/20261029-1300
+  check "${FUNCNAME[0]}" rejected
+}
+redacted_mentions_accepted() {
+  printf 'The token is in ~/.config/x/token. password: <redacted>. sk-short. ghp_ is GitHub.\n' \
+    >>"$work/knowledge/inbox/i.md"; commit doc
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" accepted
+}
+
 for name in agent_fact_add_accepted agent_inbox_change_accepted agent_case_add_accepted \
+  agent_fact_with_token_rejected owner_private_key_rejected conflict_branch_with_token_rejected \
+  redacted_mentions_accepted \
   agent_non_md_fact_rejected \
   agent_case_modify_rejected agent_case_delete_rejected agent_agents_md_rejected \
   agent_decisions_rejected agent_machines_rejected mixed_commit_rejected \

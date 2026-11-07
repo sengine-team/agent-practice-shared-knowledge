@@ -209,12 +209,29 @@ search_and_index() {
   check "${FUNCNAME[0]} index lists all" test "$(wc -l <<<"$out")" -eq 3
 }
 
+fake_xai="xa""i-$(printf 'b%.0s' {1..44})"
+fact_with_secret_refused() {
+  run fact leaky --no-sync <<<"The key is $fake_xai."
+  check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
+  check "${FUNCNAME[0]} names the kind" grep -q 'looks like a xAI key' "$scratch/err"
+  # shellcheck disable=SC2016 # $1 and $2 expand in the child shell
+  check "${FUNCNAME[0]} does not echo it" bash -c '! grep -qF -- "$1" "$2"' _ "$fake_xai" "$scratch/err"
+  check "${FUNCNAME[0]} clean" clean
+}
+
+propose_with_secret_refused() {
+  run propose leaky --target agents/AGENTS.md --onboarding --no-sync < <(proposal_body; echo "api_key=$fake_xai")
+  check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
+  check "${FUNCNAME[0]} clean" clean
+}
+
 for test_fn in \
   fact_new_is_written_committed_and_accepted fact_existing_needs_update \
   fact_update_replaces_and_redates fact_update_of_missing_refused \
   fact_too_long_leaves_checkout_clean fact_leading_blank_lines_trimmed fact_empty_body_refused \
   fact_needs_writer fact_bad_slug_refused fact_commits_only_its_file fact_off_main_refused \
-  propose_writes_inbox_and_is_accepted propose_needs_sections_and_cases search_and_index; do
+  propose_writes_inbox_and_is_accepted propose_needs_sections_and_cases search_and_index \
+  fact_with_secret_refused propose_with_secret_refused; do
   t "$test_fn"
 done
 

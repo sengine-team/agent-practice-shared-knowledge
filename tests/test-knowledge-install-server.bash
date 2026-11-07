@@ -51,7 +51,7 @@ creates_bare_repo_with_hooks() {
   run_install || return 1
   [ "$(git -C "$repo" rev-parse --is-bare-repository)" = true ] || return 1
   local f
-  for f in pre-receive post-receive fact-check.sh agent-paths.sh; do
+  for f in pre-receive post-receive fact-check.sh agent-paths.sh secret-scan.sh; do
     [ -f "$repo/hooks/$f" ] || return 1
   done
   [ -x "$repo/hooks/pre-receive" ] && [ -x "$repo/hooks/post-receive" ]
@@ -309,6 +309,7 @@ plan_roots_everything_but_the_object_store() {
   for p in "$H" "$H/.ssh" "$H/.ssh/authorized_keys" "$H/git-shell-commands" \
     "$H/git-shell-commands/knowledge-shell" "$repo/hooks" "$repo/hooks/pre-receive" \
     "$repo/hooks/post-receive" "$repo/hooks/fact-check.sh" "$repo/hooks/agent-paths.sh" \
+    "$repo/hooks/secret-scan.sh" \
     "$repo/config"; do
     [ "$(plan_owner "$p")" = root:root ] || { echo "not root-owned: $p" >&2; return 1; }
   done
