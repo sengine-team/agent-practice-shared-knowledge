@@ -114,6 +114,22 @@ terminal, and the hook limits it to facts, inbox proposals and new cases. The ow
 - A fresh Claude Code session quoted the GPU rule. Codex and Grok could not answer: neither is
   logged in on the Legion (Codex: 401 Unauthorized; Grok: no API key).
 
+### omarchy-asus-l203m, 2026-11-07
+
+- The ASUS had no checkout, no knowledge-sync and an `~/.agents/AGENTS.md` from 2026-10-27 that was
+  byte for byte main's pre-sync copy, `~/.agents/AGENTS.md.bak.20261030-055539`, so it held no rule
+  of its own.
+- Cloned to `~/machine-configuration-common` from a bundle of main's clone, with `origin` at
+  basement and `main` tracking `origin/main`; basement's host key was copied from main's
+  `known_hosts`. Its Tailscale address, 100.109.243.118, was already in `sshd/21-knowledge-git.conf`.
+- `knowledge-sync/install.sh` created the agent key, committed as `keys/omarchy-asus-l203m.pub`; the
+  server was rerun as root from main, which also installed `lib/secret-scan.sh`, and the first sync
+  exited 0 at `6577a6d`.
+- `install-agent-instructions` was copied to `~/.local/bin` and run with `--replace`; `--check`
+  passed. `knowledge-remember search` works there.
+- After the server rerun, an agent-key push of a fact holding a fake GitHub token was refused by the
+  secret scan, and `main` stayed at `6577a6d`.
+
 ### omarchy-basement, 2026-10-30
 
 - Cloned from a bundle of main's clone, with `origin` at basement itself; basement's host key was
