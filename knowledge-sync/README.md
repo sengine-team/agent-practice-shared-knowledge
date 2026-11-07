@@ -2,9 +2,32 @@
 
 `knowledge-sync` keeps a machine's checkout of this repo in step with the knowledge server.
 `knowledge-review` lets the owner approve or reject the proposals in `knowledge/inbox/`.
+`knowledge-remember` lets an agent write one fact or one proposal, commit it and push it.
 `install.sh` sets both up for the current user. It also links the checkout at `~/.agents/common`,
 the path the shared agent rules use on every machine, and records the host name and keeps git's
 cleanup in the foreground in the checkout's git config.
+
+## Write with knowledge-remember
+
+Agents write shared knowledge with `knowledge-remember`, not by hand. It writes one file, checks it the way
+the server will, commits only that file under the sync lock and runs `knowledge-sync` to push it.
+If that push fails, the commit stays local and the timer pushes it later. Set the writer with
+`KNOWLEDGE_WRITER`, or `VAULT_WRITER` if that is already set, for example `agent:claude`.
+
+```bash
+echo 'dvdauthor 0.7.2-16 is installed at /usr/bin/dvdauthor.' |
+  knowledge-remember fact omarchy-main-dvdauthor --source 'pacman -Q dvdauthor'
+knowledge-remember fact omarchy-main-dvdauthor --update <new-body.md   # recheck an existing fact
+knowledge-remember propose yazi-everywhere --target agents/AGENTS.md --case agents/cases/x.md <sections.md
+knowledge-remember search gpu driver                                    # facts containing every term
+knowledge-remember index                                                # every fact, one line each
+```
+
+A fact gets `kind`, `machine` (this host unless `--machine`), `checked` (today), `writer` and an
+optional `source`. An existing slug is refused until you check it and pass `--update`. A proposal
+gets its id, `date`, `session` and `writer`; stdin holds the sections listed in
+[`knowledge/README.md`](../knowledge/README.md). `knowledge-remember` exits 0 when done, 1 when it refused
+and changed nothing, and 2 on bad use.
 
 ## What runs when
 

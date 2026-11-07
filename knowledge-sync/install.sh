@@ -27,6 +27,7 @@ mkdir -p "$bin_dir" "$unit_dir"
 link "$here/bin/knowledge-sync" knowledge-sync
 # knowledge-review arrives with a later task; the link is harmless until then.
 link "$here/bin/knowledge-review" knowledge-review
+link "$here/bin/knowledge-remember" knowledge-remember
 
 # Units: write to a temp file and replace only on change, so a second run touches nothing.
 put() { # put CONTENT_FILE DEST
