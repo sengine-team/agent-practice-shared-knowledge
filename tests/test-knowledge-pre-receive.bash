@@ -215,13 +215,33 @@ new_check_accepts_project() {
   project_fact 'project: se-llm' >"$scratch/p.md"
   check "${FUNCNAME[0]}" run_check "$LIB_SRC/fact-check.sh" "$scratch/p.md"
 }
+# check_says LIBFILE FILE TEXT -> fact_check fails and its output contains TEXT
+check_says() {
+  local msg rc=0
+  msg="$(
+    # shellcheck source=/dev/null
+    source "$1"
+    fact_check "$2"
+  )" || rc=$?
+  [ "$rc" -ne 0 ] && grep -qF -- "$3" <<<"$msg"
+}
 new_check_rejects_empty_project() {
   project_fact 'project:' >"$scratch/p.md"
-  check "${FUNCNAME[0]}" not run_check "$LIB_SRC/fact-check.sh" "$scratch/p.md"
+  check "${FUNCNAME[0]}" check_says "$LIB_SRC/fact-check.sh" "$scratch/p.md" 'fact project must look like a repo directory name'
 }
 new_check_rejects_bad_project() {
   project_fact 'project: ../x' >"$scratch/p.md"
-  check "${FUNCNAME[0]}" not run_check "$LIB_SRC/fact-check.sh" "$scratch/p.md"
+  check "${FUNCNAME[0]}" check_says "$LIB_SRC/fact-check.sh" "$scratch/p.md" 'fact project must look like a repo directory name'
+}
+new_check_rejects_two_project_lines() {
+  project_fact $'project: a\nproject: b' >"$scratch/p.md"
+  check "${FUNCNAME[0]}" check_says "$LIB_SRC/fact-check.sh" "$scratch/p.md" 'fact has more than one project line'
+}
+push_with_two_project_lines_rejected() {
+  project_fact $'project: a\nproject: a' >"$work/knowledge/facts/b.md"; commit add
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" rejected
+  check "${FUNCNAME[0]} says why" grep -q 'more than one project line' "$out"
 }
 push_with_project_accepted() {
   project_fact 'project: se-llm' >"$work/knowledge/facts/b.md"; commit add
@@ -421,7 +441,8 @@ for name in agent_fact_add_accepted agent_inbox_change_accepted agent_case_add_a
   agent_gitlink_in_cases_rejected agent_executable_fact_rejected agent_mode_change_only_rejected \
   owner_symlink_accepted \
   old_check_accepts_project new_check_accepts_project new_check_rejects_empty_project \
-  new_check_rejects_bad_project push_with_project_accepted; do
+  new_check_rejects_bad_project new_check_rejects_two_project_lines \
+  push_with_project_accepted push_with_two_project_lines_rejected; do
   t "$name"
 done
 
