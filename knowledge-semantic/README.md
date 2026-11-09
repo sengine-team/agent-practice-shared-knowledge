@@ -37,8 +37,9 @@ curl -s http://100.91.221.97:8765/health
 
 `/search` takes `q`, 1 to 500 characters, `k`, 1 to 50 with a default of 10, and an optional
 `project`. `knowledge-remember` sends `k=10` and never sends `project`; the parameter is for other
-clients. The CLI boosts a project itself, after it merges these results with its keyword results. It returns JSON with the indexed `commit`, the `model` and a `results` list of `slug`,
-`first` (the fact's first line), `score` (cosine similarity, best first) and `project` (the
+clients. The CLI boosts a project itself, after it merges these results with its keyword
+results. The service returns JSON with the indexed `commit`, the `model` and a `results` list of
+`slug`, `first` (the fact's first line), `score` (cosine similarity, best first) and `project` (the
 fact's `project:` value, or `null` when it has none).
 
 `project` is a repo directory name: `[A-Za-z0-9_][A-Za-z0-9._-]{0,99}`. Anything else gets

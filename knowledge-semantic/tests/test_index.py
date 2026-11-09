@@ -314,17 +314,20 @@ def test_second_opener_of_an_old_db_loses_the_alter_race_quietly(
 ) -> None:
     path = tmp_path / "i.sqlite"
     _make_old_db(repo, path)
-    real_write = Index._write  # pyright: ignore[reportPrivateUsage]
 
     def other_process_wins(
         conn: sqlite3.Connection, statements: list[tuple[str, tuple[object, ...]]]
     ) -> None:
-        # The other opener adds the column between our table_info check and our ALTER.
+        del statements
+        # The other opener adds the column between our table_info check and our ALTER;
+        # SQLite then raises its own duplicate-column error for ours.
         with closing(sqlite3.connect(path, isolation_level=None)) as other:
             other.execute("ALTER TABLE facts ADD COLUMN project TEXT")
-        real_write(conn, statements)
+        conn.execute("ALTER TABLE facts ADD COLUMN project TEXT")
 
-    monkeypatch.setattr(Index, "_write", staticmethod(other_process_wins))
+    monkeypatch.setattr(
+        "knowledge_semantic.index.Index._write", staticmethod(other_process_wins)
+    )
     Index(path)  # must not raise "duplicate column name"
     assert "project" in _columns(path)
 
@@ -342,6 +345,6 @@ def test_alter_failure_with_the_column_still_missing_is_raised(
         msg = "database is locked"
         raise sqlite3.OperationalError(msg)
 
-    monkeypatch.setattr(Index, "_write", staticmethod(locked))
+    monkeypatch.setattr("knowledge_semantic.index.Index._write", staticmethod(locked))
     with pytest.raises(sqlite3.OperationalError, match="locked"):
         Index(path)

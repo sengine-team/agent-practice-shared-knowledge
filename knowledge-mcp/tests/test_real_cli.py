@@ -2,6 +2,8 @@
 
 The MCP tools cannot pass --no-sync, so the CLI runs from a copy with no knowledge-sync
 beside it, and the PATH holds a stub that records the call instead of pushing anything.
+The copy must track the CLI's file reads: today that is knowledge-sync/bin/knowledge-remember
+plus knowledge-server/lib. If the CLI starts reading another file, copy it in the fixture too.
 """
 
 from __future__ import annotations
@@ -79,22 +81,22 @@ def _call(name: str, args: dict[str, Json]) -> ToolOutcome:
     return outcome
 
 
-def test_search_finds_the_fact(data_repo: Path) -> None:
-    assert data_repo.exists()
+@pytest.mark.usefixtures("data_repo")
+def test_search_finds_the_fact() -> None:
     outcome = _call("knowledge_search", {"terms": "sunshine", "keyword": True})
     assert not outcome.is_error, outcome.text
     assert "sunshine-port" in outcome.text
 
 
-def test_index_lists_the_fact(data_repo: Path) -> None:
-    assert data_repo.exists()
+@pytest.mark.usefixtures("data_repo")
+def test_index_lists_the_fact() -> None:
     outcome = _call("knowledge_index", {})
     assert not outcome.is_error, outcome.text
     assert "sunshine-port [demo]" in outcome.text
 
 
-def test_show_has_the_data_prefix(data_repo: Path) -> None:
-    assert data_repo.exists()
+@pytest.mark.usefixtures("data_repo")
+def test_show_has_the_data_prefix() -> None:
     outcome = _call("knowledge_show", {"slug": "sunshine-port"})
     assert not outcome.is_error, outcome.text
     assert outcome.text.startswith(SHOW_PREFIX)
@@ -138,3 +140,4 @@ def test_propose_writes_an_inbox_file(data_repo: Path) -> None:
     assert len(written) == 1
     assert "prefer-x" in written[0].name
     assert "agents/AGENTS.md" in written[0].read_text()
+    assert (data_repo.parent / "sync.log").read_text() == "called\n"
