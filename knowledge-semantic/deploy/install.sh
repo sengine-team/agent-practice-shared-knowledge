@@ -4,14 +4,16 @@
 #
 # Usage: install.sh [--host ADDR] [--port PORT] [--model PATH_OR_NAME] [--repo DIR]
 # Defaults: this host's Tailscale IPv4 address, port 8765, the cached BAAI/bge-m3 snapshot that
-# carries the sentence-transformers files, and the checkout this script is in.
+# carries the sentence-transformers files, and the facts repo at the target of ~/.agents/common.
+# The code comes from the checkout this script is in (a release checkout of agent-knowledge); the
+# facts come from --repo. They are two different folders.
 # The virtual environment lives in ~/.local/share/knowledge-semantic/venv, outside the checkout,
 # so the sync checkout stays clean.
 set -euo pipefail
 
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 project="$(dirname "$here")"
-repo="$(dirname "$project")"
+repo=""
 host=""
 port=8765
 model=""
@@ -31,6 +33,10 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+if [ -z "$repo" ]; then
+  [ -e "$HOME/.agents/common" ] || die "no facts repo: pass --repo, or point $HOME/.agents/common at the common checkout"
+  repo="$(readlink -f "$HOME/.agents/common")"
+fi
 if [ -z "$host" ]; then
   host="$(tailscale ip -4 2>/dev/null | head -n 1)" || true
   [ -n "$host" ] || die "no Tailscale address found; pass --host"
@@ -59,7 +65,7 @@ unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 mkdir -p "$unit_dir"
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
-sed -e "s|@VENV@|$venv|g" -e "s|@REPO@|$repo|g" -e "s|@HOST@|$host|g" \
+sed -e "s|@VENV@|$venv|g" -e "s|@REPO@|$repo|g" -e "s|@PROJECT@|$project|g" -e "s|@HOST@|$host|g" \
   -e "s|@PORT@|$port|g" -e "s|@MODEL@|$model|g" "$here/knowledge-semantic.service" >"$tmp"
 if ! cmp -s "$tmp" "$unit_dir/knowledge-semantic.service"; then
   install -m 0644 "$tmp" "$unit_dir/knowledge-semantic.service"

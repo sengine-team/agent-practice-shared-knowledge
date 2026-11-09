@@ -128,8 +128,8 @@ with_version "$ROOT/plugin/.codex-plugin/plugin.json" "$xp_root/.codex-plugin/pl
 [ -n "${HOME:-}" ] || die 1 "HOME is not set"
 jq --arg c "$HOME/.local/bin/knowledge-mcp" '.mcpServers.knowledge.command = $c | .mcpServers.knowledge.args = []' \
   "$xp_root/.codex-plugin/plugin.json" >"$stage/codex-manifest.json"
+chmod 0644 "$stage/codex-manifest.json"
 mv -- "$stage/codex-manifest.json" "$xp_root/.codex-plugin/plugin.json"
-chmod 0644 "$xp_root/.codex-plugin/plugin.json"
 # shellcheck disable=SC2016 # a jq filter; $name and $plugin are jq variables
 json_file "$stage/codex/.agents/plugins/marketplace.json" '{
   name: $name,

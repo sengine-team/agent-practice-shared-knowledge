@@ -1,6 +1,6 @@
 [Unit]
 Description=Semantic search over the shared agent facts
-Documentation=file://@REPO@/knowledge-semantic/README.md
+Documentation=file://@PROJECT@/README.md
 After=network-online.target
 
 [Service]

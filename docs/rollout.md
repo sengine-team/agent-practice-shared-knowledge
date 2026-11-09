@@ -9,6 +9,8 @@ step names its machine, its command, its check and its undo.
 
 ## Before you start: make a release checkout
 
+Needs owner approval: yes.
+
 Never install from the working tree. Install from a release checkout of the tag `v<version>`. The
 links, the timer and the semantic service all point into that checkout, so leave it in place.
 
@@ -113,9 +115,10 @@ A polkit password dialog appears on basement's screen. Tell the owner before you
 
 ```bash
 cd ~/.local/share/agent-knowledge/0.1.0
-pkexec-queued bash knowledge-server/install-server.sh
+pkexec-queued bash "$HOME/.local/share/agent-knowledge/0.1.0/knowledge-server/install-server.sh"
 ```
 
+Give pkexec the absolute path. It runs the command from root's home, so a relative path is not found.
 The installer keeps the repo's history and restores ownership, hooks and `authorized_keys`.
 
 Check:
@@ -134,7 +137,7 @@ appear, there is no polkit agent on that session. Stop and ask the owner. Do not
 Undo: run the same installer from the old copy while the common repo still has it.
 
 ```bash
-pkexec-queued bash ~/machine-configuration-common/knowledge-server/install-server.sh
+pkexec-queued bash "$HOME/machine-configuration-common/knowledge-server/install-server.sh"
 ```
 
 ## Step 4: Move the semantic service to the new code
@@ -150,8 +153,9 @@ common checkout. After the move they are two places, and you must say so.
   from that checkout's `knowledge-semantic/` project into
   `~/.local/share/knowledge-semantic/venv`. The environment installs the project in place, so keep
   the release checkout while the service runs.
-- The facts are the common repo's checkout. Pass it with `--repo`. Without `--repo` the script
-  defaults to the folder around the code, which holds no facts, so the index would be empty.
+- The facts are the common repo's checkout. The script reads them from `--repo`, which defaults to
+  the target of `~/.agents/common`. It stops with a message if that is not a git checkout, so the
+  service cannot start with an empty index. The command below passes it anyway, to be explicit.
 
 ```bash
 cd ~/.local/share/agent-knowledge/0.1.0
@@ -227,7 +231,7 @@ Check: `/mcp` lists `knowledge` as running. If it does not start, run
 Undo:
 
 ```bash
-codex plugin remove agent-knowledge
+codex plugin remove agent-knowledge@agent-knowledge-local
 codex plugin marketplace remove agent-knowledge-local
 ```
 
@@ -292,21 +296,44 @@ Needs owner approval: yes, for each tag.
 
 [backfill.md](backfill.md) lists each fact that looks project-specific, the `project:` value
 proposed for it and why. Apply tags only after the step 3 check has passed, so the server accepts
-them. Apply one fact at a time:
+them. Define this helper once in your shell. It keeps each fact's body, `machine:` and `source:`, so a
+backfill on omarchy-main does not relabel a fact checked on another machine:
 
 ```bash
-slug=pdomain-pgdp-corpus-layout
-knowledge-remember show "$slug" | awk 'f >= 2 { print; next } /^---$/ { f++ }' |
-  knowledge-remember fact "$slug" --update --project pdomain --source '<the fact'"'"'s own source>'
+# retag SLUG project-name|--no-project: rewrite one fact with its body, machine and source kept.
+retag() {
+  local slug="$1" tag="$2" text machine source body args
+  text="$(knowledge-remember show "$slug")" || return
+  fm() { # fm KEY: the value of a frontmatter line
+    awk -v k="$1" 'NR == 1 && $0 == "---" { f = 1; next } f && $0 == "---" { exit }
+      f && index($0, k ": ") == 1 { print substr($0, length(k) + 3); exit }' <<<"$text"
+  }
+  machine="$(fm machine)" source="$(fm source)"
+  body="$(awk 'NR == 1 && $0 == "---" { f = 1; next } f && $0 == "---" { f = 0; next } !f' <<<"$text")"
+  args=(--update --machine "$machine")
+  [ -z "$source" ] || args+=(--source "$source")
+  if [ "$tag" = --no-project ]; then args+=(--no-project); else args+=(--project "$tag"); fi
+  knowledge-remember fact "$slug" "${args[@]}" <<<"$body"
+}
 ```
 
-`--update` dates the fact today and replaces its source, so repeat the original source. Use it only
-for facts you have just rechecked, or accept the new date.
+Then tag one fact at a time:
+
+```bash
+retag pdomain-pgdp-corpus-layout pdomain-data
+```
+
+`checked` still becomes today, so recheck each fact before you tag it. `writer` becomes the agent
+that runs the command.
 
 Check: `knowledge-remember index --project pdomain` lists the fact as `SLUG [pdomain]: ...`, and a
 search from inside that project ranks it first.
 
-Undo: `knowledge-remember fact "$slug" --update --no-project` with the same body drops the tag.
+Undo: run the same helper with `--no-project`. It keeps the body, machine and source too.
+
+```bash
+retag pdomain-pgdp-corpus-layout --no-project
+```
 
 ## Step 9: Remove nothing until each check passes
 

@@ -45,7 +45,9 @@ expanded when you build, so build as the user who will run it. The Claude tree s
 ## Versions and releases
 
 `VERSION` holds the version. A release is the local git tag `v<VERSION>`, for example `v0.1.0`.
-This repo has no remote, so tags stay on omarchy-main.
+This repo has no remote, so tags stay on omarchy-main. The release worktree keeps its git data in
+`/mnt/work/projects/agent-knowledge`, so that folder must stay where it is. If you move it, run
+`git worktree repair` in the release checkout.
 
 A machine installs from a release checkout, never from the working tree. Create it with
 `git worktree add ~/.local/share/agent-knowledge/<version> v<version>`, or on another machine with

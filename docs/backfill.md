@@ -32,15 +32,32 @@ project repo.
 
 ## Apply a tag
 
-For each fact, after checking it is still true, run from any folder:
+For each fact, after checking it is still true, define this helper once and run it from any folder.
+It keeps the fact's body, `machine:` and `source:`. Without that, `fact --update` would write the
+current host as `machine:` and drop the source.
 
 ```bash
-body="$(mktemp)"
-knowledge-remember show <slug> |
-  awk 'NR == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { fm = 0; next } !fm' >"$body"
-knowledge-remember fact <slug> --update --project <project> --source '<how you checked it>' <"$body"
-rm -f "$body"
+# retag SLUG project-name|--no-project: rewrite one fact with its body, machine and source kept.
+retag() {
+  local slug="$1" tag="$2" text machine source body args
+  text="$(knowledge-remember show "$slug")" || return
+  fm() { # fm KEY: the value of a frontmatter line
+    awk -v k="$1" 'NR == 1 && $0 == "---" { f = 1; next } f && $0 == "---" { exit }
+      f && index($0, k ": ") == 1 { print substr($0, length(k) + 3); exit }' <<<"$text"
+  }
+  machine="$(fm machine)" source="$(fm source)"
+  body="$(awk 'NR == 1 && $0 == "---" { f = 1; next } f && $0 == "---" { f = 0; next } !f' <<<"$text")"
+  args=(--update --machine "$machine")
+  [ -z "$source" ] || args+=(--source "$source")
+  if [ "$tag" = --no-project ]; then args+=(--no-project); else args+=(--project "$tag"); fi
+  knowledge-remember fact "$slug" "${args[@]}" <<<"$body"
+}
 ```
 
-`--update` sets `checked` to today, so check each fact before you tag it. It also replaces
-`source:`, so pass the source again.
+```bash
+retag <slug> <project>
+retag <slug> --no-project   # undo: drops the tag, keeps the rest
+```
+
+`--update` sets `checked` to today, so check each fact before you tag it. `writer` becomes the
+agent that runs the command.

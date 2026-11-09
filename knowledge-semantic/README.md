@@ -14,7 +14,7 @@ keyword match, but this service returns the fact about omarchy-main's GPU and it
 - The model is BAAI/bge-m3 on the CPU. It loads from the cached snapshot in
   `~/.cache/huggingface/hub/models--BAAI--bge-m3/` on basement, with Hugging Face offline mode on,
   so the service never downloads anything.
-- The service reads basement's own sync checkout, `~/machine-configuration-common`, which basement's
+- The service reads basement's own sync checkout of the common repo, `~/machine-configuration-common`, which basement's
   knowledge-sync timer updates every 5 minutes. A fact pushed from any machine is searchable within
   about 5 minutes.
 - It keeps one vector per fact in `~/.local/state/knowledge-semantic/index.sqlite`. That folder
@@ -71,17 +71,19 @@ unless you pass `--host`, the git sync checkout, a cached model snapshot that co
 in place on basement. To turn lingering on elsewhere, run `loginctl enable-linger $USER`. The
 installer refuses to run without it.
 
-Code reaches basement through its sync timer, within 5 minutes of a push. To update at once, sync
-first, then run the installer:
+The code reaches basement as a release checkout of agent-knowledge, for example
+`~/.local/share/agent-knowledge/0.1.0` (see `docs/rollout.md`). Run the installer from that
+checkout. The facts come from the common checkout, so sync it first:
 
 ```bash
-ssh omarchy-basement 'export PATH="$HOME/.local/bin:$PATH"; knowledge-sync; bash ~/machine-configuration-common/knowledge-semantic/deploy/install.sh'
+ssh omarchy-basement 'export PATH="$HOME/.local/bin:$PATH"; knowledge-sync; bash ~/.local/share/agent-knowledge/0.1.0/knowledge-semantic/deploy/install.sh'
 ```
 
 It syncs the Python environment into `~/.local/share/knowledge-semantic/venv`, outside the
 checkout, writes `~/.config/systemd/user/knowledge-semantic.service`, and restarts the service. By
-default it uses basement's Tailscale address, port 8765, the checkout that holds the script, and
-the cached snapshot with `modules.json`. `--host`, `--port`, `--repo` and `--model` override them.
+default it uses basement's Tailscale address, port 8765, the facts at the target of
+`~/.agents/common`, and the cached snapshot with `modules.json`. `--host`, `--port`, `--repo` and `--model` override them. The installer stops if the facts repo is
+not a git checkout. The code location is always the checkout that holds the script, never `--repo`.
 Clients assume `http://100.91.221.97:8765`, so after changing the host or port, set
 `KNOWLEDGE_SEMANTIC_URL` on every machine.
 

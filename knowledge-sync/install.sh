@@ -132,5 +132,5 @@ printf '\nknowledge-sync installed for host %s.\n' "$host"
 if [ "$codex_hook_changed" -eq 1 ]; then
   printf 'Codex: approve the new knowledge-sync SessionStart hook once in Codex with /hooks.\n'
 fi
-printf 'Commit this public key as knowledge-server/keys/%s.pub (the name must equal the hostname):\n\n' "$host"
+printf 'Commit this public key as knowledge-server/keys/%s.pub in agent-knowledge (the name must equal the hostname).\nIt reaches basement only through a new release and a rerun of docs/rollout.md step 3:\n\n' "$host"
 cat "$key.pub"
