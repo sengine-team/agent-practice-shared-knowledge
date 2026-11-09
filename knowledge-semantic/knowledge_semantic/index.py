@@ -125,19 +125,30 @@ class Index:
     @staticmethod
     def _add_project_column(conn: sqlite3.Connection) -> None:
         """Upgrade a database from before `project`: add the column, force a refresh."""
+        if Index._has_project_column(conn):
+            return
+        try:
+            Index._write(
+                conn,
+                [
+                    ("ALTER TABLE facts ADD COLUMN project TEXT", ()),
+                    # Without a stored commit the next check refreshes, which fills project.
+                    ("DELETE FROM meta WHERE key = 'commit'", ()),
+                ],
+            )
+        except sqlite3.OperationalError:
+            # Another process may have upgraded the database first: its ALTER wins and
+            # ours fails with "duplicate column name". Re-raise only if the column is
+            # still missing, so a real failure (a lock, a full disk) is not hidden.
+            if not Index._has_project_column(conn):
+                raise
+
+    @staticmethod
+    def _has_project_column(conn: sqlite3.Connection) -> bool:
         columns: list[tuple[int, str]] = [
             (row[0], row[1]) for row in conn.execute("PRAGMA table_info(facts)")
         ]
-        if any(name == "project" for _, name in columns):
-            return
-        Index._write(
-            conn,
-            [
-                ("ALTER TABLE facts ADD COLUMN project TEXT", ()),
-                # Without a stored commit the next check refreshes, which fills project.
-                ("DELETE FROM meta WHERE key = 'commit'", ()),
-            ],
-        )
+        return any(name == "project" for _, name in columns)
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.path, timeout=30, isolation_level=None)

@@ -13,7 +13,7 @@ from knowledge_semantic.index import (
     default_db_path,
     head_commit,
 )
-from tests.fakes import FakeEmbedder, commit_all, write_fact
+from tests.fakes import FakeEmbedder, RankedEmbedder, commit_all, write_fact
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -216,21 +216,59 @@ def test_search_project_boost_never_hides(repo: Path, tmp_path: Path) -> None:
 
 
 def test_boost_pulls_from_second_k_only(repo: Path, tmp_path: Path) -> None:
-    for i in range(6):
-        write_fact(repo, f"gpu-bulk-{i}", "gpu " * (6 - i), project="other")
-    write_fact(repo, "zzz-mine", "zebra giraffe lemur", project="mine")
+    # Six facts ranked r1..r6 for the query. With k=2 the boost looks at the top 4:
+    # "mine-at-3" (rank k+1) is pulled in; "mine-at-5" (rank 2k+1) is not.
+    for rank in range(1, 7):
+        project = "mine" if rank in {3, 5} else "other"
+        slug = f"mine-at-{rank}" if rank in {3, 5} else f"other-at-{rank}"
+        write_fact(repo, slug, f"rank r{rank}", project=project)
     commit_all(repo)
     index = Index(tmp_path / "i.sqlite")
+    embedder = RankedEmbedder()
+    index.refresh(repo, embedder)
+
+    def slugs(project: str | None) -> list[str]:
+        return [
+            r.slug for r in index.search("query", 2, embedder, project=project).results
+        ]
+
+    ranked = [r.slug for r in index.search("query", 100, embedder).results]
+    # The repo fixture's three seed facts have no rank token: they sort last.
+    assert ranked[:6] == [
+        "other-at-1",
+        "other-at-2",
+        "mine-at-3",
+        "other-at-4",
+        "mine-at-5",
+        "other-at-6",
+    ]
+    assert slugs(None) == ["other-at-1", "other-at-2"]
+    assert slugs("mine") == ["mine-at-3", "other-at-1", "other-at-2"]
+
+
+def test_unchanged_sha_with_wrong_project_is_retagged_without_embedding(
+    repo: Path, tmp_path: Path
+) -> None:
+    write_fact(repo, "tagged", "Tagged fact.", project="proj-a")
+    commit_all(repo)
+    path = tmp_path / "i.sqlite"
+    index = Index(path)
     embedder = FakeEmbedder()
     index.refresh(repo, embedder)
-    ranked = _slugs(index, embedder, 100, None)
-    pos = ranked.index("zzz-mine")
-    k = 2
-    boosted = _slugs(index, embedder, k, "mine")
-    if pos < 2 * k:
-        assert boosted[0] == "zzz-mine"
-    else:
-        assert "zzz-mine" not in boosted
+    with closing(sqlite3.connect(path, isolation_level=None)) as conn:
+        conn.execute("UPDATE facts SET project = 'wrong' WHERE slug = 'tagged'")
+        conn.execute("UPDATE facts SET project = 'stale' WHERE slug = 'gpu-vram'")
+    embedder.texts_embedded.clear()
+    write_fact(repo, "extra", "A new fact so the commit moves.")
+    commit_all(repo)
+
+    counts = index.refresh(repo, embedder)
+
+    assert counts == RefreshCounts(added=1, updated=0, removed=0, unchanged=4)
+    assert len(embedder.texts_embedded) == 1  # only the new fact
+    by_slug = {r.slug: r.project for r in index.search("tagged", 10, embedder).results}
+    assert by_slug["tagged"] == "proj-a"
+    assert by_slug["gpu-vram"] is None
 
 
 def test_old_db_gets_project_column(repo: Path, tmp_path: Path) -> None:
@@ -257,3 +295,53 @@ def test_old_db_gets_project_column(repo: Path, tmp_path: Path) -> None:
     }
     assert by_slug["tagged"] == "proj-a"
     assert by_slug["gpu-vram"] is None
+
+
+def _make_old_db(repo: Path, path: Path) -> None:
+    index = Index(path)
+    index.refresh(repo, FakeEmbedder())
+    with closing(sqlite3.connect(path, isolation_level=None)) as conn:
+        conn.execute("ALTER TABLE facts DROP COLUMN project")
+
+
+def _columns(path: Path) -> list[str]:
+    with closing(sqlite3.connect(path)) as conn:
+        return [row[1] for row in conn.execute("PRAGMA table_info(facts)")]
+
+
+def test_second_opener_of_an_old_db_loses_the_alter_race_quietly(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "i.sqlite"
+    _make_old_db(repo, path)
+    real_write = Index._write  # pyright: ignore[reportPrivateUsage]
+
+    def other_process_wins(
+        conn: sqlite3.Connection, statements: list[tuple[str, tuple[object, ...]]]
+    ) -> None:
+        # The other opener adds the column between our table_info check and our ALTER.
+        with closing(sqlite3.connect(path, isolation_level=None)) as other:
+            other.execute("ALTER TABLE facts ADD COLUMN project TEXT")
+        real_write(conn, statements)
+
+    monkeypatch.setattr(Index, "_write", staticmethod(other_process_wins))
+    Index(path)  # must not raise "duplicate column name"
+    assert "project" in _columns(path)
+
+
+def test_alter_failure_with_the_column_still_missing_is_raised(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "i.sqlite"
+    _make_old_db(repo, path)
+
+    def locked(
+        conn: sqlite3.Connection, statements: list[tuple[str, tuple[object, ...]]]
+    ) -> None:
+        del conn, statements
+        msg = "database is locked"
+        raise sqlite3.OperationalError(msg)
+
+    monkeypatch.setattr(Index, "_write", staticmethod(locked))
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        Index(path)

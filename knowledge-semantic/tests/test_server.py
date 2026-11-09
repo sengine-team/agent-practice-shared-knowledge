@@ -275,7 +275,11 @@ def test_search_project_boost_never_hides(running: Running, repo: Path) -> None:
             out.append(slug)
         return out
 
-    assert set(slugs(plain)) <= set(slugs(boosted))
+    plain_slugs = slugs(plain)
+    assert len(plain_slugs) == 2
+    assert "zzz-mine" not in plain_slugs  # outside the first k, inside the top 2k
+    # The project's fact leads; the plain results follow unchanged, in rank order.
+    assert slugs(boosted) == ["zzz-mine", *plain_slugs]
 
 
 @pytest.mark.parametrize(

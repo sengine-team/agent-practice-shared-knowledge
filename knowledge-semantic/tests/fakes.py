@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import subprocess
 import time
 from typing import TYPE_CHECKING, TypeIs, final
@@ -51,6 +52,37 @@ class FakeEmbedder:
                 out[row, digest[0] % DIM] += 1.0
         norms = np.linalg.norm(out, axis=1, keepdims=True)
         return (out / np.where(norms == 0, 1.0, norms)).astype(np.float32)
+
+
+@final
+class RankedEmbedder:
+    """Vectors you control: a text holding the token `rN` sits at angle N/100 radians.
+
+    The query (text "query") embeds to angle 0, so a fact's score is cos(N/100) and a
+    smaller N ranks higher. A fact text with no `rN` token gets angle 1.5, ranking last.
+    """
+
+    _TOKEN = re.compile(r"\br(\d+)\b")
+
+    def __init__(self, model_name: str = "ranked-model") -> None:
+        self._model_name: str = model_name
+        self.texts_embedded: list[str] = []
+
+    @property
+    def model_name(self) -> str:
+        return self._model_name
+
+    def embed(self, texts: Sequence[str]) -> NDArray[np.float32]:
+        self.texts_embedded.extend(texts)
+        out = np.zeros((len(texts), 2), dtype=np.float32)
+        for row, text in enumerate(texts):
+            match = self._TOKEN.search(text.lower())
+            if match:
+                angle = int(match.group(1)) / 100
+            else:
+                angle = 0.0 if text == "query" else 1.5
+            out[row] = (np.cos(angle), np.sin(angle))
+        return out
 
 
 def wait_until(predicate: Callable[[], bool], timeout: float = 10.0) -> None:
