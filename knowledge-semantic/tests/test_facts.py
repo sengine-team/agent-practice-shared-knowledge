@@ -70,6 +70,27 @@ def test_crlf_file_has_no_frontmatter() -> None:
     fact = parse_fact("s", b"---\r\nproject: demo\r\n---\r\nBody.\r\n")
     assert fact.project is None
     assert fact.first == "---"
+    assert fact.body == "---\nproject: demo\n---\nBody."
+
+
+def test_body_lines_lose_their_carriage_return() -> None:
+    fact = parse_fact("s", b"one\r\ntwo\r\n")
+    assert fact.body == "one\ntwo"
+    assert fact.first == "one"
+
+
+def test_carriage_return_only_line_is_not_empty() -> None:
+    # Bash first_body_line counts "\r" as a field, so it stops on this line.
+    fact = parse_fact("s", b"\r\nReal line.\n")
+    assert fact.first == ""
+
+
+def test_unclosed_frontmatter_is_not_frontmatter() -> None:
+    # The server refuses these files (fact-check.sh: frontmatter is not closed).
+    fact = parse_fact("s", b"---\nproject: demo\nBody.\n")
+    assert fact.project is None
+    assert fact.first == "---"
+    assert fact.body == "---\nproject: demo\nBody."
 
 
 def test_bad_project_value_stays_none() -> None:

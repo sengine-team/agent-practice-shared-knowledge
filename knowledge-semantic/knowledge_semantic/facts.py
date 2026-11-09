@@ -56,7 +56,10 @@ def parse_fact(slug: str, raw: bytes) -> Fact:
                 body_lines = body_lines[i + 1 :]
                 project = _frontmatter_project(lines[1:i])
                 break
-    first = next((ln.strip() for ln in body_lines if ln.strip()), "")
+    # Empty means only spaces and tabs, as awk's NF decides in first_body_line: a "\r"
+    # line is not empty. Judge the raw lines, then drop the "\r" from the value.
+    raw_body = lines[len(lines) - len(body_lines) :]
+    first = next((ln.strip() for ln in raw_body if ln.strip(" \t")), "")
     return Fact(
         slug=slug,
         body="\n".join(body_lines).strip("\n"),

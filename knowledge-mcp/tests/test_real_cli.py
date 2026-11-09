@@ -91,7 +91,7 @@ def test_search_finds_the_fact() -> None:
 def test_search_later_dash_term_is_a_word_not_an_option(data_repo: Path) -> None:
     (data_repo / "knowledge" / "facts" / "flag-fact.md").write_text(
         FACT.replace(
-            "Sunshine listens on port 47989.", "Beacon accepts --all here."
+            "Sunshine listens on port 47989.", "Sunshine beacon accepts --all here."
         ).replace("project: demo", "project: other")
     )
     # If "--all" were read as an option, --project demo would make the CLI refuse it.
@@ -103,7 +103,12 @@ def test_search_later_dash_term_is_a_word_not_an_option(data_repo: Path) -> None
     lines = outcome.text.splitlines()
     # "--all" was searched as a word: it alone matches flag-fact.
     assert any(line.startswith("flag-fact") for line in lines)
-    # The demo boost is still on: the tagged fact comes first.
+    # flag-fact matches both words, so it outranks sunshine-port without the boost.
+    unboosted = _call(
+        "knowledge_search", {"terms": "sunshine --all", "all": True, "keyword": True}
+    )
+    assert unboosted.text.splitlines()[0].startswith("flag-fact")
+    # The demo boost is still on: the tagged fact comes first despite the rank.
     assert lines[0].startswith("sunshine-port")
 
 
