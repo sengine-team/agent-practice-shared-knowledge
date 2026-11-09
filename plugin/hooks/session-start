@@ -2,28 +2,42 @@
 # SessionStart hook: list the shared facts tagged with this session's project, slug and first line.
 #
 # The folder comes from the hook JSON's .cwd on stdin (read with jq), else CLAUDE_PROJECT_DIR,
-# else $PWD. The project is the main checkout's directory name, worktrees included. The bundled
-# knowledge-remember lists the project's facts under timeout 3. It reads KNOWLEDGE_REPO, else
+# else $PWD. The bundled knowledge-remember names the project with `project` under timeout 2, then
+# lists the project's facts with `index` under timeout 3. It reads KNOWLEDGE_REPO, else
 # ~/.agents/common. Output is at most 15 lines; nothing at all when there are no facts or anything
-# is missing. Always exits 0, never touches the network and never runs knowledge-sync.
+# is missing. When the bundle's VERSION and the installed knowledge-sync's receipt
+# (~/.local/state/installed-components/knowledge-sync/version) both exist and differ, one warning
+# line goes to stderr, never stdout. Always exits 0, never touches the network and never runs
+# knowledge-sync.
 set -euo pipefail
 
-MAX_FACTS=14  # 15 lines with the header
-MAX_WIDTH=200 # characters per fact line
-CLI_TIMEOUT=3 # seconds
+MAX_FACTS=14      # 15 lines with the header
+MAX_WIDTH=200     # characters per fact line
+CLI_TIMEOUT=3     # seconds for index
+PROJECT_TIMEOUT=2 # seconds for project; both together stay under the host's 10 s
 
-valid_project() { [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$ ]]; }
+first_line() { # first_line FILE -> its first line without spaces; fails when unreadable
+  local line=""
+  [ -f "$1" ] && [ -r "$1" ] || return 1
+  IFS= read -r line <"$1" || [ -n "$line" ] || return 1
+  printf '%s\n' "${line//[[:space:]]/}"
+}
 
-project_of() { # project_of DIR -> the main checkout's directory name; nothing outside a work tree
-  local common top
-  common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
-  if [[ "$common" == */.git ]]; then
-    common="${common%/.git}"
-    printf '%s\n' "${common##*/}"
-  else
-    top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || return 0
-    [ -z "$top" ] || printf '%s\n' "${top##*/}"
-  fi
+warn_version() { # warn_version HERE: one stderr line when the plugin and knowledge-sync differ
+  local mine installed
+  mine="$(first_line "$1/../VERSION")" || return 0
+  installed="$(first_line "${HOME:-/nonexistent}/.local/state/installed-components/knowledge-sync/version")" || return 0
+  [ -n "$mine" ] && [ -n "$installed" ] && [ "$mine" != "$installed" ] || return 0
+  printf 'agent-knowledge: plugin %s but knowledge-sync %s is installed; rebuild the plugin or rerun knowledge-sync/install.sh\n' \
+    "$mine" "$installed" >&2
+}
+
+run_cli() { # run_cli SECONDS OUTFILE ARGS... -> the CLI's stdout in OUTFILE, under a timeout
+  local seconds="$1" outfile="$2"
+  shift 2
+  # Output goes to a file, not a pipe: a child the CLI started could outlive the timeout and
+  # hold a pipe open, and the session would wait for it.
+  timeout -k 1 "$seconds" "$cli" "$@" >"$outfile" 2>/dev/null </dev/null
 }
 
 session_dir() { # session_dir -> the folder the session runs in
@@ -50,8 +64,9 @@ clean_line() { # clean_line LINE PROJECT -> "- slug: first line", untagged, prin
 }
 
 main() {
-  local here cli dir project listing count=0 line
+  local here dir project listing count=0 line
   here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)" || return 0
+  warn_version "$here"
   cli="$here/../bin/knowledge-remember"
   [ -x "$cli" ] || return 0
   command -v git >/dev/null 2>&1 || return 0
@@ -59,14 +74,12 @@ main() {
 
   dir="$(session_dir)"
   [ -d "$dir" ] || return 0
-  project="$(project_of "$dir")"
-  [ -n "$project" ] && valid_project "$project" || return 0
-
-  # Output goes to a file, not a pipe: a child the CLI started could outlive the timeout and
-  # hold a pipe open, and the session would wait for it.
   listing_file="$(mktemp)" || return 0
-  (cd "$dir" && timeout -k 1 "$CLI_TIMEOUT" "$cli" index --project "$project") \
-    >"$listing_file" 2>/dev/null </dev/null || return 0
+  run_cli "$PROJECT_TIMEOUT" "$listing_file" project -- "$dir" || return 0
+  IFS= read -r project <"$listing_file" || [ -n "${project-}" ] || return 0
+  [ -n "$project" ] || return 0
+
+  (cd "$dir" && run_cli "$CLI_TIMEOUT" "$listing_file" index --project "$project") || return 0
   listing="$(<"$listing_file")" || return 0
   [ -n "$listing" ] || return 0
 
@@ -91,6 +104,7 @@ main() {
   fi
 }
 
+cli=""
 listing_file=""
 trap '[ -z "$listing_file" ] || rm -f -- "$listing_file"' EXIT
 # main runs as the left side of ||, so errexit is off inside it; each step checks its own status.

@@ -11,7 +11,7 @@
 # The Codex manifest starts the MCP server with the absolute $HOME/.local/bin/knowledge-mcp, which
 # knowledge-sync/install.sh links. The Claude tree uses ${CLAUDE_PLUGIN_ROOT}/mcp/knowledge-mcp.
 # Each plugin carries bin/ (the three CLIs), lib/ (the server libs and alert.sh), mcp/ (the MCP
-# server and its launcher), skills/, hooks/ and README.md. Files are 0644 and scripts 0755.
+# server and its launcher), skills/, hooks/, README.md and VERSION. Files are 0644 and scripts 0755.
 # Manifest versions come from VERSION. An existing DIR is replaced only when an earlier build made
 # it, or it is empty.
 # Needs jq. Prints DIR. Exit codes: 0 built; 1 refused or failed; 2 bad use.
@@ -78,6 +78,8 @@ stage_plugin() { # stage_plugin DEST: the files both hosts share
   cp -R -- "$ROOT/plugin/skills/." "$dest/skills/"
   cp -- "$ROOT/plugin/hooks/hooks.json" "$ROOT/plugin/hooks/session-start" "$dest/hooks/"
   cp -- "$ROOT/plugin/README.md" "$dest/README.md"
+  # The SessionStart hook compares this with the installed knowledge-sync's receipt.
+  printf '%s\n' "$version" >"$dest/VERSION"
   # Nothing generated, such as __pycache__, rides along from the source tree.
   find "$dest" -name __pycache__ -prune -exec rm -rf {} +
   find "$dest" -type d -exec chmod 0755 {} +

@@ -7,6 +7,8 @@ MCP server with the tools `knowledge_search`, `knowledge_index`, `knowledge_show
 
 A SessionStart hook lists the facts tagged with the current project, slug and first line only.
 It prints nothing when there are none, never touches the network and never fails the session.
+The bundled `knowledge-remember project` names the project. When the plugin's version differs
+from the installed knowledge-sync's receipt, the hook writes one warning line to stderr.
 
 The facts live in the common repo: `KNOWLEDGE_REPO`, else `~/.agents/common`. Build the plugin
 with `scripts/build-plugin` in the agent-knowledge repo; it writes both marketplaces to

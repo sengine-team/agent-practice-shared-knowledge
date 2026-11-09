@@ -8,6 +8,7 @@
 #        knowledge-remember [--repo DIR] search [--keyword] [--project NAME | --all] TERM...
 #        knowledge-remember [--repo DIR] index [--project NAME]
 #        knowledge-remember [--repo DIR] show SLUG
+#        knowledge-remember project [--] [DIR]
 #
 # fact     writes knowledge/facts/SLUG.md with kind, machine, checked (today), writer and source.
 #          An existing SLUG needs --update, which replaces its body and dates it today.
@@ -26,6 +27,9 @@
 #          the best 20 other matches, so nothing the plain search prints is hidden.
 # index    lists every fact the same way, tagged too; --project NAME lists only that project's facts.
 # show     prints knowledge/facts/SLUG.md as written; exit 1 if it does not exist.
+# project  prints the project name of DIR (default: the folder you run it from): the main
+#          checkout's directory name, worktrees included. It prints nothing outside git or when
+#          the name is not a valid project name, and exits 0 either way; 2 only on bad use.
 #
 # fact and propose commit only their own file under the sync lock, then run knowledge-sync to
 # push, unless --no-sync. The knowledge-sync timer pushes the commit later if that sync fails.
@@ -69,7 +73,7 @@ if [ "${1-}" = --repo ]; then
   repo="$2"
   shift 2
 fi
-[ "$#" -ge 1 ] || die 2 "usage: knowledge-remember fact|propose|search|index|show (knowledge-remember --help)"
+[ "$#" -ge 1 ] || die 2 "usage: knowledge-remember fact|propose|search|index|show|project (knowledge-remember --help)"
 cmd="$1"
 shift
 case "$cmd" in
@@ -79,9 +83,6 @@ case "$cmd" in
     ;;
 esac
 caller_dir="$PWD"
-cd "$repo" 2>/dev/null || die 2 "cannot enter $repo"
-host="${KNOWLEDGE_HOSTNAME:-$(hostname)}"
-today="$(date +%F)"
 
 valid_project() { [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$ ]]; }
 
@@ -96,6 +97,28 @@ project_of() { # project_of DIR -> the main checkout's directory name; nothing o
     [ -z "$top" ] || printf '%s\n' "${top##*/}"
   fi
 }
+
+cmd_project() { # cmd_project [--] [DIR]: needs no data repo, so it runs before the cd below
+  if [ "${1-}" = -- ]; then
+    shift
+  else
+    case "${1-}" in -*) die 2 "unknown option: $1 (usage: knowledge-remember project [--] [DIR])" ;; esac
+  fi
+  [ "$#" -le 1 ] || die 2 "usage: knowledge-remember project [--] [DIR]"
+  if [ "$#" -eq 0 ]; then set -- "$caller_dir"; fi
+  local name
+  name="$(project_of "$1")"
+  if [ -n "$name" ] && valid_project "$name"; then printf '%s\n' "$name"; fi
+  return 0
+}
+if [ "$cmd" = project ]; then
+  cmd_project "$@"
+  exit 0
+fi
+
+cd "$repo" 2>/dev/null || die 2 "cannot enter $repo"
+host="${KNOWLEDGE_HOSTNAME:-$(hostname)}"
+today="$(date +%F)"
 
 valid_slug() { [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,79}$ ]]; }
 

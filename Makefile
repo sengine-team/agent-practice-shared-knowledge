@@ -4,7 +4,8 @@ SHELL := /bin/bash
 .PHONY: test test-bash test-semantic test-mcp lint-bash
 
 # New test files: shfmt applies to them, so they stay out of MOVED_BASH.
-NEW_TESTS := tests/test-knowledge-plugin.bash tests/test-knowledge-docs.bash tests/test-knowledge-semantic-install.bash
+NEW_TESTS := tests/test-knowledge-plugin.bash tests/test-knowledge-docs.bash tests/test-knowledge-semantic-install.bash \
+  tests/test-knowledge-project-names.bash
 # Bash files moved from machine-configuration-common: ShellCheck only, never reformatted, so
 # their history stays readable.
 MOVED_BASH := knowledge-semantic/deploy/install.sh knowledge-server/git-shell-commands/knowledge-shell \

@@ -686,6 +686,54 @@ show_missing_exits_1() {
   check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
 }
 
+project_prints_main_checkout_name() {
+  caller_repo
+  run_in "$scratch/demo-proj" project
+  check "${FUNCNAME[0]} cwd exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} cwd name" test "$out" = demo-proj
+  run project "$scratch/demo-proj"
+  check "${FUNCNAME[0]} DIR name" test "$out" = demo-proj
+  run_in "$scratch" project demo-proj
+  check "${FUNCNAME[0]} relative DIR is the caller's" test "$out" = demo-proj
+  mkdir -p "$scratch/demo-proj/sub"
+  run project "$scratch/demo-proj/sub"
+  check "${FUNCNAME[0]} subfolder name" test "$out" = demo-proj
+  git -C "$scratch/demo-proj" worktree add -q -b other "$scratch/wt-other"
+  run project "$scratch/wt-other"
+  check "${FUNCNAME[0]} worktree name" test "$out" = demo-proj
+  # It needs no data repo.
+  code=0
+  out="$("$REMEMBER" --repo "$scratch/no-such-repo" project "$scratch/demo-proj" 2>"$scratch/err")" || code=$?
+  check "${FUNCNAME[0]} without a data repo exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} without a data repo name" test "$out" = demo-proj
+}
+
+project_prints_nothing_otherwise() {
+  caller_repo
+  local d
+  rm -rf "$scratch/bad name"
+  git init -q -b main "$scratch/bad name"
+  for d in "$scratch/plain" "$scratch/missing-dir" "$scratch/bad name"; do
+    run project "$d"
+    check "${FUNCNAME[0]} ${d##*/} exit 0" test "$code" -eq 0
+    check "${FUNCNAME[0]} ${d##*/} prints nothing" test -z "$out"
+    check "${FUNCNAME[0]} ${d##*/} no error" test ! -s "$scratch/err"
+  done
+}
+
+project_bad_use_exits_2() {
+  caller_repo
+  run project "$scratch/demo-proj" "$scratch/plain"
+  check "${FUNCNAME[0]} two DIRs exit 2" test "$code" -eq 2
+  run project --bogus
+  check "${FUNCNAME[0]} unknown option exit 2" test "$code" -eq 2
+  rm -rf "$scratch/-x"
+  git init -q -b main "$scratch/-x"
+  run_in "$scratch" project -- -x
+  check "${FUNCNAME[0]} -- then a dashed DIR exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} -- then a dashed DIR prints nothing for an invalid name" test -z "$out"
+}
+
 for test_fn in \
   fact_new_is_written_committed_and_accepted fact_existing_needs_update \
   fact_update_replaces_and_redates fact_update_of_missing_refused \
@@ -700,7 +748,8 @@ for test_fn in \
   search_default_project_from_cwd search_bad_project_name search_shows_project_tag \
   search_line_with_colon_and_bracket semantic_never_gets_project_param \
   search_boost_never_hides_with_semantic semantic_slug_traversal_skipped search_boost_on_fts5_path project_value_trimmed_like_fact_check index_project_filter \
-  search_grep_fallback_many_matches search_project_and_all_refused show_prints_file show_missing_exits_1; do
+  search_grep_fallback_many_matches search_project_and_all_refused show_prints_file show_missing_exits_1 \
+  project_prints_main_checkout_name project_prints_nothing_otherwise project_bad_use_exits_2; do
   t "$test_fn"
 done
 
