@@ -43,13 +43,17 @@ def _frontmatter_project(lines: list[str]) -> str | None:
 
 
 def parse_fact(slug: str, raw: bytes) -> Fact:
-    lines = raw.decode("utf-8", errors="replace").splitlines()
-    body_lines = lines
+    # Split on "\n" only and compare raw lines, as fact-check.sh does: `--- ` and
+    # `---\r` are not fences.
+    lines = raw.decode("utf-8", errors="replace").split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    body_lines = [ln.removesuffix("\r") for ln in lines]
     project: str | None = None
-    if lines and lines[0].strip() == "---":
+    if lines and lines[0] == "---":
         for i in range(1, len(lines)):
-            if lines[i].strip() == "---":
-                body_lines = lines[i + 1 :]
+            if lines[i] == "---":
+                body_lines = body_lines[i + 1 :]
                 project = _frontmatter_project(lines[1:i])
                 break
     first = next((ln.strip() for ln in body_lines if ln.strip()), "")

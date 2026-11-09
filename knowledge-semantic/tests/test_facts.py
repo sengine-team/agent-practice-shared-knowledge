@@ -58,3 +58,21 @@ def test_parse_fact_no_project() -> None:
     assert parse_fact("s", b"project: x\n").project is None  # no frontmatter
     assert parse_fact("s", b"---\nkind: fact\n---\nproject: x\n").project is None
     assert parse_fact("s", b"---\nproject: bad name!\n---\nB\n").project is None
+
+
+def test_padded_opener_is_not_frontmatter() -> None:
+    fact = parse_fact("s", b"--- \nproject: demo\n---\nBody.\n")
+    assert fact.project is None
+    assert fact.first == "---"
+
+
+def test_crlf_file_has_no_frontmatter() -> None:
+    fact = parse_fact("s", b"---\r\nproject: demo\r\n---\r\nBody.\r\n")
+    assert fact.project is None
+    assert fact.first == "---"
+
+
+def test_bad_project_value_stays_none() -> None:
+    fact = parse_fact("s", b"---\nproject: a b\n---\nBody.\n")
+    assert fact.project is None
+    assert fact.body == "Body."

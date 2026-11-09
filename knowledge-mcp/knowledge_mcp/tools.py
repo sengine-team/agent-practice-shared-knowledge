@@ -63,7 +63,11 @@ TOOL_DEFINITIONS: tuple[dict[str, Json], ...] = (
         "knowledge_search",
         "Search shared agent facts. Returns 'slug: first line' per match, best first.",
         {
-            "terms": _prop("string", "Search words separated by spaces."),
+            "terms": _prop(
+                "string",
+                "Search words separated by spaces. The first word must not start with '-'; "
+                "later words may.",
+            ),
             "project": _PROJECT,
             "all": _prop("boolean", "Search every project, with no project boost."),
             "keyword": _prop(
@@ -219,7 +223,10 @@ def _build(name: str, args: dict[str, Json]) -> _Call | None:
             words = _required_str(args, "terms").split()
             if not words:
                 raise BadArguments("terms must contain a word")
-            argv.extend(_no_dash("each term", word) for word in words)
+            # The CLI stops reading options at the first word that is not one of
+            # --keyword, --all or --project, so only the first term can be an option.
+            argv.append(_no_dash("the first term", words[0]))
+            argv.extend(words[1:])
             return _Call(argv, "", READ_TIMEOUT_S)
         case "knowledge_index":
             argv = ["index"]

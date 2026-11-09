@@ -88,6 +88,25 @@ def test_search_finds_the_fact() -> None:
     assert "sunshine-port" in outcome.text
 
 
+def test_search_later_dash_term_is_a_word_not_an_option(data_repo: Path) -> None:
+    (data_repo / "knowledge" / "facts" / "flag-fact.md").write_text(
+        FACT.replace(
+            "Sunshine listens on port 47989.", "Beacon accepts --all here."
+        ).replace("project: demo", "project: other")
+    )
+    # If "--all" were read as an option, --project demo would make the CLI refuse it.
+    outcome = _call(
+        "knowledge_search",
+        {"terms": "sunshine --all", "project": "demo", "keyword": True},
+    )
+    assert not outcome.is_error, outcome.text
+    lines = outcome.text.splitlines()
+    # "--all" was searched as a word: it alone matches flag-fact.
+    assert any(line.startswith("flag-fact") for line in lines)
+    # The demo boost is still on: the tagged fact comes first.
+    assert lines[0].startswith("sunshine-port")
+
+
 @pytest.mark.usefixtures("data_repo")
 def test_index_lists_the_fact() -> None:
     outcome = _call("knowledge_index", {})

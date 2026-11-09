@@ -43,6 +43,11 @@ def test_search_argv_splits_terms(
     assert record["writer"] is None
 
 
+def test_search_later_terms_may_start_with_dash(fake_cli: FakeCli) -> None:
+    _call("knowledge_search", {"terms": "gpu -v --all"})
+    assert fake_cli.record()["argv"] == ["search", "gpu", "-v", "--all"]
+
+
 def test_search_all(fake_cli: FakeCli) -> None:
     _call("knowledge_search", {"terms": "x", "all": True})
     assert fake_cli.record()["argv"] == ["search", "--all", "x"]
@@ -312,6 +317,7 @@ def test_missing_cli_is_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
         ("knowledge_search", {}),
         ("knowledge_search", {"terms": "   "}),
         ("knowledge_search", {"terms": "--all"}),
+        ("knowledge_search", {"terms": "-v gpu"}),
         ("knowledge_show", {"slug": "-x"}),
         ("knowledge_fact", {"slug": "s", "body": "b"}),
         (
