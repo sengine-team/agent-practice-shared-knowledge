@@ -1,0 +1,34 @@
+# agent-knowledge gate. `make test` runs every check.
+SHELL := /bin/bash
+.ONESHELL:
+.PHONY: test test-bash test-semantic test-mcp lint-bash
+
+# Bash files moved from machine-configuration-common: ShellCheck only, never reformatted, so
+# their history stays readable.
+MOVED_BASH := knowledge-semantic/deploy/install.sh knowledge-server/git-shell-commands/knowledge-shell \
+  knowledge-server/hooks/post-receive knowledge-server/hooks/pre-receive knowledge-server/install-server.sh \
+  $(wildcard knowledge-server/lib/*.sh) $(wildcard knowledge-sync/bin/*) knowledge-sync/install.sh \
+  knowledge-sync/lib/alert.sh $(wildcard tests/test-knowledge-*.bash)
+# Bash files written in this repo: ShellCheck and shfmt -i 2 -ci. Add each new file here.
+NEW_BASH :=
+SHFMT := $(shell command -v shfmt || echo uvx --from shfmt-py shfmt)
+
+test: lint-bash test-bash test-semantic test-mcp
+
+test-bash:
+	set -euo pipefail
+	for t in tests/test-knowledge-*.bash; do echo "== $$t"; bash "$$t"; done
+
+test-semantic:
+	$(MAKE) -C knowledge-semantic lint typecheck test
+
+test-mcp:
+	if [ -f knowledge-mcp/Makefile ]; then $(MAKE) -C knowledge-mcp lint typecheck test; fi
+
+lint-bash:
+	set -euo pipefail
+	shellcheck -x $(MOVED_BASH) $(NEW_BASH)
+	if [ -n "$(strip $(NEW_BASH))" ]; then
+	  out="$$($(SHFMT) -l -i 2 -ci $(NEW_BASH))"
+	  if [ -n "$$out" ]; then printf 'shfmt would reformat:\n%s\n' "$$out"; exit 1; fi
+	fi
