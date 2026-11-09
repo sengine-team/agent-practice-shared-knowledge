@@ -10,6 +10,7 @@ REMEMBER="$ROOT/knowledge-sync/bin/knowledge-remember"
 
 failures=0
 ok() { printf 'ok   - %s\n' "$1"; }
+skip() { printf 'skip - %s\n' "$1"; }
 bad() {
   printf 'FAIL - %s\n' "$1"
   failures=$((failures + 1))
@@ -127,19 +128,63 @@ for i in "${!names[@]}"; do
   check "index --project $l is $want" test "$(verdict_index "$n")" = "$want"
   got="$(verdict_project "$n")"
   if [ "$got" = skip ]; then
-    ok "project $l skipped: no folder can have this name"
+    skip "project $l: no folder can have this name"
   else
     check "project $l is $want" test "$got" = "$want"
   fi
   check "python PROJECT_RE $l is $want" test "${py[i]-missing}" = "$want"
 done
 
-# knowledge-mcp passes names through to the CLI and checks none itself, so it has no verdict to
-# compare. If it starts checking names, it must join this test.
-mcp_has_no_name_check() {
-  ! grep -qE 'PROJECT_RE|A-Za-z0-9_' "$ROOT"/knowledge-mcp/knowledge_mcp/*.py
+# knowledge-mcp checks no project name itself: it hands each one to the CLI unchanged, so it has
+# no verdict of its own to compare. This proves it by behaviour. A fake CLI records its argv, and
+# knowledge_index runs once per name through the server, in knowledge-mcp's own venv python. The
+# only name the server stops is the empty one: every string argument must be non-empty.
+MCP_PY="$ROOT/knowledge-mcp/.venv/bin/python"
+fake_cli="$scratch/fake-cli"
+printf '#!/usr/bin/env bash\nprintf "%%s\\0" "$@" >"%s"\n' "$scratch/argv" >"$fake_cli"
+chmod 0755 "$fake_cli"
+
+# mcp_index NAME -> runs knowledge_index with project NAME; the reply's text, or "error" when the
+# tool reports an error
+mcp_index() {
+  local req reply
+  req="$(jq -cn --arg p "$1" '{jsonrpc: "2.0", id: 2, method: "tools/call",
+    params: {name: "knowledge_index", arguments: {project: $p}}}')"
+  reply="$(printf '%s\n' \
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}' \
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}' "$req" |
+    env KNOWLEDGE_REMEMBER="$fake_cli" KNOWLEDGE_REPO="$data" timeout 20 "$MCP_PY" -B "$ROOT/knowledge-mcp/run.py" 2>/dev/null)" ||
+    return 1
+  jq -r 'select(.id == 2) | if (.error or .result.isError) then "error" else "ran" end' <<<"$reply"
 }
-check "knowledge-mcp has no name check of its own (skipped)" mcp_has_no_name_check
+
+# argv_is ARGS... -> the fake CLI's last argv was exactly ARGS
+argv_is() {
+  local got=() want=("$@")
+  [ -f "$scratch/argv" ] || return 1
+  mapfile -d '' -t got <"$scratch/argv"
+  [ "${#got[@]}" -eq "${#want[@]}" ] || return 1
+  local k
+  for k in "${!want[@]}"; do [ "${got[k]}" = "${want[k]}" ] || return 1; done
+}
+
+if [ ! -x "$MCP_PY" ]; then
+  bad "knowledge-mcp venv python missing at $MCP_PY: run make -C knowledge-mcp first"
+elif ! command -v jq >/dev/null 2>&1; then
+  bad "jq missing: the knowledge-mcp check needs it"
+else
+  for n in "${names[@]}"; do
+    l="$(label "$n")"
+    rm -f "$scratch/argv"
+    reply="$(mcp_index "$n")" || reply="server failed"
+    if [ -z "$n" ]; then
+      check "mcp $l refused before the CLI" test "$reply" = error -a ! -e "$scratch/argv"
+    else
+      check "mcp $l ran the CLI" test "$reply" = ran
+      check "mcp $l reached the CLI unchanged" argv_is index --project "$n"
+    fi
+  done
+fi
 
 if [ "$failures" -gt 0 ]; then
   printf '%d failure(s)\n' "$failures"

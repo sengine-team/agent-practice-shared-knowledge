@@ -147,6 +147,15 @@ rollout_step6_rebases_and_checks() {
     "git add -A|git commit|git fetch origin|git rebase origin/main|git log -1 --format='%ae %ce'|git diff --stat origin/main|bash tests/test-knowledge-content.bash|push"
   check "${FUNCNAME[0]} names the owner email" has '7564298+ntwest@users.noreply.github.com' "$s"
   check "${FUNCNAME[0]} says why it rebases" has 'refuses a non-fast-forward' "$s"
+  local f
+  for f in tests/test-knowledge-install-server.bash tests/test-knowledge-pre-receive.bash \
+    tests/test-knowledge-remember.bash tests/test-knowledge-review.bash \
+    tests/test-knowledge-sync-install.bash tests/test-knowledge-sync.bash knowledge-semantic/tests/; do
+    check "${FUNCNAME[0]} intended files name $f" has "\`$f\`" "$s"
+  done
+  check "${FUNCNAME[0]} wrong identity: amend with --reset-author" has 'commit --amend --reset-author' "$s"
+  check "${FUNCNAME[0]} wrong identity: sets the owner identity for the amend" \
+    has "git -c user.name=ntwest -c user.email=7564298+ntwest@users.noreply.github.com commit --amend --reset-author" "$s"
 }
 
 rollout_gates_before_step6() {
@@ -162,8 +171,20 @@ rollout_gates_before_step6() {
   check "${FUNCNAME[0]} gate covers all four" has 'all four' "$gate"
   check "${FUNCNAME[0]} recovery for a machine that was off" has 'was off during step 6' "$gate"
   check "${FUNCNAME[0]} alert fix needs owner approval" has 'Needs owner approval: yes' "$fix"
-  check "${FUNCNAME[0]} alert fix has a check" has 'Check' "$fix"
-  check "${FUNCNAME[0]} alert fix has an undo" has 'Undo' "$fix"
+  # The labels as rollout.md writes them, at the start of a line.
+  check "${FUNCNAME[0]} alert fix has a check" has_re '^Check, on each machine that has the command:$' "$fix"
+  check "${FUNCNAME[0]} alert fix has an undo" has_re '^Undo: ' "$fix"
+  check "${FUNCNAME[0]} alert fix says the other machines are unverified" has 'unverified' "$fix"
+  check "${FUNCNAME[0]} alert fix decides with ls -l" has 'ls -l "$(command -v install-agent-instructions)"' "$fix"
+  check "${FUNCNAME[0]} alert fix replaces only a plain file" \
+    has 'if [ -f ~/.local/bin/install-agent-instructions ] && [ ! -L ~/.local/bin/install-agent-instructions ]; then' "$fix"
+  check "${FUNCNAME[0]} alert fix applies a symlinked script in its repo" has "that repo's copy" "$fix"
+  check "${FUNCNAME[0]} alert fix rebases when master moved" has 'git rebase master work/agent-knowledge-alert' "$fix"
+  check "${FUNCNAME[0]} alert fix leaves the other work alone" has 'Never stash, commit or touch' "$fix"
+  check "${FUNCNAME[0]} gate exempts a machine without the command" has 'exempt' "$gate"
+  check "${FUNCNAME[0]} gate guards the text check" \
+    has 'if iai="$(command -v install-agent-instructions)"; then' "$gate"
+  check "${FUNCNAME[0]} gate says the text check is the best available" has 'best available' "$gate"
   check "${FUNCNAME[0]} alert fix names its branch" has 'work/agent-knowledge-alert' "$fix"
   local fix_line gate_line step6_line
   fix_line="$(awk -v h='### Before step 6: ship' 'index($0, h) == 1 { print NR; exit }' "$ROLLOUT")"

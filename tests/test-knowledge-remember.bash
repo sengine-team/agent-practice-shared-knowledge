@@ -708,6 +708,23 @@ project_prints_main_checkout_name() {
   check "${FUNCNAME[0]} without a data repo name" test "$out" = demo-proj
 }
 
+project_needs_no_libs() {
+  caller_repo
+  # A copy with no knowledge-server/lib or lib/ beside it: the other commands exit 1 there.
+  local lonely="$scratch/lonely/bin"
+  rm -rf "$scratch/lonely"
+  mkdir -p "$lonely"
+  cp "$REMEMBER" "$lonely/knowledge-remember"
+  code=0
+  out="$("$lonely/knowledge-remember" project "$scratch/demo-proj" 2>"$scratch/err")" || code=$?
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} name" test "$out" = demo-proj
+  check "${FUNCNAME[0]} no error" test ! -s "$scratch/err"
+  code=0
+  "$lonely/knowledge-remember" --repo "$A" index >/dev/null 2>&1 || code=$?
+  check "${FUNCNAME[0]} index there still needs the libs" test "$code" -eq 1
+}
+
 project_prints_nothing_otherwise() {
   caller_repo
   local d
@@ -749,7 +766,7 @@ for test_fn in \
   search_line_with_colon_and_bracket semantic_never_gets_project_param \
   search_boost_never_hides_with_semantic semantic_slug_traversal_skipped search_boost_on_fts5_path project_value_trimmed_like_fact_check index_project_filter \
   search_grep_fallback_many_matches search_project_and_all_refused show_prints_file show_missing_exits_1 \
-  project_prints_main_checkout_name project_prints_nothing_otherwise project_bad_use_exits_2; do
+  project_prints_main_checkout_name project_needs_no_libs project_prints_nothing_otherwise project_bad_use_exits_2; do
   t "$test_fn"
 done
 

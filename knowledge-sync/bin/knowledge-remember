@@ -60,12 +60,6 @@ find_lib() { # find_lib NAME -> prints path of the first existing candidate
   done
   die 1 "cannot find $1"
 }
-# shellcheck source=/dev/null
-. "$(find_lib agent-paths.sh)"
-# shellcheck source=/dev/null
-. "$(find_lib fact-check.sh)"
-# shellcheck source=/dev/null
-. "$(find_lib secret-scan.sh)"
 
 repo="${KNOWLEDGE_REPO:-$HOME/.agents/common}"
 if [ "${1-}" = --repo ]; then
@@ -111,10 +105,18 @@ cmd_project() { # cmd_project [--] [DIR]: needs no data repo, so it runs before 
   if [ -n "$name" ] && valid_project "$name"; then printf '%s\n' "$name"; fi
   return 0
 }
+# project runs before the libraries load, so a bundle that lacks them still names the project.
 if [ "$cmd" = project ]; then
   cmd_project "$@"
   exit 0
 fi
+
+# shellcheck source=/dev/null
+. "$(find_lib agent-paths.sh)"
+# shellcheck source=/dev/null
+. "$(find_lib fact-check.sh)"
+# shellcheck source=/dev/null
+. "$(find_lib secret-scan.sh)"
 
 cd "$repo" 2>/dev/null || die 2 "cannot enter $repo"
 host="${KNOWLEDGE_HOSTNAME:-$(hostname)}"

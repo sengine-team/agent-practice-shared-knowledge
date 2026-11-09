@@ -17,7 +17,9 @@ MOVED_BASH := knowledge-semantic/deploy/install.sh knowledge-server/git-shell-co
 NEW_BASH := plugin/hooks/session-start plugin/mcp/knowledge-mcp knowledge-mcp/bin/knowledge-mcp scripts/build-plugin $(NEW_TESTS)
 SHFMT := $(shell command -v shfmt || echo uvx --from shfmt-py shfmt)
 
-test: lint-bash test-bash test-semantic test-mcp
+# test-mcp runs before test-bash: uv creates knowledge-mcp/.venv, whose python
+# tests/test-knowledge-project-names.bash uses to run the MCP server.
+test: lint-bash test-semantic test-mcp test-bash
 
 # Runs every suite even when one fails, then names the failed ones and exits 1.
 test-bash:

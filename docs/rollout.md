@@ -336,8 +336,8 @@ The fix sits uncommitted in the worktree
 
 On omarchy-main, `~/.local/bin/install-agent-instructions` links to the script in the main checkout
 `/mnt/work/projects/machine-configuration-omarchy-main`, so merging the branch there ships it. That
-checkout's `master` may hold other uncommitted work, so the owner merges only when the merge does
-not touch it:
+checkout's `master` holds other uncommitted work. Never stash, commit or touch that work. The
+merge is a fast-forward only:
 
 ```bash
 cd /mnt/work/projects/.agent-knowledge-alert/machine-configuration-omarchy-main
@@ -349,23 +349,45 @@ git status --short
 git merge --ff-only work/agent-knowledge-alert
 ```
 
-The other machines have no copy of this repo. Their `install-agent-instructions`, where there is
-one, is a plain copy in `~/.local/bin`. On each of them, see what is there first:
+If `git merge --ff-only` is refused because `master` has moved, rebase the branch onto `master` in
+the worktree, rerun the test there, then try the merge again:
+
+```bash
+cd /mnt/work/projects/.agent-knowledge-alert/machine-configuration-omarchy-main
+git rebase master work/agent-knowledge-alert
+bash tests/test-install-agent-instructions.bash
+cd /mnt/work/projects/machine-configuration-omarchy-main
+git merge --ff-only work/agent-knowledge-alert
+```
+
+If the merge stops because it would overwrite one of the uncommitted files, stop and ask the owner.
+
+How the other three machines get `install-agent-instructions` is unverified. The repo's
+`agents/README.md`, under "Other machines", says each machine's repo keeps its own copy of
+`agents/`, the laptop is still to do, and basement is not set up. Only a test comment mentions a
+plain copy in `~/.local/bin`. So on each machine, this command decides what to do:
 
 ```bash
 ls -l "$(command -v install-agent-instructions)"
 ```
 
-If it is a plain file, keep it and copy the new script over it from omarchy-main. If there is none,
-knowledge-sync never runs it on that machine, so there is nothing to ship.
+- A symlink into a machine repo, such as `machine-configuration-omarchy-legion-laptop`: apply the
+  same change in that repo's copy of `agents/install-agent-instructions.sh`, with its test, and
+  commit it there with the owner's approval. Never overwrite the link.
+- A plain file: replace it with the new script, as below. Only a plain file is replaced.
+- No such command: knowledge-sync never runs it on that machine, so there is nothing to ship.
 
 ```bash
-# On omarchy-main, for each such machine, here omarchy-basement:
+# On omarchy-main, for each machine with a plain file, here omarchy-basement:
 scp /mnt/work/projects/machine-configuration-omarchy-main/agents/install-agent-instructions.sh \
   omarchy-basement:/tmp/install-agent-instructions.new
 # On that machine:
-cp -a ~/.local/bin/install-agent-instructions ~/.local/bin/install-agent-instructions.before-alert-fix
-install -m 0755 /tmp/install-agent-instructions.new ~/.local/bin/install-agent-instructions
+if [ -f ~/.local/bin/install-agent-instructions ] && [ ! -L ~/.local/bin/install-agent-instructions ]; then
+  cp -a ~/.local/bin/install-agent-instructions ~/.local/bin/install-agent-instructions.before-alert-fix
+  install -m 0755 /tmp/install-agent-instructions.new ~/.local/bin/install-agent-instructions
+else
+  echo "not a plain file: apply the change in the repo it links to"
+fi
 ```
 
 Check, on each machine that has the command:
@@ -378,9 +400,10 @@ install-agent-instructions --check; echo "exit $?"
 The count must be 2 or more, and `--check` must exit as it did before the change. On omarchy-main,
 the test above must print `all passed`.
 
-Undo: on omarchy-main, `git revert` the merge commit in the main checkout, as the owner. On another
-machine, move `~/.local/bin/install-agent-instructions.before-alert-fix` back over
-`~/.local/bin/install-agent-instructions`.
+Undo: on omarchy-main, `git revert` the merge commit in the main checkout, as the owner. On a
+machine with a plain file, move `~/.local/bin/install-agent-instructions.before-alert-fix` back over
+`~/.local/bin/install-agent-instructions`. On a machine whose command links into its own repo,
+revert the commit there.
 
 ### Before step 6: check every machine
 
@@ -395,15 +418,22 @@ readlink -f ~/.local/bin/knowledge-sync
 cat ~/.local/state/installed-components/knowledge-sync/version
 lib="$(dirname "$(readlink -f "$(command -v knowledge-sync)")")/../lib/alert.sh"
 test -f "$lib" && echo "alert.sh found: $lib"
-grep -c alert_lib "$(readlink -f "$(command -v install-agent-instructions)")"
+if iai="$(command -v install-agent-instructions)"; then
+  grep -c alert_lib "$(readlink -f "$iai")"
+else
+  echo "no install-agent-instructions: exempt"
+fi
 ```
 
 - The link must point into `~/.local/share/agent-knowledge/`.
 - The version file must read `0.1.0`.
 - `alert.sh` must be found in the release checkout, and the `grep` count must be 2 or more. Then
-  install-agent-instructions finds `alert.sh` through the new lookup. On a machine without
-  `install-agent-instructions`, the `grep` fails; note that, since knowledge-sync never runs it
-  there.
+  install-agent-instructions finds `alert.sh` through the new lookup.
+- A machine without `install-agent-instructions` prints `exempt` and passes this line, because
+  knowledge-sync never runs it there.
+
+The text check is the best available. `install-agent-instructions` has no dry run that reaches the
+alert: its only read-only option, `--check`, never raises one.
 
 A machine that was off during step 6 picks up the removal at its next sync. If it passed this check
 before, nothing breaks. If it did not, for example because it was restored from a backup, its links
@@ -443,10 +473,30 @@ GIT_SSH_COMMAND='ssh -i ~/.ssh/id_ed25519_sk_ntw_0407 -o IdentitiesOnly=yes' git
 Check each line before you run the next:
 
 - `git log -1 --format='%ae %ce'` prints `7564298+ntwest@users.noreply.github.com` twice.
-- `git diff --stat origin/main` lists only the intended files: the removed `knowledge-semantic/`,
-  `knowledge-server/` and `knowledge-sync/`, and the edits to `agents/trim-mapping.md`,
-  `knowledge/README.md` and `tests/test-knowledge-content.bash`.
+- `git diff --stat origin/main` lists only the intended files:
+  - the removed `knowledge-semantic/`, including `knowledge-semantic/tests/`, `knowledge-server/`
+    and `knowledge-sync/`
+  - the six removed test suites `tests/test-knowledge-install-server.bash`,
+    `tests/test-knowledge-pre-receive.bash`, `tests/test-knowledge-remember.bash`,
+    `tests/test-knowledge-review.bash`, `tests/test-knowledge-sync-install.bash` and
+    `tests/test-knowledge-sync.bash`
+  - the edits to `agents/trim-mapping.md`, `knowledge/README.md` and
+    `tests/test-knowledge-content.bash`
 - `bash tests/test-knowledge-content.bash` prints `all passed`.
+
+If `%ae %ce` shows another address, set the owner identity for the amend, then check and rebase
+again:
+
+```bash
+git -c user.name=ntwest -c user.email=7564298+ntwest@users.noreply.github.com commit --amend --reset-author --no-edit
+git log -1 --format='%ae %ce'
+git fetch origin
+git -c user.name=ntwest -c user.email=7564298+ntwest@users.noreply.github.com rebase origin/main
+git log -1 --format='%ae %ce'
+```
+
+The rebase sets the committer again, so it gets the same identity, and the second check must show
+the owner address twice too.
 
 If the rebase stops on a conflict, run `git rebase --abort` and ask the owner. If the push is
 refused because `main` moved again, repeat from `git fetch origin`.
