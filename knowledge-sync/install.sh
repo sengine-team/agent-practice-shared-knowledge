@@ -10,7 +10,10 @@ set -euo pipefail
 
 # Every external tool this script or the installed hook runs, checked before any write.
 missing=0
-for tool in jq git systemctl ssh-keygen flock setsid timeout; do
+tools=(jq git systemctl ssh-keygen flock setsid timeout sed cmp)
+# hostname(1) is read only when KNOWLEDGE_HOSTNAME is unset.
+[ -n "${KNOWLEDGE_HOSTNAME:-}" ] || tools+=(hostname)
+for tool in "${tools[@]}"; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     printf 'install: missing required tool: %s\n' "$tool" >&2
     missing=1

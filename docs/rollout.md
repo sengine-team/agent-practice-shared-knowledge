@@ -206,14 +206,14 @@ cd ~/.local/share/agent-knowledge/0.1.0
 plan="$(mktemp -d)"
 knowledge-server/install-server.sh --root "$plan" --no-account >/dev/null
 live=/var/lib/knowledge-git/.ssh/authorized_keys
-diff "$plan/var/lib/knowledge-git/.ssh/authorized_keys" "$live" && echo "authorized_keys same"
+pkexec-queued cat "$live" | diff "$plan/var/lib/knowledge-git/.ssh/authorized_keys" - && echo "authorized_keys same"
 diff knowledge-server/server.conf ~/machine-configuration-common/knowledge-server/server.conf && echo "server.conf same"
 rm -rf "$plan"
 ```
 
-If `$live` is not readable, tell the owner that a password dialog will appear, then run
-`pkexec-queued cat "$live" | diff "$plan/var/lib/knowledge-git/.ssh/authorized_keys" -` before the
-`rm -rf`.
+The live `authorized_keys` belongs to the `knowledge-git` account, so the first comparison reads it
+with `pkexec-queued cat`. Tell the owner that a password dialog will appear before you run it. The
+`rm -rf` comes last, so a failed comparison leaves the planned files to inspect.
 
 Check: both lines print `same`. Any difference stops the rollout until the owner decides. A
 different key, option or setting here changes who can push.
@@ -344,12 +344,7 @@ does not run a new hook until you do.
 Check: `/mcp` lists `knowledge` as running. If it does not start, run
 `~/.local/bin/knowledge-mcp </dev/null; echo $?` and expect exit 0.
 
-Also check the SessionStart hook. After the fact `docgraph-native-install-0-11-2-2026-11-08` is
-tagged (the sequence before step 7 does it), start a Codex session in
-`/mnt/work/projects/docgraph-mcp` and confirm the fact list appears at the start. If it does not,
-Codex may not set `CLAUDE_PLUGIN_ROOT` for plugin hooks, and the hook needs it to find the plugin's
-files. Stop and tell the owner. The owner decides how to supply the path; do not guess an
-environment variable in code.
+The Codex SessionStart hook check needs a tagged fact, so it waits for the sequence before step 7.
 
 Undo:
 
@@ -477,8 +472,12 @@ for c in knowledge-sync knowledge-remember knowledge-review knowledge-mcp; do
 done
 if [ "$(hostname)" = omarchy-basement ]; then
   # Basement also runs the semantic service and the push server.
-  if systemctl --user cat knowledge-semantic.service | grep -q 'machine-configuration-common/knowledge-semantic'; then
-    echo "FAIL: knowledge-semantic.service still points into the common repo"; pass=0
+  if unit="$(systemctl --user cat knowledge-semantic.service)"; then
+    if grep -q 'machine-configuration-common/knowledge-semantic' <<<"$unit"; then
+      echo "FAIL: knowledge-semantic.service still points into the common repo"; pass=0
+    fi
+  else
+    echo "FAIL: cannot read knowledge-semantic.service"; pass=0
   fi
   cd ~/.local/share/agent-knowledge/0.1.0
   repo=/var/lib/knowledge-git/machine-configuration-common.git
@@ -603,9 +602,14 @@ order, and stop at the first failure:
    tags the rest.
 3. Re-run both cases live: `agents/cases/knowledge-project-scope.md` from
    `/mnt/work/projects/docgraph-mcp`, and `agents/cases/vault-writer-as-codex.md`.
-4. Write both results into the proposal's `## Case results`, replacing the "to be re-run" lines,
+4. Check the Codex SessionStart hook. Other machines see the tag after their next sync, so run
+   this on omarchy-main. Start a Codex session in `/mnt/work/projects/docgraph-mcp` and confirm
+   the fact list appears at the start. If it does not, Codex may not set `CLAUDE_PLUGIN_ROOT` for
+   plugin hooks, and the hook needs it to find the plugin's files. Stop and tell the owner. The
+   owner decides how to supply the path; do not guess an environment variable in code.
+5. Write both results into the proposal's `## Case results`, replacing the "to be re-run" lines,
    and commit that file in agent-knowledge.
-5. Check that no "to be re-run" text is left, then submit.
+6. Check that no "to be re-run" text is left, then submit.
 
 ```bash
 cd ~/.agents/common

@@ -412,11 +412,13 @@ keyword_search() { # keyword_search TERM... -> "slug: first" lines, best first
 semantic_search() {
   local url="${KNOWLEDGE_SEMANTIC_URL-http://100.91.221.97:8765}" min="${KNOWLEDGE_SEMANTIC_MIN:-0.45}"
   [ -n "$url" ] || return 1
-  command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || return 1
-  local limit="${KNOWLEDGE_SEMANTIC_TIMEOUT:-3}"
-  [[ "$limit" =~ ^[1-9][0-9]*$ ]] || limit=3
+  command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 || return 1
+  local limit="${KNOWLEDGE_SEMANTIC_TIMEOUT:-3}" outer
+  # A positive number, whole or fractional; anything else (or 0) means the default.
+  [[ "$limit" =~ ^[0-9]+(\.[0-9]+)?$ ]] && [[ "$limit" =~ [1-9] ]] || limit=3
+  outer="$(awk -v l="$limit" 'BEGIN { printf "%.3f", l + 1 }')"
   # curl -m bounds the transfer; timeout also bounds a curl that hangs elsewhere.
-  timeout -k 1 "$((limit + 1))" curl -fsS -m "$limit" --get --data-urlencode "q=$*" --data k=10 \
+  timeout -k 1 "$outer" curl -fsS -m "$limit" --get --data-urlencode "q=$*" --data k=10 \
     "$url/search" 2>/dev/null |
     jq -r --argjson min "$min" '.results[] | select(.score >= $min) | "\(.slug): \(.first)"' 2>/dev/null
 }

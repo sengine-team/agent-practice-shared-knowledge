@@ -266,8 +266,17 @@ rollout_proposal_sequence_and_gates() {
   check "${FUNCNAME[0]} step 6 first-release rollback" has_re 'no previous release' "$sub"
   check "${FUNCNAME[0]} step 6 lists the common repo's old plan note" \
     has 'docs/superpowers/plans/2026-10-29-cross-machine-consistency.md' "$sub"
-  sub="$(section "$ROLLOUT" '## Step 5: ')"
-  check "${FUNCNAME[0]} step 5 Codex checks the hook in docgraph-mcp" has 'CLAUDE_PLUGIN_ROOT' "$sub"
+  sub="$(section "$ROLLOUT" '### Before step 7: submit the AGENTS.md proposal')"
+  check "${FUNCNAME[0]} Codex hook check sits after the retag, before the results" \
+    test "$(line_of "$sub" 'Tag just the case')" -lt "$(line_of "$sub" 'CLAUDE_PLUGIN_ROOT')" -a \
+    "$(line_of "$sub" 'CLAUDE_PLUGIN_ROOT')" -lt "$(line_of "$sub" 'Write both results')"
+  check "${FUNCNAME[0]} other machines see the tag after their next sync" has 'after their next sync' "$sub"
+  check "${FUNCNAME[0]} step 5 no longer holds the Codex hook check" lacks 'CLAUDE_PLUGIN_ROOT' <(section "$ROLLOUT" '## Step 5: ')
+  sub="$(section "$ROLLOUT" '### Before step 3: ')"
+  check "${FUNCNAME[0]} pkexec comparison first, rm -rf last" \
+    test "$(line_of "$sub" 'pkexec-queued cat "$live"')" -lt "$(line_of "$sub" 'rm -rf "$plan"')"
+  sub="$(section "$ROLLOUT" '### Before step 6: check every machine')"
+  check "${FUNCNAME[0]} semantic unit text is saved before grep" has 'unit="$(systemctl --user cat knowledge-semantic.service)"' "$sub"
   sub="$(section "$ROLLOUT" '## Step 2: ')"
   check "${FUNCNAME[0]} step 2 says Codex approves the changed hook" has 'Codex asks to approve the changed hook once' "$sub"
 }

@@ -777,20 +777,22 @@ semantic_failure_case() { # semantic_failure_case NAME CURL_BODY [PATH_DIR]
   mkdir -p "$bin"
   printf '#!/usr/bin/env bash\n%s\n' "$body" >"$bin/curl"
   chmod +x "$bin/curl"
-  start="$(date +%s)"
+  start="$(date +%s%N)"
   code=0
-  out="$(PATH="${path_dir:-$bin:$PATH}" KNOWLEDGE_SEMANTIC_URL=http://fake:1 KNOWLEDGE_SEMANTIC_TIMEOUT=2 \
+  out="$(PATH="${path_dir:-$bin:$PATH}" KNOWLEDGE_SEMANTIC_URL=http://fake:1 KNOWLEDGE_SEMANTIC_TIMEOUT="${KNOWLEDGE_SEMANTIC_TIMEOUT_OVERRIDE:-2}" \
     "$REMEMBER" --repo "$A" search zebra 2>"$scratch/err")" || code=$?
-  end="$(date +%s)"
+  end="$(date +%s%N)"
   check "$name exit 0" test "$code" -eq 0
   check "$name keyword line printed" test "$out" = 'zebra-tool: Zebra 2 is installed.'
-  check "$name elapsed under timeout + 3 s" test "$((end - start))" -lt 5
+  check "$name elapsed under timeout + 3 s" test "$(((end - start) / 1000000))" -lt "${MAX_MS:-5000}"
 }
 
 semantic_failures_fall_back_to_keywords() {
   "$REMEMBER" --repo "$A" fact zebra-tool --no-sync <<<"Zebra 2 is installed." >/dev/null 2>&1
   # A curl that ignores -m and hangs: the CLI's own timeout must stop it.
   semantic_failure_case "${FUNCNAME[0]} hung curl" 'exec sleep 30'
+  # A fractional limit is honoured: a 0.5 s limit stops the hung curl well under the 3 s default.
+  MAX_MS=2500 KNOWLEDGE_SEMANTIC_TIMEOUT_OVERRIDE=0.5 semantic_failure_case "${FUNCNAME[0]} hung curl, fractional limit" 'exec sleep 30'
   semantic_failure_case "${FUNCNAME[0]} non-JSON reply" 'echo "<html>502 Bad Gateway</html>"'
   # PATH without jq: a directory of links to every command except jq, with the fake curl first.
   local nojq="$scratch/nojq-path" d f
