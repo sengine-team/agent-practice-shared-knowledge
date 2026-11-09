@@ -577,6 +577,32 @@ FAKE
   check "${FUNCNAME[0]} service was called" grep -q 'q=zeta' "$FAKE_CURL_LOG"
 }
 
+# The boost on the FTS5 path (no grep_order), asserted without relying on ranking.
+fts5_available() {
+  command -v sqlite3 >/dev/null 2>&1 &&
+    sqlite3 :memory: 'create virtual table t using fts5(x);' >/dev/null 2>&1
+}
+
+search_boost_on_fts5_path() {
+  local i n
+  if ! fts5_available; then
+    printf 'skip - %s: sqlite3 with FTS5 is not available\n' "${FUNCNAME[0]}"
+    return 0
+  fi
+  for i in $(seq -w 1 12); do mkf "plain-$i" - "Quartz note $i."; done
+  for i in $(seq -w 1 3); do mkf "tagged-$i" p "Quartz tagged note $i with a good deal of extra filler words in the body."; done
+  run search --all quartz
+  check "${FUNCNAME[0]} --all exit 0" test "$code" -eq 0
+  printf '%s\n' "$out" >"$scratch/fts-all"
+  run search --project p quartz
+  check "${FUNCNAME[0]} --project exit 0" test "$code" -eq 0
+  n="$(grep -c ' \[p\]: ' <<<"$out" || true)"
+  check "${FUNCNAME[0]} p-tagged lines present" test "$n" -ge 1
+  check "${FUNCNAME[0]} p-tagged lines come first" test "$(head -n "$n" <<<"$out" | grep -c ' \[p\]: ')" -eq "$n"
+  check "${FUNCNAME[0]} every --all line still printed" \
+    bash -c '! grep -vxFf <(printf "%s\n" "$1") "$2" | grep -q .' _ "$out" "$scratch/fts-all"
+}
+
 semantic_slug_traversal_skipped() {
   mkf good-one - "Good one marker."
   mkdir -p "$scratch/fakebad"
@@ -673,7 +699,7 @@ for test_fn in \
   update_project_replaces_it search_boost_first search_all_no_boost search_boost_never_hides \
   search_default_project_from_cwd search_bad_project_name search_shows_project_tag \
   search_line_with_colon_and_bracket semantic_never_gets_project_param \
-  search_boost_never_hides_with_semantic semantic_slug_traversal_skipped project_value_trimmed_like_fact_check index_project_filter \
+  search_boost_never_hides_with_semantic semantic_slug_traversal_skipped search_boost_on_fts5_path project_value_trimmed_like_fact_check index_project_filter \
   search_grep_fallback_many_matches search_project_and_all_refused show_prints_file show_missing_exits_1; do
   t "$test_fn"
 done

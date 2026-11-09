@@ -205,6 +205,18 @@ install_fails_without_version() {
 }
 check "install_fails_without_version" install_fails_without_version
 
+# An empty or whitespace-only VERSION fails before any link, unit or hook is written.
+install_fails_on_blank_version() {
+  local co="$scratch/co2" h="$scratch/h3" rc=0
+  mkdir -p "$co" "$h"
+  cp -r "$ROOT/knowledge-sync" "$co/knowledge-sync"
+  printf ' \n\t\n' >"$co/VERSION"
+  HOME="$h" XDG_CONFIG_HOME="$h/.config" XDG_STATE_HOME="$h/.state" \
+    KNOWLEDGE_REPO="$repo" bash "$co/knowledge-sync/install.sh" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] && [ ! -e "$h/.local/bin" ] && [ ! -e "$h/.config/systemd" ] && [ ! -e "$h/.state" ]
+}
+check "install_fails_on_blank_version_and_writes_nothing" install_fails_on_blank_version
+
 if [ "$failures" -gt 0 ]; then
   printf '%d check(s) failed\n' "$failures"
   exit 1

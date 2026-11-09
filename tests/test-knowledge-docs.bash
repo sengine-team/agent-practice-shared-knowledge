@@ -19,6 +19,9 @@ check() {
   if "$@"; then ok "$description"; else bad "$description"; fi
 }
 
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+
 lacks() { ! grep -qE "$1" "$2"; }
 
 sync_readme_covers_operations() {
@@ -48,17 +51,28 @@ sync_readme_names_this_repo() {
   done
 }
 
+not() { ! "$@"; }
+
+# steps_in_order FILE -> the "## Step N: " headings are exactly 1..9, in order, once each.
+steps_in_order() {
+  local line n=0 count=0 seq_ok=1
+  while IFS= read -r line; do
+    count=$((count + 1))
+    n="${line#\#\# Step }"
+    n="${n%%:*}"
+    [ "$n" -eq "$count" ] || seq_ok=0
+  done < <(grep -E '^## Step [0-9]+: ' "$1")
+  [ "$seq_ok" -eq 1 ] && [ "$count" -eq 9 ]
+}
+
 rollout_lists_steps() {
-  local want n=0 line steps=()
-  # The numbered step headings must exist, once each, in order 1..9.
-  while IFS= read -r line; do steps+=("${line#\#\# Step }"); done \
-    < <(grep -E '^## Step [0-9]+: ' "$ROLLOUT")
-  for line in "${steps[@]}"; do
-    n=$((n + 1))
-    [ "${line%%:*}" = "$n" ] || break
-  done
-  check "${FUNCNAME[0]} has 9 step headings" test "${#steps[@]}" -eq 9
-  check "${FUNCNAME[0]} step headings are numbered 1 to 9 in order" test "$n" -eq 9
+  local want
+  check "${FUNCNAME[0]} has step headings 1 to 9, once each, in order" steps_in_order "$ROLLOUT"
+  local dup="$scratch/rollout-dup.md"
+  sed 's/^## Step 9: /## Step 8: /' "$ROLLOUT" >"$dup"
+  check "${FUNCNAME[0]} rejects a repeated step heading" not steps_in_order "$dup"
+  sed 's/^## Step 5: /## Step 6: /; s/^## Step 6: Push/## Step 5: Push/' "$ROLLOUT" >"$dup"
+  check "${FUNCNAME[0]} rejects swapped step headings" not steps_in_order "$dup"
   for want in omarchy-main omarchy-basement omarchy-legion-laptop omarchy-asus-l203m \
     'knowledge-sync/install.sh' 'knowledge-server/install-server.sh' 'pkexec-queued' \
     'knowledge-semantic/deploy/install.sh' 'work/agent-knowledge-move' '/hooks' '/mcp' \
