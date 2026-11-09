@@ -79,14 +79,25 @@ hook() { # hook BUNDLE STDIN [ENV...] -> runs the hook from $plain; sets code, t
   elapsed=$(((end - start) / 1000000))
 }
 
-no_jq_path() { # no_jq_path -> a PATH dir holding every /usr/bin and /bin command except jq
-  local d="$scratch/nojq" f
+no_jq_path() { # no_jq_path -> a PATH dir holding every command beside the tools the hook needs, except jq
+  local d="$scratch/nojq" f c p dir dirs=()
   if [ ! -d "$d" ]; then
     mkdir -p "$d"
-    for f in /usr/bin/* /bin/*; do
-      [ "${f##*/}" != jq ] || continue
-      [ -e "$d/${f##*/}" ] || [ -L "$d/${f##*/}" ] || ln -s "$f" "$d/${f##*/}"
+    # The directories come from where this machine keeps the tools, not a fixed /usr/bin:/bin.
+    for c in bash git timeout env sed awk grep cat sort head cut tr mktemp date dirname basename; do
+      p="$(command -v "$c" 2>/dev/null)" || continue
+      [ -x "$p" ] || continue
+      dir="$(dirname "$(readlink -f "$p" 2>/dev/null || printf '%s' "$p")")"
+      dirs+=("$(dirname "$p")")
+      [ "$dir" = "$(dirname "$p")" ] || dirs+=("$dir")
     done
+    while IFS= read -r dir; do
+      [ -d "$dir" ] || continue
+      for f in "$dir"/*; do
+        [ "${f##*/}" != jq ] || continue
+        [ -e "$d/${f##*/}" ] || [ -L "$d/${f##*/}" ] || ln -s "$f" "$d/${f##*/}"
+      done
+    done < <(printf '%s\n' "${dirs[@]}" | awk '!seen[$0]++')
   fi
   [ -x "$d/bash" ] && [ ! -e "$d/jq" ] || return 1
   printf '%s\n' "$d"
@@ -158,7 +169,10 @@ build_versions_match() {
   local copy="$scratch/repo-copy" dcode=0
   rm -rf "$copy"
   mkdir -p "$copy"
-  cp -r "$ROOT/VERSION" "$ROOT/plugin" "$ROOT/scripts" "$ROOT/knowledge-sync" "$ROOT/knowledge-server" "$ROOT/knowledge-mcp" "$copy/"
+  cp -r "$ROOT/VERSION" "$ROOT/plugin" "$ROOT/scripts" "$ROOT/knowledge-sync" "$ROOT/knowledge-server" "$copy/"
+  # Only what the build reads from knowledge-mcp: not the whole folder, which holds a .venv.
+  mkdir -p "$copy/knowledge-mcp"
+  cp -r "$ROOT/knowledge-mcp/run.py" "$ROOT/knowledge-mcp/knowledge_mcp" "$copy/knowledge-mcp/"
   "$copy/scripts/build-plugin" >/dev/null 2>&1 || dcode=$?
   check "${FUNCNAME[0]} default build exit 0" test "$dcode" -eq 0
   check "${FUNCNAME[0]} default dir is dist/<version>" test -f "$copy/dist/$version/claude/.claude-plugin/marketplace.json"

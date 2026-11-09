@@ -69,7 +69,10 @@ repo_defaults_to_agents_common() {
   check "${FUNCNAME[0]} not the code checkout" lacks -- "--repo $ROOT " "$unit"
   check "${FUNCNAME[0]} documentation points at the code" \
     grep -Fxq "Documentation=file://$ROOT/knowledge-semantic/README.md" "$unit"
-  check "${FUNCNAME[0]} no placeholder left" lacks '@[A-Z]+@' "$unit"
+  # The virtual environment is built outside the checkout, under the installing user's HOME.
+  check "${FUNCNAME[0]} ExecStart runs the installed venv" \
+    grep -q "^ExecStart=$HOME/.local/share/knowledge-semantic/venv/bin/knowledge-semantic serve " "$unit"
+  check "${FUNCNAME[0]} no placeholder left anywhere" lacks '@[A-Za-z_]+@' "$unit"
 }
 
 no_repo_stops_with_a_message

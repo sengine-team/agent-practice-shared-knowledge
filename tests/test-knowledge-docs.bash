@@ -49,7 +49,16 @@ sync_readme_names_this_repo() {
 }
 
 rollout_lists_steps() {
-  local want
+  local want n=0 line steps=()
+  # The numbered step headings must exist, once each, in order 1..9.
+  while IFS= read -r line; do steps+=("${line#\#\# Step }"); done \
+    < <(grep -E '^## Step [0-9]+: ' "$ROLLOUT")
+  for line in "${steps[@]}"; do
+    n=$((n + 1))
+    [ "${line%%:*}" = "$n" ] || break
+  done
+  check "${FUNCNAME[0]} has 9 step headings" test "${#steps[@]}" -eq 9
+  check "${FUNCNAME[0]} step headings are numbered 1 to 9 in order" test "$n" -eq 9
   for want in omarchy-main omarchy-basement omarchy-legion-laptop omarchy-asus-l203m \
     'knowledge-sync/install.sh' 'knowledge-server/install-server.sh' 'pkexec-queued' \
     'knowledge-semantic/deploy/install.sh' 'work/agent-knowledge-move' '/hooks' '/mcp' \

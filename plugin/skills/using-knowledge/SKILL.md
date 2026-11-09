@@ -62,6 +62,9 @@ A fact has no project tag by default. Most facts are about a machine or a device
 
 - Use `--project .` for a fact about the repo you are in. It tags the main checkout's directory
   name, worktrees included, and exits 2 outside git.
+  A separate clone with its own folder name, such as `omarchy-auth-prompts-c1`, gets that folder's
+  name from `--project .` and from the hook, so pass `--project <main repo name>` when you write
+  from a clone. A worktree is fine.
 - Use `--project NAME` for a fact about another repo, named by its directory, such as
   `--project se-llm`.
 - Leave the tag off for a fact about a whole machine, such as an installed package.

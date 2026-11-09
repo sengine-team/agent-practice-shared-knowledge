@@ -18,9 +18,19 @@ SHFMT := $(shell command -v shfmt || echo uvx --from shfmt-py shfmt)
 
 test: lint-bash test-bash test-semantic test-mcp
 
+# Runs every suite even when one fails, then names the failed ones and exits 1.
 test-bash:
 	set -euo pipefail
-	for t in tests/test-knowledge-*.bash; do echo "== $$t"; bash "$$t"; done
+	failed=()
+	for t in tests/test-knowledge-*.bash; do
+	  echo "== $$t"
+	  if ! bash "$$t"; then failed+=("$$t"); fi
+	done
+	if [ "$${#failed[@]}" -gt 0 ]; then
+	  printf 'FAILED suites:\n'
+	  printf '  %s\n' "$${failed[@]}"
+	  exit 1
+	fi
 
 test-semantic:
 	$(MAKE) -C knowledge-semantic lint typecheck test
