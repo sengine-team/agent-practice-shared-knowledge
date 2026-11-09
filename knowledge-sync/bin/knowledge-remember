@@ -5,8 +5,9 @@
 #                 [--update] [--no-sync] <BODY
 #        knowledge-remember [--repo DIR] propose SLUG --target TARGET [--case PATH]... [--onboarding]
 #                 [--session TEXT] [--no-sync] <SECTIONS
-#        knowledge-remember [--repo DIR] search [--keyword] TERM...
-#        knowledge-remember [--repo DIR] index
+#        knowledge-remember [--repo DIR] search [--keyword] [--project NAME | --all] TERM...
+#        knowledge-remember [--repo DIR] index [--project NAME]
+#        knowledge-remember [--repo DIR] show SLUG
 #
 # fact     writes knowledge/facts/SLUG.md with kind, machine, checked (today), writer and source.
 #          An existing SLUG needs --update, which replaces its body and dates it today.
@@ -18,8 +19,13 @@
 # search   lists facts matching any TERM, best match first, as "SLUG: first body line". It merges
 #          a local full-text index (in the git directory, rebuilt when the checkout moves) with
 #          the semantic service on basement when that answers within 3 s; --keyword skips the
-#          service. Without sqlite3 it lists the facts that contain every TERM.
-# index    lists every fact the same way.
+#          service. Without sqlite3 it lists the facts that contain every TERM. A fact with a
+#          project prints as "SLUG [project]: ...". The project defaults to the main checkout's
+#          directory name for the folder you run it from; --project NAME sets it, --all turns it
+#          off. A project lifts its tagged facts from the best 40 matches to the top, ahead of
+#          the best 20 other matches, so nothing the plain search prints is hidden.
+# index    lists every fact the same way; --project NAME lists only that project's facts.
+# show     prints knowledge/facts/SLUG.md as written; exit 1 if it does not exist.
 #
 # fact and propose commit only their own file under the sync lock, then run knowledge-sync to
 # push, unless --no-sync. The knowledge-sync timer pushes the commit later if that sync fails.
@@ -63,7 +69,7 @@ if [ "${1-}" = --repo ]; then
   repo="$2"
   shift 2
 fi
-[ "$#" -ge 1 ] || die 2 "usage: knowledge-remember fact|propose|search|index (knowledge-remember --help)"
+[ "$#" -ge 1 ] || die 2 "usage: knowledge-remember fact|propose|search|index|show (knowledge-remember --help)"
 cmd="$1"
 shift
 case "$cmd" in
@@ -367,44 +373,64 @@ keyword_search() { # keyword_search TERM... -> "slug: first" lines, best first
     query="${query:+$query OR }\"$term\""
   done
   if db="$(search_index)" &&
-    out="$(sqlite3 "$db" "select first from facts where facts match $(sql_quote "$query") order by bm25(facts, 3.0, 1.0) limit 20" 2>/dev/null)"; then
+    out="$(sqlite3 "$db" "select first from facts where facts match $(sql_quote "$query") order by bm25(facts, 3.0, 1.0) limit 40" 2>/dev/null)"; then
     [ -z "$out" ] || printf '%s\n' "$out"
   else
-    grep_search "$@"
+    grep_search "$@" | head -n 40
   fi
 }
 
-semantic_search() { # semantic_search TERM... -> "slug: first" lines from the semantic service
+semantic_search() { # semantic_search PROJECT TERM... -> "slug: first" lines from the semantic service
+  local project="$1" extra=()
+  shift
+  [ -z "$project" ] || extra=(--data-urlencode "project=$project")
   local url="${KNOWLEDGE_SEMANTIC_URL-http://100.91.221.97:8765}" min="${KNOWLEDGE_SEMANTIC_MIN:-0.45}"
   [ -n "$url" ] || return 1
   command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || return 1
-  curl -fsS -m "${KNOWLEDGE_SEMANTIC_TIMEOUT:-3}" --get --data-urlencode "q=$*" --data k=10 \
+  curl -fsS -m "${KNOWLEDGE_SEMANTIC_TIMEOUT:-3}" --get --data-urlencode "q=$*" "${extra[@]}" --data k=10 \
     "$url/search" 2>/dev/null |
     jq -r --argjson min "$min" '.results[] | select(.score >= $min) | "\(.slug): \(.first)"' 2>/dev/null
 }
 
 # fuse LIST_A LIST_B -> the two ranked "slug: first" lists merged by reciprocal rank (k = 60):
-# a fact near the top of either list, or in both, comes first. At most 20 lines.
+# a fact near the top of either list, or in both, comes first. At most 40 lines.
 fuse() {
   awk -F': ' '
     FNR == 1 { list++ }
     NF { slug = $1; rank[list, slug] = FNR; score[slug] += 1 / (60 + FNR); if (!(slug in line)) line[slug] = $0 }
     END { for (s in score) printf "%.8f\t%s\n", score[s], line[s] }
-  ' "$1" "$2" | sort -t "$(printf '\t')" -k1,1gr -k2,2 | head -n 20 | cut -f2-
+  ' "$1" "$2" | sort -t "$(printf '\t')" -k1,1gr -k2,2 | head -n 40 | cut -f2-
+}
+
+fact_project() { # fact_project FILE -> the fact's project: value
+  fm_value "$1" project
 }
 
 cmd_search() {
-  local keyword_only=0
-  if [ "${1-}" = --keyword ]; then
-    keyword_only=1
-    shift
-  fi
-  [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember search [--keyword] TERM..."
-  local kw sem out
+  local keyword_only=0 project all=0
+  project="$(project_of "$caller_dir")"
+  valid_project "$project" || project=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --keyword) keyword_only=1; shift ;;
+      --all) all=1; shift ;;
+      --project)
+        [ "$#" -ge 2 ] || die 2 "--project needs a name"
+        valid_project "$2" || die 2 "bad project name: $2"
+        project="$2"
+        shift 2
+        ;;
+      *) break ;;
+    esac
+  done
+  [ "$all" -eq 0 ] || project=""
+  [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember search [--keyword] [--project NAME | --all] TERM..."
+  local kw sem out slug line tag
+  local lines=() shown=()
   kw="$(mktemp)"
   sem="$(mktemp)"
   keyword_search "$@" >"$kw"
-  if [ "$keyword_only" -eq 0 ] && semantic_search "$@" >"$sem" && [ -s "$sem" ]; then
+  if [ "$keyword_only" -eq 0 ] && semantic_search "$project" "$@" >"$sem" && [ -s "$sem" ]; then
     out="$(fuse "$kw" "$sem")"
   else
     out="$(cat "$kw")"
@@ -414,14 +440,53 @@ cmd_search() {
     printf 'knowledge-remember: no fact matches\n' >&2
     return 0
   }
-  printf '%s\n' "$out"
+  mapfile -t lines <<<"$out"
+  if [ -z "$project" ]; then
+    shown=("${lines[@]:0:20}")
+  else
+    for line in "${lines[@]}"; do
+      slug="${line%%: *}"
+      [ "$(fact_project "knowledge/facts/$slug.md" 2>/dev/null)" = "$project" ] && shown+=("$line")
+    done
+    for line in "${lines[@]:0:20}"; do
+      slug="${line%%: *}"
+      [ "$(fact_project "knowledge/facts/$slug.md" 2>/dev/null)" = "$project" ] || shown+=("$line")
+    done
+  fi
+  for line in "${shown[@]}"; do
+    slug="${line%%: *}"
+    tag="$(fact_project "knowledge/facts/$slug.md" 2>/dev/null)" || tag=""
+    if [ -n "$tag" ]; then
+      printf '%s [%s]: %s\n' "$slug" "$tag" "${line#*: }"
+    else
+      printf '%s\n' "$line"
+    fi
+  done
 }
 
 cmd_index() {
-  [ "$#" -eq 0 ] || die 2 "usage: knowledge-remember index"
+  local project="" f
+  if [ "${1-}" = --project ]; then
+    [ "$#" -ge 2 ] || die 2 "--project needs a name"
+    valid_project "$2" || die 2 "bad project name: $2"
+    project="$2"
+    shift 2
+  fi
+  [ "$#" -eq 0 ] || die 2 "usage: knowledge-remember index [--project NAME]"
   shopt -s nullglob
-  local files=(knowledge/facts/*.md)
+  local files=()
+  for f in knowledge/facts/*.md; do
+    [ -z "$project" ] || [ "$(fact_project "$f")" = "$project" ] || continue
+    files+=("$f")
+  done
   [ "${#files[@]}" -eq 0 ] || list_facts "${files[@]}"
+}
+
+cmd_show() {
+  [ "$#" -eq 1 ] || die 2 "usage: knowledge-remember show SLUG"
+  valid_slug "$1" || die 2 "slug must be lowercase letters, digits and dashes: $1"
+  [ -f "knowledge/facts/$1.md" ] || die 1 "no fact named $1"
+  cat "knowledge/facts/$1.md"
 }
 
 case "$cmd" in
@@ -429,5 +494,6 @@ case "$cmd" in
   propose) cmd_propose "$@" ;;
   search) cmd_search "$@" ;;
   index) cmd_index "$@" ;;
+  show) cmd_show "$@" ;;
   *) die 2 "unknown command: $cmd" ;;
 esac

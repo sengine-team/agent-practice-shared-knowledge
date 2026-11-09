@@ -397,6 +397,135 @@ update_project_replaces_it() {
   check "${FUNCNAME[0]} server accepts" agent_push
 }
 
+mkf() { # mkf SLUG PROJECT|- TEXT -> a fact, committed, unpushed
+  local args=(--no-sync)
+  [ "$2" = - ] || args+=(--project "$2")
+  "$REMEMBER" --repo "$A" fact "$1" "${args[@]}" <<<"$3" >/dev/null 2>&1
+}
+
+first_slug() { head -n1 <<<"$out" | sed 's/[ :].*//'; }
+
+boost_pair() {
+  mkf widget-alpha - "Widget alpha is the plain one."
+  mkf other-note p "A longer note that mentions widget once among many other words here."
+}
+
+search_boost_first() {
+  boost_pair
+  run search --project p widget
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} tagged first" test "$(head -n1 <<<"$out")" = 'other-note [p]: A longer note that mentions widget once among many other words here.'
+  check "${FUNCNAME[0]} untagged still listed" grep -qx 'widget-alpha: Widget alpha is the plain one.' <<<"$out"
+}
+
+search_all_no_boost() {
+  boost_pair
+  run search --all widget
+  check "${FUNCNAME[0]} order unchanged" test "$(head -n1 <<<"$out")" = 'widget-alpha: Widget alpha is the plain one.'
+  check "${FUNCNAME[0]} tag still shown" grep -q '^other-note \[p\]: ' <<<"$out"
+  mkdir -p "$scratch/plain"
+  run_in "$scratch/plain" search widget
+  check "${FUNCNAME[0]} no project means no boost" test "$(head -n1 <<<"$out")" = 'widget-alpha: Widget alpha is the plain one.'
+}
+
+search_boost_never_hides() {
+  local i n
+  for i in $(seq -w 1 25); do mkf "gizmo-$i" - "Gizmo gizmo number $i."; done
+  mkf tag-one p "Tagged note one with a gizmo among many many other words in it."
+  mkf tag-two p "Tagged note two with a gizmo among many many other words in it."
+  run search --all gizmo
+  check "${FUNCNAME[0]} unboosted prints 20" test "$(wc -l <<<"$out")" -eq 20
+  cp /dev/null "$scratch/all20"
+  printf '%s\n' "$out" >"$scratch/all20"
+  run search --project p gizmo
+  n="$(wc -l <<<"$out")"
+  check "${FUNCNAME[0]} boosted prints 22" test "$n" -eq 22
+  check "${FUNCNAME[0]} tagged first" test "$(head -n2 <<<"$out" | cut -d' ' -f1 | paste -sd,)" = tag-one,tag-two
+  check "${FUNCNAME[0]} every unboosted line still printed" bash -c '! grep -vxFf <(printf "%s\n" "$1") "$2" | grep -q .' _ "$out" "$scratch/all20"
+}
+
+search_default_project_from_cwd() {
+  boost_pair
+  caller_repo
+  git -C "$scratch/demo-proj" worktree add -q -b wtb "$scratch/wt-other"
+  mkf wt-note demo-proj "Widget mentioned in a tagged note, longer, with many other words here too, and then some more words."
+  run_in "$scratch/demo-proj" search widget
+  check "${FUNCNAME[0]} boosted by cwd project" test "$(first_slug)" = wt-note
+  run_in "$scratch/wt-other" search widget
+  check "${FUNCNAME[0]} worktree resolves to main checkout" test "$(first_slug)" = wt-note
+  run_in "$scratch/demo-proj" search --all widget
+  check "${FUNCNAME[0]} --all turns it off" test "$(first_slug)" = widget-alpha
+}
+
+search_bad_project_name() {
+  boost_pair
+  run search --project 'a b' widget
+  check "${FUNCNAME[0]} --project bad exit 2" test "$code" -eq 2
+  mkdir -p "$scratch/bad dir"
+  git init -q -b main "$scratch/bad dir/x y"
+  run_in "$scratch/bad dir/x y" search widget
+  check "${FUNCNAME[0]} bad cwd project: no error" test "$code" -eq 0
+  check "${FUNCNAME[0]} bad cwd project: no boost" test "$(first_slug)" = widget-alpha
+}
+
+search_shows_project_tag() {
+  mkf tagged-one p "Tagged marker text."
+  mkf plain-one - "Plain marker text."
+  run search marker
+  check "${FUNCNAME[0]} tag" grep -qx 'tagged-one \[p\]: Tagged marker text.' <<<"$out"
+  check "${FUNCNAME[0]} no tag" grep -qx 'plain-one: Plain marker text.' <<<"$out"
+}
+
+search_line_with_colon_and_bracket() {
+  mkf odd-one p "Note: see [1]: the thing."
+  run search --project p thing
+  check "${FUNCNAME[0]} line intact" test "$out" = 'odd-one [p]: Note: see [1]: the thing.'
+}
+
+semantic_gets_project_param() {
+  boost_pair
+  local bin="$scratch/fakecurl2"
+  mkdir -p "$bin"
+  cat >"$bin/curl" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE_CURL_LOG"
+printf '{"results":[]}\n'
+FAKE
+  chmod +x "$bin/curl"
+  export FAKE_CURL_LOG="$scratch/curl2.log"
+  : >"$FAKE_CURL_LOG"
+  PATH="$bin:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 "$REMEMBER" --repo "$A" search --project p widget >/dev/null 2>&1
+  check "${FUNCNAME[0]} project sent" grep -q -- '--data-urlencode project=p' "$FAKE_CURL_LOG"
+  : >"$FAKE_CURL_LOG"
+  PATH="$bin:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 "$REMEMBER" --repo "$A" search --all widget >/dev/null 2>&1
+  check "${FUNCNAME[0]} no project with --all" bash -c '! grep -q project= "$1"' _ "$FAKE_CURL_LOG"
+}
+
+index_project_filter() {
+  mkf in-p p "In project."
+  mkf not-p - "Not in project."
+  run index --project p
+  check "${FUNCNAME[0]} only that project" test "$out" = 'in-p: In project.'
+  run index
+  check "${FUNCNAME[0]} no filter lists all" test "$(wc -l <<<"$out")" -eq 3
+  run index --project 'a b'
+  check "${FUNCNAME[0]} bad project exit 2" test "$code" -eq 2
+}
+
+show_prints_file() {
+  mkf shown p "Shown text."
+  run show shown
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} verbatim" test "$out" = "$(cat "$A/knowledge/facts/shown.md")"
+  run show 'Bad/Slug'
+  check "${FUNCNAME[0]} bad slug exit 2" test "$code" -eq 2
+}
+
+show_missing_exits_1() {
+  run show no-such-fact
+  check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
+}
+
 for test_fn in \
   fact_new_is_written_committed_and_accepted fact_existing_needs_update \
   fact_update_replaces_and_redates fact_update_of_missing_refused \
@@ -407,7 +536,10 @@ for test_fn in \
   fact_no_flag_has_no_project fact_project_name fact_project_with_source_orders_keys fact_project_dot \
   fact_project_dot_in_worktree fact_project_dot_outside_git fact_project_bad_name \
   fact_project_and_no_project update_keeps_project update_no_project_drops_it \
-  update_project_replaces_it; do
+  update_project_replaces_it search_boost_first search_all_no_boost search_boost_never_hides \
+  search_default_project_from_cwd search_bad_project_name search_shows_project_tag \
+  search_line_with_colon_and_bracket semantic_gets_project_param index_project_filter \
+  show_prints_file show_missing_exits_1; do
   t "$test_fn"
 done
 
