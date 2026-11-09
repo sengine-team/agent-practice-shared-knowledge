@@ -22,9 +22,9 @@
 #          service. Without sqlite3 it lists the facts that contain every TERM. A fact with a
 #          project prints as "SLUG [project]: ...". The project defaults to the main checkout's
 #          directory name for the folder you run it from; --project NAME sets it, --all turns it
-#          off. A project lifts its tagged facts from the best 40 matches to the top, ahead of
+#          off; --project with --all exits 2. A project lifts its tagged facts from the best 40 matches to the top, ahead of
 #          the best 20 other matches, so nothing the plain search prints is hidden.
-# index    lists every fact the same way; --project NAME lists only that project's facts.
+# index    lists every fact the same way, tagged too; --project NAME lists only that project's facts.
 # show     prints knowledge/facts/SLUG.md as written; exit 1 if it does not exist.
 #
 # fact and propose commit only their own file under the sync lock, then run knowledge-sync to
@@ -376,7 +376,9 @@ keyword_search() { # keyword_search TERM... -> "slug: first" lines, best first
     out="$(sqlite3 "$db" "select first from facts where facts match $(sql_quote "$query") order by bm25(facts, 3.0, 1.0) limit 40" 2>/dev/null)"; then
     [ -z "$out" ] || printf '%s\n' "$out"
   else
-    grep_search "$@" | head -n 40
+    local found=()
+    mapfile -t found < <(grep_search "$@")
+    [ "${#found[@]}" -eq 0 ] || printf '%s\n' "${found[@]:0:40}"
   fi
 }
 
@@ -402,12 +404,22 @@ fuse() {
   ' "$1" "$2" | sort -t "$(printf '\t')" -k1,1gr -k2,2 | head -n 40 | cut -f2-
 }
 
+print_tagged() { # print_tagged "slug: first" -> the line, with " [project]" after the slug when tagged
+  local slug="${1%%: *}" tag
+  tag="$(fact_project "knowledge/facts/$slug.md" 2>/dev/null)" || tag=""
+  if [ -n "$tag" ]; then
+    printf '%s [%s]: %s\n' "$slug" "$tag" "${1#*: }"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
 fact_project() { # fact_project FILE -> the fact's project: value
   fm_value "$1" project
 }
 
 cmd_search() {
-  local keyword_only=0 project all=0
+  local keyword_only=0 project all=0 given=0
   project="$(project_of "$caller_dir")"
   valid_project "$project" || project=""
   while [ "$#" -gt 0 ]; do
@@ -418,17 +430,20 @@ cmd_search() {
         [ "$#" -ge 2 ] || die 2 "--project needs a name"
         valid_project "$2" || die 2 "bad project name: $2"
         project="$2"
+        given=1
         shift 2
         ;;
       *) break ;;
     esac
   done
+  [ "$all" -eq 0 ] || [ "$given" -eq 0 ] || die 2 "--project and --all cannot be used together"
   [ "$all" -eq 0 ] || project=""
   [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember search [--keyword] [--project NAME | --all] TERM..."
-  local kw sem out slug line tag
+  local kw sem out slug line
   local lines=() shown=()
   kw="$(mktemp)"
   sem="$(mktemp)"
+  trap 'rm -f "$kw" "$sem"' EXIT
   keyword_search "$@" >"$kw"
   if [ "$keyword_only" -eq 0 ] && semantic_search "$project" "$@" >"$sem" && [ -s "$sem" ]; then
     out="$(fuse "$kw" "$sem")"
@@ -436,6 +451,7 @@ cmd_search() {
     out="$(cat "$kw")"
   fi
   rm -f "$kw" "$sem"
+  trap - EXIT
   [ -n "$out" ] || {
     printf 'knowledge-remember: no fact matches\n' >&2
     return 0
@@ -454,18 +470,12 @@ cmd_search() {
     done
   fi
   for line in "${shown[@]}"; do
-    slug="${line%%: *}"
-    tag="$(fact_project "knowledge/facts/$slug.md" 2>/dev/null)" || tag=""
-    if [ -n "$tag" ]; then
-      printf '%s [%s]: %s\n' "$slug" "$tag" "${line#*: }"
-    else
-      printf '%s\n' "$line"
-    fi
+    print_tagged "$line"
   done
 }
 
 cmd_index() {
-  local project="" f
+  local project="" f line
   if [ "${1-}" = --project ]; then
     [ "$#" -ge 2 ] || die 2 "--project needs a name"
     valid_project "$2" || die 2 "bad project name: $2"
@@ -479,7 +489,7 @@ cmd_index() {
     [ -z "$project" ] || [ "$(fact_project "$f")" = "$project" ] || continue
     files+=("$f")
   done
-  [ "${#files[@]}" -eq 0 ] || list_facts "${files[@]}"
+  [ "${#files[@]}" -eq 0 ] || list_facts "${files[@]}" | while IFS= read -r line; do print_tagged "$line"; done
 }
 
 cmd_show() {

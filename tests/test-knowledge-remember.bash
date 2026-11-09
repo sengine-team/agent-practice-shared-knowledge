@@ -505,11 +505,33 @@ index_project_filter() {
   mkf in-p p "In project."
   mkf not-p - "Not in project."
   run index --project p
-  check "${FUNCNAME[0]} only that project" test "$out" = 'in-p: In project.'
+  check "${FUNCNAME[0]} only that project" test "$out" = 'in-p [p]: In project.'
   run index
   check "${FUNCNAME[0]} no filter lists all" test "$(wc -l <<<"$out")" -eq 3
+  check "${FUNCNAME[0]} no filter tags tagged facts" grep -qx 'in-p \[p\]: In project.' <<<"$out"
+  check "${FUNCNAME[0]} no filter leaves untagged alone" grep -qx 'not-p: Not in project.' <<<"$out"
   run index --project 'a b'
   check "${FUNCNAME[0]} bad project exit 2" test "$code" -eq 2
+}
+
+search_grep_fallback_many_matches() {
+  local i
+  for i in $(seq -w 1 45); do mkf "bulk-$i" - "Bulk fact $i."; done
+  mkdir -p "$scratch/nosql2"
+  printf '#!/bin/sh\nexit 1\n' >"$scratch/nosql2/sqlite3"
+  chmod +x "$scratch/nosql2/sqlite3"
+  code=0
+  out="$(PATH="$scratch/nosql2:$PATH" "$REMEMBER" --repo "$A" search --all bulk 2>/dev/null)" || code=$?
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} prints 20" test "$(wc -l <<<"$out")" -eq 20
+}
+
+search_project_and_all_refused() {
+  run search --project p --all widget
+  check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
+  check "${FUNCNAME[0]} says why" grep -q 'cannot be used together' "$scratch/err"
+  run search --all --project p widget
+  check "${FUNCNAME[0]} reversed exit 2" test "$code" -eq 2
 }
 
 show_prints_file() {
@@ -539,7 +561,7 @@ for test_fn in \
   update_project_replaces_it search_boost_first search_all_no_boost search_boost_never_hides \
   search_default_project_from_cwd search_bad_project_name search_shows_project_tag \
   search_line_with_colon_and_bracket semantic_gets_project_param index_project_filter \
-  show_prints_file show_missing_exits_1; do
+  search_grep_fallback_many_matches search_project_and_all_refused show_prints_file show_missing_exits_1; do
   t "$test_fn"
 done
 
