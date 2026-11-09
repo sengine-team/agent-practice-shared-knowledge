@@ -33,3 +33,18 @@ def test_read_facts_sorted(repo: Path) -> None:
 
 def test_read_facts_missing_dir(tmp_path: Path) -> None:
     assert read_facts(tmp_path) == []
+
+
+def test_parse_fact_project() -> None:
+    raw = b"---\nkind: fact\nproject: agent-knowledge\n---\nBody.\n"
+    fact = parse_fact("s", raw)
+    assert fact.project == "agent-knowledge"
+    assert "agent-knowledge" not in fact.text
+    assert "project" not in fact.body
+
+
+def test_parse_fact_no_project() -> None:
+    assert parse_fact("s", b"---\nkind: fact\n---\nBody.\n").project is None
+    assert parse_fact("s", b"project: x\n").project is None  # no frontmatter
+    assert parse_fact("s", b"---\nkind: fact\n---\nproject: x\n").project is None
+    assert parse_fact("s", b"---\nproject: bad name!\n---\nB\n").project is None

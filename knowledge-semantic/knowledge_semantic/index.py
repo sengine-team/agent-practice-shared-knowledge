@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS facts (
     slug TEXT PRIMARY KEY,
     sha TEXT NOT NULL,
     first TEXT NOT NULL,
+    project TEXT,
     dim INTEGER NOT NULL,
     vector BLOB NOT NULL
 );
@@ -56,6 +57,7 @@ class SearchResult:
     slug: str
     first: str
     score: float
+    project: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +86,7 @@ class _Snapshot:
     model: str | None
     slugs: list[str]
     firsts: list[str]
+    projects: list[str | None]
     matrix: NDArray[np.float32]
 
 
@@ -117,6 +120,24 @@ class Index:
         with closing(self._connect()) as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
+            self._add_project_column(conn)
+
+    @staticmethod
+    def _add_project_column(conn: sqlite3.Connection) -> None:
+        """Upgrade a database from before `project`: add the column, force a refresh."""
+        columns: list[tuple[int, str]] = [
+            (row[0], row[1]) for row in conn.execute("PRAGMA table_info(facts)")
+        ]
+        if any(name == "project" for _, name in columns):
+            return
+        Index._write(
+            conn,
+            [
+                ("ALTER TABLE facts ADD COLUMN project TEXT", ()),
+                # Without a stored commit the next check refreshes, which fills project.
+                ("DELETE FROM meta WHERE key = 'commit'", ()),
+            ],
+        )
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.path, timeout=30, isolation_level=None)
@@ -151,13 +172,15 @@ class Index:
         commit = head_commit(repo)
         facts = read_facts(repo)
         with closing(self._connect()) as conn:
-            stored_rows: list[tuple[str, str]] = conn.execute(
-                "SELECT slug, sha FROM facts"
+            stored_rows: list[tuple[str, str, str | None]] = conn.execute(
+                "SELECT slug, sha, project FROM facts"
             ).fetchall()
-            stored = dict(stored_rows)
+            stored = {slug: sha for slug, sha, _ in stored_rows}
+            stored_projects = {slug: project for slug, _, project in stored_rows}
             same_model = self._meta_all(conn).get("model") == embedder.model_name
 
             todo: list[Fact] = []
+            retag: list[Fact] = []
             added = updated = unchanged = 0
             for fact in facts:
                 if fact.slug not in stored:
@@ -168,6 +191,8 @@ class Index:
                     todo.append(fact)
                 else:
                     unchanged += 1
+                    if stored_projects[fact.slug] != fact.project:
+                        retag.append(fact)
             current = {f.slug for f in facts}
             gone = [s for s in stored if s not in current]
             removed = len(gone)
@@ -187,6 +212,7 @@ class Index:
                     ],
                 )
                 gone = []
+                retag = []
 
             for start in range(0, len(todo), CHUNK_SIZE):
                 chunk = todo[start : start + CHUNK_SIZE]
@@ -199,11 +225,12 @@ class Index:
                     conn,
                     [
                         (
-                            "INSERT OR REPLACE INTO facts (slug, sha, first, dim, vector) VALUES (?, ?, ?, ?, ?)",
+                            "INSERT OR REPLACE INTO facts (slug, sha, first, project, dim, vector) VALUES (?, ?, ?, ?, ?, ?)",
                             (
                                 f.slug,
                                 f.sha,
                                 f.first,
+                                f.project,
                                 dim,
                                 vectors[i].astype(np.float32).tobytes(),
                             ),
@@ -217,6 +244,13 @@ class Index:
                 conn,
                 [
                     *[("DELETE FROM facts WHERE slug = ?", (s,)) for s in gone],
+                    *[
+                        (
+                            "UPDATE facts SET project = ? WHERE slug = ?",
+                            (f.project, f.slug),
+                        )
+                        for f in retag
+                    ],
                     (
                         "INSERT OR REPLACE INTO meta (key, value) VALUES ('commit', ?)",
                         (commit,),
@@ -255,25 +289,38 @@ class Index:
                     cached = self._cache
                 if cached is not None and cached.key == key:
                     return cached
-                rows: list[tuple[str, str, bytes]] = conn.execute(
-                    "SELECT slug, first, vector FROM facts ORDER BY slug"
+                rows: list[tuple[str, str, str | None, bytes]] = conn.execute(
+                    "SELECT slug, first, project, vector FROM facts ORDER BY slug"
                 ).fetchall()
             finally:
                 conn.execute("COMMIT")
         matrix: NDArray[np.float32] = (
-            np.stack([np.frombuffer(r[2], dtype=np.float32) for r in rows])
+            np.stack([np.frombuffer(r[3], dtype=np.float32) for r in rows])
             if rows
             else np.zeros((0, 0), dtype=np.float32)
         )
         snap = _Snapshot(
-            key, key[0], key[1], [r[0] for r in rows], [r[1] for r in rows], matrix
+            key,
+            key[0],
+            key[1],
+            [r[0] for r in rows],
+            [r[1] for r in rows],
+            [r[2] for r in rows],
+            matrix,
         )
         with self._cache_lock:
             self._cache = snap
             self.matrix_loads += 1
         return snap
 
-    def search(self, query: str, k: int, embedder: Embedder) -> SearchResponse:
+    def search(
+        self, query: str, k: int, embedder: Embedder, *, project: str | None = None
+    ) -> SearchResponse:
+        """Top k by similarity; with a project, its facts from the top 2k come first.
+
+        The first k results are never hidden: the project's facts lead, then the
+        remaining first-k results follow in rank order.
+        """
         snap = self._snapshot()
         if snap.model is not None and snap.model != embedder.model_name:
             msg = "index was built with a different model"
@@ -285,9 +332,20 @@ class Index:
             msg = "query dimension does not match the index; refresh required"
             raise IndexNotReadyError(msg)
         scores = snap.matrix @ query_vec
-        order = np.argsort(-scores, kind="stable")[:k]
+        ranked = [int(i) for i in np.argsort(-scores, kind="stable")[: 2 * k]]
+        if project is None:
+            chosen = ranked[:k]
+        else:
+            chosen = [j for j in ranked if snap.projects[j] == project] + [
+                j for j in ranked[:k] if snap.projects[j] != project
+            ]
         results = [
-            SearchResult(snap.slugs[j], snap.firsts[j], round(float(scores[j]), 4))
-            for j in (int(i) for i in order)
+            SearchResult(
+                snap.slugs[j],
+                snap.firsts[j],
+                round(float(scores[j]), 4),
+                snap.projects[j],
+            )
+            for j in chosen
         ]
         return SearchResponse(snap.commit, results)

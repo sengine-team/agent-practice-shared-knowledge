@@ -35,10 +35,19 @@ curl -s --get --data-urlencode 'q=graphics card memory' --data k=5 http://100.91
 curl -s http://100.91.221.97:8765/health
 ```
 
-`/search` takes `q`, 1 to 500 characters, and `k`, 1 to 50 with a default of 10;
-`knowledge-remember` sends `k=10`. It returns JSON with the indexed `commit`, the `model` and a
-`results` list of `slug`, `first` (the fact's first line) and `score` (cosine similarity, best
-first).
+`/search` takes `q`, 1 to 500 characters, `k`, 1 to 50 with a default of 10, and an optional
+`project`. `knowledge-remember` sends `k=10`, and `project=NAME` (URL-encoded) when it knows the
+project. It returns JSON with the indexed `commit`, the `model` and a `results` list of `slug`,
+`first` (the fact's first line), `score` (cosine similarity, best first) and `project` (the
+fact's `project:` value, or `null` when it has none).
+
+`project` is a repo directory name: `[A-Za-z0-9_][A-Za-z0-9._-]{0,99}`. Anything else gets
+HTTP 400. A project only reorders results; it never hides any. The service ranks all facts by
+similarity, then takes the top 2k. Without `project`, it returns the first k. With `project`, it
+returns every fact of that project from the top 2k, in rank order, followed by the other facts
+from the first k, in rank order. So the result has at most 2k entries and always contains the
+first k that a search without `project` returns. The project is not part of the embedded text, so
+adding it never changes a fact's vector.
 
 `/health` returns `ok`, `commit`, `facts` (the number indexed) and `model`.
 
@@ -112,8 +121,8 @@ ssh omarchy-basement 'systemctl --user status knowledge-semantic; journalctl --u
 - **HTTP 503 `index not ready`.** The index was built with another model. This lasts only until
   the rebuild has cleared the old vectors. After that, `facts` climbs and searches return partial
   results. A 503 that persists means the refresh failed, so check the journal.
-- **HTTP 400.** `q` is empty, only whitespace or longer than 500 characters, or `k` is not a whole
-  number from 1 to 50.
+- **HTTP 400.** `q` is empty, only whitespace or longer than 500 characters, `k` is not a whole
+  number from 1 to 50, or `project` is not a valid project name.
 - **The service is killed and restarted.** It reached the unit's 6 GB `MemoryMax`. Check
   `journalctl` for the kill.
 - **Searches show only keyword results.** Any of these causes it: basement did not answer within

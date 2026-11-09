@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -10,6 +11,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 FACTS_SUBDIR = "knowledge/facts"
+PROJECT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
+_PROJECT_KEY = "project: "
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,6 +21,7 @@ class Fact:
     body: str
     first: str
     sha: str
+    project: str | None = None
 
     @property
     def text(self) -> str:
@@ -25,13 +29,24 @@ class Fact:
         return self.slug.replace("-", " ") + "\n" + self.body
 
 
+def _frontmatter_project(lines: list[str]) -> str | None:
+    """The first `project: NAME` line, or None when absent or not a valid name."""
+    for line in lines:
+        if line.startswith(_PROJECT_KEY):
+            value = line[len(_PROJECT_KEY) :].strip()
+            return value if PROJECT_RE.fullmatch(value) else None
+    return None
+
+
 def parse_fact(slug: str, raw: bytes) -> Fact:
     lines = raw.decode("utf-8", errors="replace").splitlines()
     body_lines = lines
+    project: str | None = None
     if lines and lines[0].strip() == "---":
         for i in range(1, len(lines)):
             if lines[i].strip() == "---":
                 body_lines = lines[i + 1 :]
+                project = _frontmatter_project(lines[1:i])
                 break
     first = next((ln.strip() for ln in body_lines if ln.strip()), "")
     return Fact(
@@ -39,6 +54,7 @@ def parse_fact(slug: str, raw: bytes) -> Fact:
         body="\n".join(body_lines).strip("\n"),
         first=first,
         sha=hashlib.sha256(raw).hexdigest(),
+        project=project,
     )
 
 

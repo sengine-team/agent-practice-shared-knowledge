@@ -239,3 +239,53 @@ def test_search_503_when_slots_exhausted(running: Running) -> None:
         for _ in range(held):
             slots.release()
     assert running.get("/search?q=gpu")[0] == 200
+
+
+def test_search_result_has_project(running: Running, repo: Path) -> None:
+    write_fact(repo, "tagged", "Tagged gpu fact.", project="proj-a")
+    commit_all(repo)
+    running.service.refresh_now()
+    _, body = running.get("/search?q=tagged+gpu+fact&k=10&project=proj-a")
+    results = body["results"]
+    assert is_obj_list(results)
+    first = results[0]
+    assert is_obj_dict(first)
+    assert first["slug"] == "tagged"
+    assert first["project"] == "proj-a"
+    other = next(r for r in results if is_obj_dict(r) and r["slug"] == "gpu-vram")
+    assert is_obj_dict(other)
+    assert other["project"] is None
+
+
+def test_search_project_boost_never_hides(running: Running, repo: Path) -> None:
+    write_fact(repo, "zzz-mine", "zebra giraffe lemur", project="mine")
+    commit_all(repo)
+    running.service.refresh_now()
+    _, plain = running.get("/search?q=gpu+vram&k=2")
+    _, boosted = running.get("/search?q=gpu+vram&k=2&project=mine")
+
+    def slugs(body: dict[str, object]) -> list[str]:
+        results = body["results"]
+        assert is_obj_list(results)
+        out: list[str] = []
+        for r in results:
+            assert is_obj_dict(r)
+            slug = r["slug"]
+            assert isinstance(slug, str)
+            out.append(slug)
+        return out
+
+    assert set(slugs(plain)) <= set(slugs(boosted))
+
+
+@pytest.mark.parametrize(
+    "project", ["bad%20name", "a%2Fb", "-lead", "", "x" * 101, "..%2F..", "a%00b"]
+)
+def test_search_bad_project_400(running: Running, project: str) -> None:
+    status, body = running.get(f"/search?q=gpu&project={project}")
+    assert status == 400
+    assert "project" in str(body["error"])
+
+
+def test_search_underscore_project_ok(running: Running) -> None:
+    assert running.get("/search?q=gpu&project=_dc-foo")[0] == 200

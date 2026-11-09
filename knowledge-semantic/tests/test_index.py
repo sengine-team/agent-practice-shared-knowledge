@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
 from typing import TYPE_CHECKING
 
 import pytest
@@ -166,3 +168,92 @@ def test_search_with_other_model_is_not_ready(repo: Path, tmp_path: Path) -> Non
     index.refresh(repo, FakeEmbedder("a"))
     with pytest.raises(IndexNotReadyError):
         index.search("gpu", 1, FakeEmbedder("b"))
+
+
+def test_search_result_has_project(repo: Path, tmp_path: Path) -> None:
+    write_fact(repo, "tagged", "The GPU tagged fact.", project="proj-a")
+    commit_all(repo)
+    index = Index(tmp_path / "i.sqlite")
+    embedder = FakeEmbedder()
+    index.refresh(repo, embedder)
+    by_slug = {r.slug: r.project for r in index.search("gpu", 10, embedder).results}
+    assert by_slug["tagged"] == "proj-a"
+    assert by_slug["gpu-vram"] is None
+
+
+def _slugs(
+    index: Index, embedder: FakeEmbedder, k: int, project: str | None
+) -> list[str]:
+    return [r.slug for r in index.search("gpu", k, embedder, project=project).results]
+
+
+def test_search_project_boost_never_hides(repo: Path, tmp_path: Path) -> None:
+    # Lexical overlap with the query "gpu" ranks the gpu-* facts first.
+    for i in range(3):
+        write_fact(repo, f"gpu-note-{i}", "gpu gpu gpu", project="other")
+    write_fact(repo, "far-mine", "zebra giraffe", project="mine")
+    write_fact(repo, "near-mine", "gpu", project="mine")
+    commit_all(repo)
+    index = Index(tmp_path / "i.sqlite")
+    embedder = FakeEmbedder()
+    index.refresh(repo, embedder)
+
+    plain = _slugs(index, embedder, 3, None)
+    assert len(plain) == 3
+    ranked = _slugs(index, embedder, 100, None)
+    assert ranked.index("far-mine") >= 3  # outside the first k
+
+    boosted = _slugs(index, embedder, 3, "mine")
+    top_2k = ranked[:6]
+    expected_mine = [s for s in top_2k if s in {"near-mine", "far-mine"}]
+    assert boosted[: len(expected_mine)] == expected_mine
+    # Every plain result is still present, in rank order, after the project's.
+    rest = [s for s in boosted if s not in expected_mine]
+    assert rest == [s for s in plain if s not in expected_mine]
+    assert set(plain) <= set(boosted)
+    # A project with no facts changes nothing.
+    assert _slugs(index, embedder, 3, "nobody") == plain
+
+
+def test_boost_pulls_from_second_k_only(repo: Path, tmp_path: Path) -> None:
+    for i in range(6):
+        write_fact(repo, f"gpu-bulk-{i}", "gpu " * (6 - i), project="other")
+    write_fact(repo, "zzz-mine", "zebra giraffe lemur", project="mine")
+    commit_all(repo)
+    index = Index(tmp_path / "i.sqlite")
+    embedder = FakeEmbedder()
+    index.refresh(repo, embedder)
+    ranked = _slugs(index, embedder, 100, None)
+    pos = ranked.index("zzz-mine")
+    k = 2
+    boosted = _slugs(index, embedder, k, "mine")
+    if pos < 2 * k:
+        assert boosted[0] == "zzz-mine"
+    else:
+        assert "zzz-mine" not in boosted
+
+
+def test_old_db_gets_project_column(repo: Path, tmp_path: Path) -> None:
+    write_fact(repo, "tagged", "Tagged fact.", project="proj-a")
+    commit_all(repo)
+    path = tmp_path / "i.sqlite"
+    index = Index(path)
+    embedder = FakeEmbedder()
+    index.refresh(repo, embedder)
+    head = index.commit()
+    # Rebuild the table the way an old release had it: no project column.
+    with closing(sqlite3.connect(path, isolation_level=None)) as conn:
+        conn.execute("ALTER TABLE facts DROP COLUMN project")
+    embedder.texts_embedded.clear()
+
+    reopened = Index(path)
+    assert reopened.commit() is None  # forces the next refresh to run
+    counts = reopened.refresh(repo, embedder)
+    assert counts == RefreshCounts(added=0, updated=0, removed=0, unchanged=4)
+    assert embedder.texts_embedded == []  # nothing re-embedded
+    assert reopened.commit() == head
+    by_slug = {
+        r.slug: r.project for r in reopened.search("tagged", 10, embedder).results
+    }
+    assert by_slug["tagged"] == "proj-a"
+    assert by_slug["gpu-vram"] is None
