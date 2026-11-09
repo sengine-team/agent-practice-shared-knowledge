@@ -1,0 +1,271 @@
+#!/usr/bin/env bash
+# Sync this machine's checkout with the knowledge repo on the home server.
+#
+# Usage: knowledge-sync [--repo DIR]
+# Exit codes: 0 in sync, or skipped because another sync or review holds the lock;
+#             1 recovered from a conflict (alert raised); 2 could not run, nothing lost.
+#             Every third exit 2 in a row raises a "sync stuck" alert.
+# Environment: KNOWLEDGE_REPO (default ~/.agents/common), KNOWLEDGE_HOSTNAME (default: git config knowledge.host, else $(hostname)),
+# KNOWLEDGE_ALERT_HOST (default omarchy-main: the host that alerts about inbox proposals),
+# KNOWLEDGE_NET_TIMEOUT (seconds each fetch or push may take, default 120),
+# KNOWLEDGE_SYNC_LOCKED=1 (set by knowledge-review, which already holds the lock).
+# Lock: $(git rev-parse --git-dir)/knowledge.lock, shared with knowledge-review.
+set -euo pipefail
+
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+find_lib() { # find_lib NAME -> prints path of the first existing candidate
+  local c
+  for c in "$here/../../knowledge-server/lib/$1" "$here/../lib/$1" "$here/$1"; do
+    if [ -f "$c" ]; then
+      printf '%s\n' "$c"
+      return 0
+    fi
+  done
+  printf 'knowledge-sync: cannot find %s\n' "$1" >&2
+  return 1
+}
+# shellcheck source=/dev/null
+. "$(find_lib agent-paths.sh)"
+# shellcheck source=/dev/null
+. "$(find_lib alert.sh)"
+# shellcheck source=/dev/null
+. "$(find_lib fact-check.sh)"
+
+# net COMMAND...: run a fetch or push with a time limit, so a hung server cannot hold the timer
+# (or the review that called it). A timeout exits 124, which callers treat as offline.
+net() {
+  local limit="${KNOWLEDGE_NET_TIMEOUT:-120}"
+  [[ "$limit" =~ ^[1-9][0-9]*$ ]] || limit=120
+  timeout -k 5 "$limit" "$@"
+}
+
+fail_count_file=""
+die() { # die MESSAGE: could not run, nothing lost
+  printf 'knowledge-sync: %s\n' "$*" >&2
+  count_failure "$*"
+  exit 2
+}
+
+# count_failure REASON: count consecutive exit-2 runs; alert on the 3rd and every 3rd after.
+count_failure() {
+  [ -n "$fail_count_file" ] || return 0
+  local n
+  n="$(cat "$fail_count_file" 2>/dev/null || true)"
+  [[ "$n" =~ ^[0-9]+$ ]] || n=0
+  n=$((n + 1))
+  printf '%s\n' "$n" >"$fail_count_file" 2>/dev/null || true
+  if [ $((n % 3)) -eq 0 ]; then
+    knowledge_alert knowledge:sync-stuck "Knowledge sync stuck on $host" "$1"
+  fi
+}
+
+repo="${KNOWLEDGE_REPO:-$HOME/.agents/common}"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --repo)
+      [ "$#" -ge 2 ] || die "--repo needs a directory"
+      repo="$2"
+      shift 2
+      ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+
+max_attempts=3
+
+cd "$repo" || die "cannot enter $repo"
+git_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || die "$repo is not a git repository"
+# The install records the host in the repo config, because the timer and the SessionStart hook do
+# not pass KNOWLEDGE_HOSTNAME, and hostname(1) need not match the host's key name.
+host="${KNOWLEDGE_HOSTNAME:-$(git config --get knowledge.host || hostname)}"
+
+# One sync or review at a time. A run that finds the lock taken skips quietly: the other run is
+# doing the same work. knowledge-review holds the lock itself and sets KNOWLEDGE_SYNC_LOCKED=1.
+if [ "${KNOWLEDGE_SYNC_LOCKED:-0}" != 1 ]; then
+  exec 9>>"$git_dir/knowledge.lock"
+  if ! flock -n 9; then
+    printf 'knowledge-sync: another knowledge-sync or knowledge-review is running in %s; skipping\n' "$repo" >&2
+    exit 0
+  fi
+fi
+fail_count_file="$git_dir/knowledge-sync.fail-count"
+
+# tree_clean -> 0 if nothing local could be lost: no tracked changes, no untracked files under
+# knowledge/ or agents/.
+tree_clean() {
+  [ -z "$(git status --porcelain --untracked-files=no)" ] &&
+    [ -z "$(git status --porcelain --untracked-files=all -- knowledge agents)" ]
+}
+
+[ "$(git symbolic-ref --short -q HEAD || true)" = main ] || die "$repo is not on branch main"
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  die "uncommitted changes in $repo; not syncing"
+fi
+if [ -n "$(git status --porcelain --untracked-files=all -- knowledge agents)" ]; then
+  die "untracked files under knowledge/ or agents/ in $repo; not syncing"
+fi
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+start_head="$(git rev-parse HEAD)"
+recovered=0
+alerts=0
+conflict_n=0
+conflict_branch=
+
+# run_installer: reassemble ~/.agents/AGENTS.md when a part of it changed: the shared rules, this
+# machine's file or an approved decision.
+run_installer() {
+  local changed
+  changed="$(git diff --name-only "$start_head" HEAD -- agents/AGENTS.md "agents/machines/$host.md" \
+    knowledge/decisions/ 2>/dev/null || true)"
+  [ -n "$changed" ] || return 0
+  if command -v install-agent-instructions >/dev/null 2>&1; then
+    KNOWLEDGE_REPO="$repo" KNOWLEDGE_UNATTENDED=1 install-agent-instructions ||
+      printf 'knowledge-sync: install-agent-instructions failed\n' >&2
+  fi
+  return 0
+}
+
+# alert_proposals: on KNOWLEDGE_ALERT_HOST only, tell the owner how many proposals wait in the inbox.
+alert_proposals() {
+  [ "$host" = "${KNOWLEDGE_ALERT_HOST:-omarchy-main}" ] || return 0
+  local n
+  n="$(git ls-tree --name-only HEAD knowledge/inbox/ 2>/dev/null | grep -c '\.md$' || true)"
+  [ "${n:-0}" -gt 0 ] || return 0
+  knowledge_alert "knowledge:proposals" "Agent rule proposals waiting" \
+    "$n proposal(s) in knowledge/inbox — run knowledge-review list"
+}
+
+finish() { # finish CODE
+  printf '0\n' >"$fail_count_file" 2>/dev/null || true
+  alert_proposals
+  run_installer
+  exit "$1"
+}
+
+# push_conflict_branch -> sets $conflict_branch; returns 1 if the push failed.
+# Not called in a subshell, so the counter persists across recoveries.
+push_conflict_branch() {
+  conflict_n=$((conflict_n + 1))
+  conflict_branch="conflict/$host/$(date +%Y%m%d-%H%M%S)"
+  [ "$conflict_n" -eq 1 ] || conflict_branch="$conflict_branch-$conflict_n"
+  net git push -q origin "HEAD:refs/heads/$conflict_branch" >/dev/null 2>&1
+}
+
+raise() { # raise TITLE BODY
+  alerts=$((alerts + 1))
+  knowledge_alert "knowledge-sync-conflict-$host" "$1" "$2"
+}
+
+# commit_fact_ok COMMIT PATH -> 0 unless PATH is a fact file that fails fact_check (as the hook does).
+commit_fact_ok() {
+  case "$2" in
+    knowledge/facts/*.md)
+      git show "$1:$2" >"$tmp/fact" 2>/dev/null || return 0
+      fact_check "$tmp/fact" >/dev/null
+      ;;
+  esac
+}
+
+# commit_allowed COMMIT -> 0 if the hook would accept COMMIT from an agent: the same
+# agent_commit_violation check (paths, regular files only, -M rename detection), every fact it
+# writes passes fact_check, and it changes something.
+commit_allowed() {
+  local c="$1" header status p any=0
+  agent_commit_violation "$c" >/dev/null || return 1
+  while IFS= read -r -d '' header; do
+    any=1
+    status="${header##* }"
+    IFS= read -r -d '' p
+    [ "${status:0:1}" = D ] || commit_fact_ok "$c" "$p" || return 1
+  done < <(agent_diff "$c")
+  [ "$any" -eq 1 ]
+}
+
+# untracked_overwritten_by REV -> prints the first untracked (not ignored) file that REV tracks.
+untracked_overwritten_by() {
+  local f
+  while IFS= read -r -d '' f; do
+    if git cat-file -e "$1:$f" 2>/dev/null; then
+      printf '%s\n' "$f"
+      return 0
+    fi
+  done < <(git ls-files -z --others --exclude-standard)
+  return 0
+}
+
+# Move local commits to a conflict branch, reset to origin/main, then (first time only)
+# cherry-pick the commits an agent may push. Called after a failed rebase or a hook rejection.
+recover() { # recover MODE(rebase|hook) REASON
+  local mode="$1" reason="$2" orig branch c picked=0 skipped=0 blocker
+  orig="$(git rev-parse HEAD)"
+  # Check before pushing anything: an untracked file that origin/main would overwrite means the
+  # reset cannot run, so there is no conflict to set aside yet.
+  blocker="$(untracked_overwritten_by origin/main)"
+  [ -z "$blocker" ] || die "untracked file $blocker would be overwritten by origin/main; not syncing"
+  local commits
+  commits="$(git rev-list --reverse --no-merges "origin/main..$orig")"
+  push_conflict_branch || die "could not push a conflict branch; local commits kept"
+  branch="$conflict_branch"
+  # --keep, never --hard: it refuses rather than overwrite local changes or untracked files.
+  git reset -q --keep origin/main ||
+    die "local commits saved to $branch, but resetting to origin/main failed; local commits kept"
+  if [ "$mode" = hook ] && [ "$recovered" -eq 0 ]; then
+    while IFS= read -r c; do
+      [ -n "$c" ] || continue
+      if commit_allowed "$c" && git cherry-pick --allow-empty "$c" >/dev/null 2>&1; then
+        picked=$((picked + 1))
+      else
+        git cherry-pick --abort >/dev/null 2>&1 || true
+        skipped=$((skipped + 1))
+      fi
+    done <<<"$commits"
+  fi
+  recovered=1
+  raise "Knowledge sync on $host: $reason" \
+    "Local commits were saved to $branch on the server. Kept $picked, set aside $skipped. Review the branch and merge by hand."
+}
+
+attempt=0
+while :; do
+  attempt=$((attempt + 1))
+  [ "$attempt" -le "$((max_attempts + recovered))" ] || die "main kept moving; gave up after $max_attempts tries"
+
+  attempt_head="$(git rev-parse HEAD)"
+  net git fetch -q origin >/dev/null 2>&1 || die "cannot reach origin"
+  git rev-parse -q --verify origin/main >/dev/null || die "origin has no main"
+
+  if ! git rebase -q origin/main >/dev/null 2>&1; then
+    if [ -d "$git_dir/rebase-merge" ] || [ -d "$git_dir/rebase-apply" ]; then
+      git rebase --abort >/dev/null 2>&1 || true
+    fi
+    # A file that appeared after the start check can make the rebase fail; that is not a
+    # conflict, and recovering would reset over it.
+    if [ "$(git rev-parse HEAD)" != "$attempt_head" ] || ! tree_clean; then
+      die "the working tree changed during the sync; nothing changed"
+    fi
+    recover rebase "rebase conflict"
+    finish 1
+  fi
+
+  if [ -z "$(git rev-list "origin/main..HEAD")" ]; then
+    finish "$((recovered))"
+  fi
+
+  push_out=0
+  out="$(net git push origin HEAD:main 2>&1)" || push_out=$?
+  if [ "$push_out" -eq 0 ]; then
+    if [ "$recovered" -eq 1 ]; then finish 1; fi
+    finish 0
+  fi
+  if grep -q '^remote: knowledge: ' <<<"$out"; then
+    recover hook "server rejected a push"
+    # Try once more with whatever was cherry-picked.
+    continue
+  fi
+  if grep -qiE 'non-fast-forward|fetch first|\(.*stale info\)|! \[rejected\]' <<<"$out"; then
+    continue
+  fi
+  die "push failed: $(tail -n 1 <<<"$out")"
+done

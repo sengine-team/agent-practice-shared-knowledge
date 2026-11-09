@@ -1,0 +1,241 @@
+from __future__ import annotations
+
+import json
+import socket
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import TYPE_CHECKING, final
+
+import pytest
+
+from knowledge_semantic.index import Index
+from knowledge_semantic.server import Handler, KnowledgeHTTPServer, Service, make_server
+from tests.fakes import (
+    FakeEmbedder,
+    commit_all,
+    is_obj_dict,
+    is_obj_list,
+    wait_until,
+    write_fact,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
+
+
+@final
+class Running:
+    def __init__(self, server: KnowledgeHTTPServer) -> None:
+        self.service: Service = server.service
+        self.base: str = f"http://127.0.0.1:{server.server_address[1]}"
+
+    def get(self, path: str) -> tuple[int, dict[str, object]]:
+        try:
+            with urllib.request.urlopen(self.base + path, timeout=10) as resp:
+                status: int = resp.status
+                body: object = json.load(resp)
+        except urllib.error.HTTPError as err:
+            status = err.code
+            body = json.load(err)
+        assert is_obj_dict(body)
+        return status, body
+
+
+@final
+class Clock:
+    def __init__(self) -> None:
+        self.now: float = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def clock() -> Clock:
+    return Clock()
+
+
+@pytest.fixture
+def running(repo: Path, tmp_path: Path, clock: Clock) -> Iterator[Running]:
+    service = Service(
+        repo,
+        Index(tmp_path / "i.sqlite"),
+        FakeEmbedder(),
+        check_interval=10.0,
+        clock=clock,
+    )
+    service.refresh_now()
+    server = make_server(service, "127.0.0.1", 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield Running(server)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_search_happy_path(running: Running) -> None:
+    status, body = running.get("/search?q=" + urllib.parse.quote("gpu vram") + "&k=2")
+    assert status == 200
+    assert body["model"] == "fake-model"
+    assert isinstance(body["commit"], str)
+    results = body["results"]
+    assert is_obj_list(results)
+    assert len(results) == 2
+
+
+def test_health(running: Running) -> None:
+    running.get("/search?q=gpu")
+    status, body = running.get("/health")
+    assert status == 200
+    assert body["ok"] is True
+    assert body["facts"] == 3
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/search",
+        "/search?q=",
+        "/search?q=%20%20",
+        "/search?q=" + "a" * 501,
+        "/search?q=x&k=0",
+        "/search?q=x&k=51",
+        "/search?q=x&k=abc",
+    ],
+)
+def test_bad_requests(running: Running, path: str) -> None:
+    status, body = running.get(path)
+    assert status == 400
+    assert "error" in body
+
+
+def test_unknown_path_is_404(running: Running) -> None:
+    assert running.get("/nope")[0] == 404
+
+
+def test_new_commit_picked_up_after_interval(
+    running: Running, repo: Path, clock: Clock
+) -> None:
+    _, first = running.get("/search?q=gpu")
+    write_fact(repo, "new-thing", "A brand new zebra fact.")
+    head = commit_all(repo)
+
+    clock.now = 5.0  # inside the interval: stale index still served
+    _, stale = running.get("/search?q=brand+new+zebra+fact")
+    assert stale["commit"] == first["commit"]
+
+    clock.now = 20.0
+    _, served = running.get("/search?q=brand+new+zebra+fact")
+    assert (
+        served["commit"] == first["commit"]
+    )  # answered from the current snapshot, not inline
+
+    def moved() -> bool:
+        return running.get("/search?q=brand+new+zebra+fact")[1]["commit"] == head
+
+    wait_until(moved)
+    _, fresh = running.get("/search?q=brand+new+zebra+fact")
+    results = fresh["results"]
+    assert is_obj_list(results)
+    top = results[0]
+    assert is_obj_dict(top)
+    assert top["slug"] == "new-thing"
+
+
+def test_first_build_runs_in_background(
+    repo: Path, tmp_path: Path, clock: Clock
+) -> None:
+    embedder = FakeEmbedder()
+    release = threading.Event()
+
+    def block() -> None:
+        release.wait(10)
+
+    embedder.on_embed = block
+    service = Service(repo, Index(tmp_path / "f.sqlite"), embedder, clock=clock)
+    server = make_server(service, "127.0.0.1", 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        running = Running(server)
+        status, body = running.get(
+            "/search?q=gpu"
+        )  # returns while the build is blocked
+        assert status == 200
+        assert body["commit"] is None
+        assert body["results"] == []
+        release.set()
+        wait_until(lambda: service.index.state().commit is not None)
+        assert running.get("/search?q=gpu")[1]["commit"] is not None
+    finally:
+        release.set()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_restart_with_new_model_and_same_head_reembeds(
+    repo: Path, tmp_path: Path, clock: Clock
+) -> None:
+    index = Index(tmp_path / "m.sqlite")
+    Service(repo, index, FakeEmbedder("a"), clock=clock).refresh_now()
+    new = FakeEmbedder("b")
+    service = Service(repo, index, new, clock=clock)
+    service.ensure_fresh()
+    wait_until(lambda: index.model() == "b")
+    wait_until(lambda: index.state().commit is not None)
+    assert len(new.texts_embedded) == 3
+
+
+def test_internal_error_in_search_is_500_without_leak(
+    running: Running, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(_self: Service) -> None:
+        msg = "secret-query-text"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(Service, "ensure_fresh", boom)
+    status, body = running.get("/search?q=secret-query-text")
+    assert (status, body) == (500, {"error": "internal"})
+
+
+def test_internal_error_in_health_is_500(
+    running: Running, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(_self: Index) -> None:
+        msg = "db gone"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(Index, "state", boom)
+    assert running.get("/health") == (500, {"error": "internal"})
+
+
+def test_malformed_target_is_400(running: Running) -> None:
+    host, _, port = running.base.removeprefix("http://").partition(":")
+    with socket.create_connection((host, int(port)), timeout=10) as sock:
+        sock.sendall(b"GET http://[bad/search?q=x HTTP/1.0\r\n\r\n")
+        reply = sock.recv(4096)
+    assert reply.startswith(b"HTTP/1.0 400")
+
+
+def test_handler_has_socket_timeout() -> None:
+    assert Handler.timeout == 10
+
+
+def test_search_503_when_slots_exhausted(running: Running) -> None:
+    slots = running.service.search_slots
+    held = 0
+    while slots.acquire(blocking=False):
+        held += 1
+    try:
+        assert running.get("/search?q=gpu") == (503, {"error": "busy"})
+    finally:
+        for _ in range(held):
+            slots.release()
+    assert running.get("/search?q=gpu")[0] == 200

@@ -1,0 +1,383 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+INSTALL="$ROOT/knowledge-server/install-server.sh"
+
+failures=0
+ok() { printf 'ok   - %s\n' "$1"; }
+bad() { printf 'FAIL - %s\n' "$1"; failures=$((failures + 1)); }
+check() {
+  local description="$1"
+  shift
+  if "$@"; then ok "$description"; else bad "$description"; fi
+}
+
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+
+export HOME="$scratch/home"
+mkdir -p "$HOME"
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_SYSTEM=/dev/null
+# No background gc or maintenance: a detached gc or maintenance run in a scratch repo races the
+# rm -rf that resets the next test ("Directory not empty"). This covers client repos; git drops
+# these variables for the server side of a local push, so server repos set receive.autogc=false.
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 \
+  GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
+export GIT_TERMINAL_PROMPT=0
+OWNER_EMAIL='7564298+ntwest@users.noreply.github.com'
+export GIT_AUTHOR_NAME=ntwest GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
+export GIT_COMMITTER_NAME=ntwest GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
+export KNOWLEDGE_ROLE=owner KNOWLEDGE_HOST=owner
+
+fakeroot="$scratch/root"
+repo="$fakeroot/var/lib/knowledge-git/machine-configuration-common.git"
+akeys="$fakeroot/var/lib/knowledge-git/.ssh/authorized_keys"
+keys="$scratch/keys"
+mkdir -p "$keys"
+echo 'ssh-ed25519 AAAAagentkey agent@omarchy-main' >"$keys/omarchy-main.pub"
+echo 'ssh-ed25519 AAAAownerkey owner@x' >"$keys/owner.pub"
+
+conf="$scratch/server.conf"
+
+run_install() {
+  bash "$INSTALL" --root "$fakeroot" --no-account --keys "$keys" --config "$conf" \
+    >"$scratch/install.out" 2>&1 &&
+    git -C "$repo" config receive.autogc false
+}
+
+creates_bare_repo_with_hooks() {
+  run_install || return 1
+  [ "$(git -C "$repo" rev-parse --is-bare-repository)" = true ] || return 1
+  local f
+  for f in pre-receive post-receive fact-check.sh agent-paths.sh secret-scan.sh proposal.sh; do
+    [ -f "$repo/hooks/$f" ] || return 1
+  done
+  [ -x "$repo/hooks/pre-receive" ] && [ -x "$repo/hooks/post-receive" ]
+}
+
+authorized_keys_agent_line() {
+  run_install || return 1
+  local want='restrict,command="knowledge-shell agent omarchy-main"'
+  [ "$(grep -c 'knowledge-shell agent omarchy-main' "$akeys")" = 1 ] || return 1
+  local line
+  line="$(grep -F -- "$want " "$akeys")" && grep -qF 'AAAAagentkey' <<<"$line"
+}
+
+authorized_keys_owner_line() {
+  run_install || return 1
+  [ "$(grep -c 'knowledge-shell owner owner' "$akeys")" = 1 ] || return 1
+  [ "$(wc -l <"$akeys")" = 2 ] || return 1
+  # Root-owned, readable by the account (sshd reads it as the user), writable by nobody else.
+  [ "$(stat -c %a "$akeys")" = 644 ]
+}
+
+owner_touch_only_by_default() {
+  rm -f "$conf"
+  run_install || return 1
+  ! grep -q verify-required "$akeys"
+}
+
+# Each PIN test sets its own owner key and setting, then puts the defaults back.
+with_owner() {
+  local key="$1" setting="$2" rc=0
+  cp "$keys/owner.pub" "$scratch/owner.pub.saved"
+  echo "$key" >"$keys/owner.pub"
+  printf '# comment\n\nowner_requires_pin=%s\n' "$setting" >"$conf"
+  run_install || rc=$?
+  mv "$scratch/owner.pub.saved" "$keys/owner.pub"
+  rm -f "$conf"
+  return "$rc"
+}
+
+owner_pin_adds_verify_required() {
+  with_owner 'sk-ssh-ed25519@openssh.com AAAAskownerkey owner@x' true || return 1
+  grep -qxF 'restrict,verify-required,command="knowledge-shell owner owner" sk-ssh-ed25519@openssh.com AAAAskownerkey owner@x' "$akeys" || return 1
+  # Agents never get it: their keys are plain files on unattended machines.
+  ! grep 'knowledge-shell agent' "$akeys" | grep -q verify-required
+}
+
+owner_pin_false_is_touch_only() {
+  with_owner 'sk-ssh-ed25519@openssh.com AAAAskownerkey owner@x' false || return 1
+  ! grep -q verify-required "$akeys"
+}
+
+owner_pin_needs_security_key() {
+  ! with_owner 'ssh-ed25519 AAAAownerkey owner@x' true || return 1
+  grep -q 'owner_requires_pin=true needs a security key' "$scratch/install.out"
+}
+
+bad_pin_setting_rejected() {
+  ! with_owner 'sk-ssh-ed25519@openssh.com AAAAskownerkey owner@x' maybe || return 1
+  grep -q 'owner_requires_pin must be true or false' "$scratch/install.out"
+}
+
+unknown_setting_rejected() {
+  echo 'owner_require_pin=true' >"$conf"
+  ! run_install || { rm -f "$conf"; return 1; }
+  rm -f "$conf"
+  grep -q 'unknown setting' "$scratch/install.out"
+}
+
+mirror_instruction_works_as_root() {
+  # The repo config is root-owned and the repo is not, so git -C as root refuses the repo
+  # ("dubious ownership"); git config --file does not look at ownership.
+  run_install || return 1
+  grep -qF "git config --file /var/lib/knowledge-git/machine-configuration-common.git/config core.sshCommand 'ssh -i /var/lib/knowledge-git/mirror-key/id_ed25519" "$scratch/install.out" &&
+    ! grep -q 'git -C ' "$scratch/install.out"
+}
+
+# account_stubs EXISTS: id, useradd, usermod and chown stubs that log to $scratch/account.log.
+account_stubs() {
+  local bin="$scratch/account-bin" c
+  mkdir -p "$bin"
+  printf '#!/usr/bin/env bash\nexit %s\n' "$([ "$1" = yes ] && echo 0 || echo 1)" >"$bin/id"
+  for c in useradd usermod chown; do
+    printf '#!/usr/bin/env bash\necho "%s $*" >>"%s"\n' "$c" "$scratch/account.log" >"$bin/$c"
+  done
+  chmod +x "$bin"/*
+  : >"$scratch/account.log"
+  echo "$bin"
+}
+
+rerun_corrects_existing_account() {
+  local bin
+  bin="$(account_stubs yes)"
+  PATH="$bin:$PATH" bash "$INSTALL" --root "$fakeroot" --keys "$keys" --config "$conf" \
+    >"$scratch/install.out" 2>&1 || return 1
+  grep -qx 'usermod --home /var/lib/knowledge-git --shell /usr/bin/git-shell knowledge-git' "$scratch/account.log" &&
+    ! grep -q '^useradd' "$scratch/account.log"
+}
+
+new_account_is_created() {
+  local bin
+  bin="$(account_stubs no)"
+  PATH="$bin:$PATH" bash "$INSTALL" --root "$fakeroot" --keys "$keys" --config "$conf" \
+    >"$scratch/install.out" 2>&1 || return 1
+  grep -qx 'useradd --system --home-dir /var/lib/knowledge-git --no-create-home --shell /usr/bin/git-shell knowledge-git' "$scratch/account.log" &&
+    ! grep -q '^usermod' "$scratch/account.log"
+}
+
+rerun_is_idempotent() {
+  run_install || return 1
+  local before after
+  before="$(cat "$akeys"; ls "$repo/hooks"; git -C "$repo" config -l)"
+  run_install || return 1
+  after="$(cat "$akeys"; ls "$repo/hooks"; git -C "$repo" config -l)"
+  [ "$before" = "$after" ]
+}
+
+existing_repo_content_kept() {
+  run_install || return 1
+  local w="$scratch/w"
+  rm -rf "$w"
+  git init -q -b main "$w"
+  echo hi >"$w/f"
+  git -C "$w" add f
+  git -C "$w" commit -q -m c
+  git -C "$w" push -q "$repo" main
+  local sha
+  sha="$(git -C "$repo" rev-parse main)"
+  run_install || return 1
+  [ "$(git -C "$repo" rev-parse main)" = "$sha" ]
+}
+
+mirror_setup() {
+  rm -rf "$scratch/gh.git" "$scratch/w2"
+  run_install || return 1
+  git init -q --bare -b main "$scratch/gh.git"
+  git -C "$scratch/gh.git" config receive.autogc false
+  git init -q -b main "$scratch/w2"
+  echo hi >"$scratch/w2/f"
+  git -C "$scratch/w2" add f
+  git -C "$scratch/w2" commit -q -m c
+}
+
+post_receive_mirrors_when_remote_configured() {
+  mirror_setup || return 1
+  git -C "$repo" remote remove mirror 2>/dev/null || true
+  git -C "$repo" remote add mirror "$scratch/gh.git"
+  git -C "$scratch/w2" push -q "$repo" main
+  [ "$(git -C "$scratch/gh.git" rev-parse main)" = "$(git -C "$scratch/w2" rev-parse main)" ]
+}
+
+post_receive_noop_without_mirror() {
+  mirror_setup || return 1
+  git -C "$repo" remote remove mirror 2>/dev/null || true
+  git -C "$scratch/w2" push -q "$repo" main || return 1
+  [ ! -s "$repo/mirror.log" ]
+}
+
+post_receive_mirror_push_times_out() {
+  mirror_setup || return 1
+  local slow="$scratch/slow-ssh"
+  printf '#!/usr/bin/env bash\nsleep 30\n' >"$slow"
+  chmod +x "$slow"
+  git -C "$repo" remote remove mirror 2>/dev/null || true
+  git -C "$repo" remote add mirror "ssh://mirror.invalid/x.git"
+  git -C "$repo" config core.sshCommand "$slow"
+  git -C "$repo" config knowledge.mirrorTimeout 2
+  local start=$SECONDS
+  git -C "$scratch/w2" push -q "$repo" main || return 1
+  local took=$((SECONDS - start))
+  [ "$took" -lt 10 ] || { echo "push took ${took}s" >&2; return 1; }
+  grep -q 'mirror push failed' "$repo/mirror.log" && grep -q 'timed out' "$repo/mirror.log"
+}
+
+post_receive_default_timeout_is_60() {
+  grep -q 'knowledge.mirrorTimeout' "$ROOT/knowledge-server/hooks/post-receive" &&
+    grep -qx 'limit=60' "$ROOT/knowledge-server/hooks/post-receive"
+}
+
+# Run the real git-shell the way sshd would, from an authorized_keys command= value.
+fake_ssh="$scratch/fake-ssh"
+cat >"$fake_ssh" <<'FAKE'
+#!/usr/bin/env bash
+# fake-ssh HOST COMMAND: act like sshd with the forced command for the key in $FAKE_KEYLINE.
+cmd="${*: -1}"
+forced="$(sed -n 's/^restrict,command="\([^"]*\)".*/\1/p' "$FAKE_AKEYS" | head -n 1)"
+SSH_ORIGINAL_COMMAND="$cmd" HOME="$FAKE_HOME" exec git-shell -c "$forced"
+FAKE
+chmod +x "$fake_ssh"
+
+via_shell() { # via_shell URL
+  GIT_SSH_COMMAND="$fake_ssh" FAKE_AKEYS="$akeys" FAKE_HOME="$fakeroot/var/lib/knowledge-git" \
+    git ls-remote "$1" >"$scratch/ls.out" 2>"$scratch/ls.err"
+}
+
+git_shell_reaches_repo() {
+  run_install || return 1
+  local w="$scratch/w3"
+  rm -rf "$w"
+  git init -q -b main "$w"
+  echo hi >"$w/f"
+  git -C "$w" add f
+  git -C "$w" commit -q -m c
+  git -C "$w" push -q "$repo" main
+  via_shell "ssh://knowledge-git@host/machine-configuration-common.git" || return 1
+  grep -q 'refs/heads/main' "$scratch/ls.out" || return 1
+  via_shell "knowledge-git@host:machine-configuration-common.git" &&
+    grep -q 'refs/heads/main' "$scratch/ls.out"
+}
+
+git_shell_refuses_non_git_command() {
+  run_install || return 1
+  local forced
+  forced="$(sed -n 's/^restrict,command="\([^"]*\)".*/\1/p' "$akeys" | head -n 1)"
+  ! SSH_ORIGINAL_COMMAND='ls /' HOME="$fakeroot/var/lib/knowledge-git" git-shell -c "$forced" >/dev/null 2>&1
+}
+
+git_shell_refuses_wrong_repo() {
+  run_install || return 1
+  ! via_shell "ssh://knowledge-git@host/other.git" &&
+    ! via_shell "ssh://knowledge-git@host/etc/passwd"
+}
+
+install_fails_keeping_akeys() { # install_fails_keeping_akeys NAME CONTENT
+  run_install || return 1
+  local before bad="$scratch/badkeys"
+  before="$(cat "$akeys")"
+  rm -rf "$bad"
+  mkdir -p "$bad"
+  if [ -n "$2" ]; then printf '%s\n' "$2" >"$bad/$1"; fi
+  ! bash "$INSTALL" --root "$fakeroot" --no-account --keys "$bad" >/dev/null 2>&1 &&
+    [ "$(cat "$akeys")" = "$before" ]
+}
+bad_key_file_name_rejected() { install_fails_keeping_akeys 'Bad_Name.pub' 'ssh-ed25519 AAAA x'; }
+key_with_leading_options_rejected() { install_fails_keeping_akeys 'h.pub' 'command="x" ssh-ed25519 AAAA x'; }
+no_keys_fails() { install_fails_keeping_akeys 'unused' ''; }
+
+# The ownership plan, one "OWNER:GROUP MODE PATH [-R]" line per entry; nothing is changed.
+plan_out="$scratch/plan.out"
+print_plan() { bash "$INSTALL" --root "$fakeroot" --keys "$keys" --print-plan >"$plan_out" 2>&1; }
+plan_line() { # plan_line PATH -> the plan line for exactly PATH
+  awk -v p="$1" '$3 == p' "$plan_out"
+}
+plan_owner() { plan_line "$1" | awk '{print $1}'; }
+plan_mode() { plan_line "$1" | awk '{print $2}'; }
+H="$fakeroot/var/lib/knowledge-git"
+
+print_plan_changes_nothing() {
+  print_plan || return 1
+  [ ! -e "$fakeroot" ]
+}
+
+plan_roots_everything_but_the_object_store() {
+  print_plan || return 1
+  local p
+  for p in "$H" "$H/.ssh" "$H/.ssh/authorized_keys" "$H/git-shell-commands" \
+    "$H/git-shell-commands/knowledge-shell" "$repo/hooks" "$repo/hooks/pre-receive" \
+    "$repo/hooks/post-receive" "$repo/hooks/fact-check.sh" "$repo/hooks/agent-paths.sh" \
+    "$repo/hooks/secret-scan.sh" "$repo/hooks/proposal.sh" \
+    "$repo/config"; do
+    [ "$(plan_owner "$p")" = root:root ] || { echo "not root-owned: $p" >&2; return 1; }
+  done
+  [ "$(plan_line "$repo/hooks" | awk '{print $4}')" = -R ] || return 1
+  # The account owns the repo (objects, refs) and nothing above it; hooks/ is re-rooted after.
+  [ "$(plan_owner "$repo")" = knowledge-git:knowledge-git ] || return 1
+  [ "$(plan_line "$repo" | awk '{print $4}')" = -R ] || return 1
+  [ "$(grep -n -F " $repo -R" "$plan_out" | cut -d: -f1)" -lt "$(grep -n -F " $repo/hooks -R" "$plan_out" | cut -d: -f1)" ]
+}
+
+plan_never_gives_the_account_home_or_keys() {
+  print_plan || return 1
+  # The only account-owned entries are the bare repo and the mirror key dir.
+  [ "$(awk '$1 ~ /^knowledge-git:/ {print $3}' "$plan_out" | LC_ALL=C sort)" = \
+    "$(printf '%s\n' "$H/mirror-key" "$repo" | LC_ALL=C sort)" ]
+}
+
+plan_modes_not_writable_by_account() {
+  print_plan || return 1
+  [ "$(plan_mode "$H")" = 0755 ] && [ "$(plan_mode "$H/.ssh")" = 0755 ] &&
+    [ "$(plan_mode "$H/.ssh/authorized_keys")" = 0644 ] &&
+    [ "$(plan_mode "$H/git-shell-commands")" = 0755 ] &&
+    [ "$(plan_mode "$H/git-shell-commands/knowledge-shell")" = 0755 ] &&
+    [ "$(plan_mode "$repo/hooks")" = 0755 ] && [ "$(plan_mode "$repo/hooks/pre-receive")" = 0755 ] &&
+    [ "$(plan_mode "$repo/config")" = 0644 ] && [ "$(plan_mode "$H/mirror-key")" = 0700 ]
+}
+
+no_account_install_applies_plan_modes() {
+  run_install || return 1
+  [ "$(stat -c %a "$H")" = 755 ] && [ "$(stat -c %a "$H/.ssh")" = 755 ] &&
+    [ "$(stat -c %a "$repo")" = 755 ] && [ "$(stat -c %a "$repo/hooks")" = 755 ] &&
+    [ "$(stat -c %a "$repo/config")" = 644 ] && [ "$(stat -c %a "$H/mirror-key")" = 700 ]
+}
+
+install_never_chowns_home_recursively() {
+  # shellcheck disable=SC2016 # matching the literal script text
+  ! grep -Eq 'chown +-R[^#]*\$root\$home"?( |$)' "$INSTALL"
+}
+
+authorized_keys_approver_line() {
+  echo 'ssh-ed25519 AAAAapproverkey approver@omarchy-main' >"$keys/approver-omarchy-main.pub"
+  cp "$conf" "$scratch/conf.saved" 2>/dev/null || : >"$scratch/conf.saved"
+  echo 'approver_from=100.78.6.55' >>"$conf"
+  local rc=0
+  run_install || rc=1
+  grep -qxF 'restrict,from="100.78.6.55",command="knowledge-shell approver omarchy-main" ssh-ed25519 AAAAapproverkey approver@omarchy-main' "$akeys" || rc=1
+  # Without an address the installer refuses an approver key.
+  cp "$scratch/conf.saved" "$conf"
+  ! run_install || rc=1
+  grep -q 'needs approver_from' "$scratch/install.out" || rc=1
+  rm -f "$keys/approver-omarchy-main.pub"
+  return "$rc"
+}
+
+for name in creates_bare_repo_with_hooks authorized_keys_agent_line authorized_keys_owner_line authorized_keys_approver_line \
+  rerun_is_idempotent existing_repo_content_kept post_receive_mirrors_when_remote_configured \
+  post_receive_noop_without_mirror git_shell_reaches_repo \
+  git_shell_refuses_non_git_command git_shell_refuses_wrong_repo bad_key_file_name_rejected \
+  key_with_leading_options_rejected no_keys_fails print_plan_changes_nothing \
+  plan_roots_everything_but_the_object_store plan_never_gives_the_account_home_or_keys \
+  plan_modes_not_writable_by_account no_account_install_applies_plan_modes \
+  install_never_chowns_home_recursively post_receive_mirror_push_times_out \
+  post_receive_default_timeout_is_60 owner_touch_only_by_default owner_pin_adds_verify_required \
+  owner_pin_false_is_touch_only owner_pin_needs_security_key bad_pin_setting_rejected \
+  unknown_setting_rejected mirror_instruction_works_as_root rerun_corrects_existing_account \
+  new_account_is_created; do
+  rm -rf "$fakeroot"
+  check "$name" "$name"
+done
+
+[ "$failures" -eq 0 ] || { printf '%d failure(s)\n' "$failures"; exit 1; }

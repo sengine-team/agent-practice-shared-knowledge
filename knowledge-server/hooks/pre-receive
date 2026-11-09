@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# Decides what each push to the knowledge repo may change.
+# Environment (set by authorized_keys): KNOWLEDGE_ROLE (agent|approver|owner), KNOWLEDGE_HOST.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+for lib in agent-paths.sh fact-check.sh secret-scan.sh proposal.sh; do
+  if [ -f "$here/lib/$lib" ]; then
+    # shellcheck source=/dev/null
+    . "$here/lib/$lib"
+  elif [ -f "$here/../lib/$lib" ]; then
+    # shellcheck source=/dev/null
+    . "$here/../lib/$lib"
+  else
+    # shellcheck source=/dev/null
+    . "$here/$lib"
+  fi
+done
+
+OWNER_EMAIL='7564298+ntwest@users.noreply.github.com'
+ZERO='0000000000000000000000000000000000000000'
+
+reject() {
+  printf 'knowledge: %s\n' "$*" >&2
+  exit 1
+}
+
+role="${KNOWLEDGE_ROLE:-}"
+host="${KNOWLEDGE_HOST:-}"
+case "$role" in
+  agent | approver | owner) ;;
+  *) reject "KNOWLEDGE_ROLE must be agent, approver or owner" ;;
+esac
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+check_identity() { # commit
+  local c="$1" ae ce
+  ae="$(git log -1 --format=%ae "$c")"
+  ce="$(git log -1 --format=%ce "$c")"
+  [ "$ae" = "$OWNER_EMAIL" ] || reject "commit ${c:0:12} has author $ae, expected $OWNER_EMAIL"
+  [ "$ce" = "$OWNER_EMAIL" ] || reject "commit ${c:0:12} has committer $ce, expected $OWNER_EMAIL"
+}
+
+check_agent_commit() { # commit
+  local msg
+  msg="$(agent_commit_violation "$1")" || reject "${msg:-commit ${1:0:12} is not allowed}"
+}
+
+check_facts() { # newrev commit
+  local new="$1" c="$2" status p n=0 msg
+  while IFS= read -r -d '' status; do
+    case "${status:0:1}" in
+      R | C)
+        IFS= read -r -d '' p # old path
+        IFS= read -r -d '' p
+        ;;
+      *) IFS= read -r -d '' p ;;
+    esac
+    case "${status:0:1}" in D) continue ;; esac
+    # A fact is knowledge/facts/*.md; other files there (.gitkeep) are not checked, and
+    # agent_path_allowed keeps agents from adding them.
+    case "$p" in
+      knowledge/facts/*.md)
+        n=$((n + 1))
+        git show "$new:$p" >"$tmp/fact.$n" 2>/dev/null || continue
+        msg="$(fact_check "$tmp/fact.$n")" || reject "invalid fact $p: $msg"
+        ;;
+    esac
+  done < <(git diff-tree --root -r -z --no-commit-id --name-status -M "$c")
+}
+
+check_secrets() { # commit: refuse a credential in any file the commit adds or changes
+  local c="$1" status p n=0 msg
+  while IFS= read -r -d '' status; do
+    case "${status:0:1}" in
+      R | C)
+        IFS= read -r -d '' p # old path
+        IFS= read -r -d '' p
+        ;;
+      *) IFS= read -r -d '' p ;;
+    esac
+    case "${status:0:1}" in D) continue ;; esac
+    n=$((n + 1))
+    git cat-file blob "$c:$p" >"$tmp/secret.$n" 2>/dev/null || continue
+    grep -Iq . "$tmp/secret.$n" || continue # binary or empty
+    msg="$(secret_scan "$tmp/secret.$n" "$p")" ||
+      reject "commit ${c:0:12}: $msg. The repo mirrors to GitHub; remove it and push again"
+  done < <(git diff-tree --root -r -z --no-commit-id --name-status -M "$c")
+}
+
+# check_approver_commit COMMIT: an approver key may push only commits that knowledge-review makes:
+# "Approve ID" applies exactly the proposal's diff (or, for a skill: target, adds its decision
+# file) and removes the proposal; "Reject ID" moves the proposal to knowledge/rejected/ with a
+# reason appended. The commit's tree must equal that change rebuilt from its parent.
+check_approver_commit() {
+  local c="$1" parents msg kind id inbox prop target index want got path blob dec body d problem
+  read -r -a parents <<<"$(git rev-list --parents -n 1 "$c")"
+  [ "${#parents[@]}" -eq 2 ] || reject "approver commit ${c:0:12} must have exactly one parent"
+  msg="$(git log -1 --format=%s "$c")"
+  case "$msg" in
+    "Approve "*) kind=approve id="${msg#Approve }" ;;
+    "Reject "*) kind=reject id="${msg#Reject }" ;;
+    *) reject "approver commit ${c:0:12} is not an approval or a rejection" ;;
+  esac
+  [[ "$id" =~ ^[0-9]{8}-[a-z0-9][a-z0-9-]*$ ]] || reject "approver commit ${c:0:12} names a bad id"
+  inbox="knowledge/inbox/$id.md"
+  prop="$tmp/proposal.$id"
+  git cat-file blob "${parents[1]}:$inbox" >"$prop" 2>/dev/null ||
+    reject "approver commit ${c:0:12}: no proposal $id in its parent"
+  [ "$(proposal_fm "$prop" id)" = "$id" ] || reject "proposal $inbox does not carry id $id"
+  index="$tmp/index.$id"
+  GIT_INDEX_FILE="$index" git read-tree "${parents[1]}"
+  printf '0 %s\t%s\n' "$ZERO" "$inbox" | GIT_INDEX_FILE="$index" git update-index --index-info
+  if [ "$kind" = approve ]; then
+    target="$(proposal_fm "$prop" target)"
+    proposal_target_allowed "$target" || reject "proposal $id targets $target, which no proposal may change"
+    if [[ "$target" == skill:* ]]; then
+      dec="knowledge/decisions/$id.md"
+      ! git cat-file -e "${parents[1]}:$dec" 2>/dev/null || reject "$dec already exists"
+      blob="$(git rev-parse -q --verify "$c:$dec")" || reject "approval of $id does not add $dec"
+      git cat-file blob "$blob" >"$tmp/decision.$id"
+      [ "$(proposal_fm "$tmp/decision.$id" id)" = "$id" ] &&
+        [ "$(proposal_fm "$tmp/decision.$id" target)" = "$target" ] ||
+        reject "$dec does not carry the proposal's id and target"
+      body="$(awk 'NR == 1 && $0 == "---" { fm = 1; next } fm { if ($0 == "---") fm = 0; next } { print }' "$tmp/decision.$id")"
+      [ "$body" = "$(proposal_section "$prop" Decision)" ] || reject "$dec is not the proposal's ## Decision text"
+      GIT_INDEX_FILE="$index" git update-index --add --cacheinfo "100644,$blob,$dec"
+    else
+      d="$tmp/diff.$id"
+      proposal_diff "$prop" >"$d"
+      [ -s "$d" ] || reject "proposal $id has no diff"
+      problem="$(proposal_diff_problem "$d" "$target")" || reject "proposal $id: $problem"
+      GIT_INDEX_FILE="$index" git apply --cached -p1 "$d" 2>/dev/null ||
+        reject "proposal $id's diff does not apply to the parent of ${c:0:12}"
+    fi
+  else
+    path="knowledge/rejected/$id.md"
+    ! git cat-file -e "${parents[1]}:$path" 2>/dev/null || reject "$path already exists"
+    blob="$(git rev-parse -q --verify "$c:$path")" || reject "rejection of $id does not add $path"
+    git cat-file blob "$blob" >"$tmp/rejected.$id"
+    # The rejected file is the proposal, unchanged, then a ## Rejected section with the reason.
+    cmp -s -n "$(wc -c <"$prop")" "$prop" "$tmp/rejected.$id" ||
+      reject "$path does not start with the proposal, unchanged"
+    printf '\n## Rejected\n\n' >"$tmp/rejected-head"
+    tail -c +"$(($(wc -c <"$prop") + 1))" "$tmp/rejected.$id" | head -c "$(wc -c <"$tmp/rejected-head")" |
+      cmp -s - "$tmp/rejected-head" ||
+      reject "$path does not add a ## Rejected section after the proposal"
+    GIT_INDEX_FILE="$index" git update-index --add --cacheinfo "100644,$blob,$path"
+  fi
+  want="$(GIT_INDEX_FILE="$index" git write-tree)"
+  got="$(git rev-parse "$c^{tree}")"
+  [ "$want" = "$got" ] || reject "approver commit ${c:0:12} changes more than the $kind of $id"
+}
+
+while read -r old new ref; do
+  [ "$new" != "$ZERO" ] || reject "deleting $ref is not allowed"
+
+  case "$ref" in
+    refs/heads/main)
+      if [ "$old" != "$ZERO" ]; then
+        git merge-base --is-ancestor "$old" "$new" || reject "non-fast-forward update of main is not allowed"
+      elif [ "$role" = agent ]; then
+        reject "agents may not create main"
+      elif [ "$role" = approver ]; then
+        reject "the approver key may not create main"
+      fi
+      ;;
+    refs/heads/conflict/*/*)
+      [ "$role" != approver ] || reject "the approver key may push only to main"
+      if [ "$role" = agent ]; then
+        rest="${ref#refs/heads/conflict/}"
+        [ "$old" = "$ZERO" ] || reject "conflict branches can only be created, not updated: $ref"
+        [ -n "$host" ] && [ "${rest%%/*}" = "$host" ] || reject "conflict branch $ref is not for host '$host'"
+      fi
+      ;;
+    *) reject "pushing to $ref is not allowed" ;;
+  esac
+
+  if [ "$old" = "$ZERO" ]; then
+    range=("$new" --not --all)
+  else
+    range=("$old..$new")
+  fi
+  commits="$(git rev-list "${range[@]}")"
+
+  for c in $commits; do
+    check_identity "$c"
+    check_secrets "$c"
+  done
+
+  if [ "$ref" = refs/heads/main ]; then
+    for c in $commits; do
+      [ "$role" != agent ] || check_agent_commit "$c"
+      [ "$role" != approver ] || check_approver_commit "$c"
+      check_facts "$new" "$c"
+    done
+  fi
+done
+exit 0

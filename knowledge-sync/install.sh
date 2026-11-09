@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Install the knowledge-sync client for the current user. Idempotent.
+#
+# Links the binaries into ~/.local/bin, installs and enables the 5-minute timer, adds a Claude Code
+# SessionStart hook, sets the repo-local git identity and ssh key, and records a receipt.
+# Environment: KNOWLEDGE_REPO (repo to configure, default: this checkout),
+#              KNOWLEDGE_HOSTNAME (default: $(hostname)).
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+checkout="$(cd "$here/.." && pwd)"
+repo="${KNOWLEDGE_REPO:-$checkout}"
+host="${KNOWLEDGE_HOSTNAME:-$(hostname)}"
+config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
+bin_dir="$HOME/.local/bin"
+unit_dir="$config_home/systemd/user"
+key="$HOME/.ssh/id_ed25519_knowledge_$host"
+# The SessionStart hook names the repo, so a session syncs the same checkout the timer does.
+hook_command="KNOWLEDGE_REPO=$(printf '%q' "$repo") knowledge-sync >/dev/null 2>&1 || true"
+
+link() { # link TARGET NAME
+  ln -sfn "$1" "$bin_dir/$2"
+}
+
+mkdir -p "$bin_dir" "$unit_dir"
+link "$here/bin/knowledge-sync" knowledge-sync
+# knowledge-review arrives with a later task; the link is harmless until then.
+link "$here/bin/knowledge-review" knowledge-review
+link "$here/bin/knowledge-remember" knowledge-remember
+
+# Units: write to a temp file and replace only on change, so a second run touches nothing.
+put() { # put CONTENT_FILE DEST
+  if ! cmp -s "$1" "$2"; then install -m 0644 "$1" "$2"; fi
+}
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+sed "s|@KNOWLEDGE_REPO@|$repo|" "$here/systemd/knowledge-sync.service" >"$tmp/service"
+put "$tmp/service" "$unit_dir/knowledge-sync.service"
+put "$here/systemd/knowledge-sync.timer" "$unit_dir/knowledge-sync.timer"
+systemctl --user daemon-reload
+systemctl --user enable --now knowledge-sync.timer
+
+# Agent key: no passphrase, one per host.
+mkdir -p "$HOME/.ssh"
+chmod 700 "$HOME/.ssh"
+if [ ! -f "$key" ]; then
+  ssh-keygen -q -t ed25519 -N '' -C "knowledge-agent@$host" -f "$key"
+fi
+
+# Repo-local identity and ssh command.
+if [ -d "$repo/.git" ] || git -C "$repo" rev-parse --git-dir >/dev/null 2>&1; then
+  git -C "$repo" config --local user.name ntwest
+  git -C "$repo" config --local user.email 7564298+ntwest@users.noreply.github.com
+  # knowledge-sync reads the host from here: the timer and the SessionStart hook pass no
+  # KNOWLEDGE_HOSTNAME, and hostname(1) need not match the key name on the server.
+  git -C "$repo" config --local knowledge.host "$host"
+  # A detached gc or maintenance run inherits knowledge-sync's lock fd and holds the lock after
+  # the sync exits, so later syncs would skip silently. Keep both in the foreground.
+  git -C "$repo" config --local gc.autoDetach false
+  git -C "$repo" config --local maintenance.autoDetach false
+  # Fail fast on a dead network: 10 s to connect, and drop a silent link after about 30 s.
+  git -C "$repo" config --local core.sshCommand \
+    "ssh -i $key -o IdentitiesOnly=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=2"
+else
+  printf 'install: %s is not a git repository; skipped identity and ssh config\n' "$repo" >&2
+fi
+
+# ~/.agents/common: the one path the shared rules use for the common repo on every machine.
+mkdir -p "$HOME/.agents"
+if [ -L "$HOME/.agents/common" ] || [ ! -e "$HOME/.agents/common" ]; then
+  ln -sfn "$repo" "$HOME/.agents/common"
+else
+  printf 'install: %s is not a link; left alone, the shared rules expect it to point at %s\n' \
+    "$HOME/.agents/common" "$repo" >&2
+fi
+
+# SessionStart hooks, one per agent, each added once. An earlier knowledge-sync hook (with or
+# without a KNOWLEDGE_REPO) is removed first, so a reinstall or a moved repo leaves exactly one.
+# add_session_hook FILE [TIMEOUT]: FILE uses the Claude Code layout, which Codex and Grok share.
+add_session_hook() {
+  local file="$1" timeout="${2-}" out
+  mkdir -p "$(dirname "$file")"
+  [ -s "$file" ] || echo '{}' >"$file"
+  out="$tmp/$(basename "$file").new"
+  jq --arg c "$hook_command" --arg t "$timeout" '
+    def ours: (.command // "") | test("(^| )knowledge-sync >/dev/null 2>&1 \\|\\| true$");
+    .hooks.SessionStart = (
+      [(.hooks.SessionStart // [])[] | .hooks = [(.hooks // [])[] | select(ours | not)] | select(.hooks | length > 0)]
+      + [{hooks: [{type: "command", command: $c} + (if $t == "" then {} else {timeout: ($t | tonumber)} end)]}])' \
+    "$file" >"$out"
+  # Write only on a real change, so a second run leaves the file (and its formatting) alone.
+  if ! jq -n -e --slurpfile a "$file" --slurpfile b "$out" '$a == $b' >/dev/null; then
+    cat "$out" >"$file"
+    return 0
+  fi
+  return 1
+}
+
+add_session_hook "$HOME/.claude/settings.json" || true
+# Codex and Grok only when installed. Codex runs a new user hook only after it is approved once
+# in its /hooks screen; Grok runs ~/.grok/hooks/*.json in any trusted folder.
+codex_hook_changed=0
+if [ -d "$HOME/.codex" ]; then
+  add_session_hook "$HOME/.codex/hooks.json" 60 && codex_hook_changed=1
+fi
+if [ -d "$HOME/.grok" ]; then
+  add_session_hook "$HOME/.grok/hooks/knowledge-sync.json" 60 || true
+fi
+
+# Receipt: where this install came from.
+receipt="$state_home/installed-components/knowledge-sync"
+mkdir -p "$receipt"
+printf '%s\n' "$checkout" >"$receipt/source"
+git -C "$checkout" rev-parse HEAD >"$receipt/commit" 2>/dev/null || echo unknown >"$receipt/commit"
+
+printf '\nknowledge-sync installed for host %s.\n' "$host"
+if [ "$codex_hook_changed" -eq 1 ]; then
+  printf 'Codex: approve the new knowledge-sync SessionStart hook once in Codex with /hooks.\n'
+fi
+printf 'Commit this public key as knowledge-server/keys/%s.pub (the name must equal the hostname):\n\n' "$host"
+cat "$key.pub"

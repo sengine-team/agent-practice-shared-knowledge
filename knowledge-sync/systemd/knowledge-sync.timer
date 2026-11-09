@@ -1,0 +1,10 @@
+[Unit]
+Description=Sync the knowledge repo every 5 minutes
+
+[Timer]
+OnCalendar=*:0/5
+OnStartupSec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

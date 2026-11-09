@@ -1,0 +1,390 @@
+#!/usr/bin/env bash
+# Write shared agent knowledge: one fact, or one proposal for the owner, committed and pushed.
+#
+# Usage: knowledge-remember [--repo DIR] fact SLUG [--machine HOST] [--source TEXT] [--update] [--no-sync] <BODY
+#        knowledge-remember [--repo DIR] propose SLUG --target TARGET [--case PATH]... [--onboarding]
+#                 [--session TEXT] [--no-sync] <SECTIONS
+#        knowledge-remember [--repo DIR] search [--keyword] TERM...
+#        knowledge-remember [--repo DIR] index
+#
+# fact     writes knowledge/facts/SLUG.md with kind, machine, checked (today), writer and source.
+#          An existing SLUG needs --update, which replaces its body and dates it today.
+# propose  writes knowledge/inbox/<YYYYMMDD>-<host>-SLUG.md. Stdin holds the sections
+#          ## Change, ## Failure, ## Cause, ## Risk and ## Case results (## Decision for skill:).
+# search   lists facts matching any TERM, best match first, as "SLUG: first body line". It merges
+#          a local full-text index (in the git directory, rebuilt when the checkout moves) with
+#          the semantic service on basement when that answers within 3 s; --keyword skips the
+#          service. Without sqlite3 it lists the facts that contain every TERM.
+# index    lists every fact the same way.
+#
+# fact and propose commit only their own file under the sync lock, then run knowledge-sync to
+# push, unless --no-sync. The knowledge-sync timer pushes the commit later if that sync fails.
+# Exit codes: 0 done; 1 refused (invalid, exists, wrong path, checkout not ready); 2 bad use.
+# Environment: KNOWLEDGE_REPO (default ~/.agents/common); KNOWLEDGE_WRITER, else VAULT_WRITER,
+# names the writer, e.g. agent:claude; KNOWLEDGE_HOSTNAME overrides hostname;
+# KNOWLEDGE_LOCK_WAIT (seconds to wait for the sync lock, default 30);
+# KNOWLEDGE_SEMANTIC_URL (default http://100.91.221.97:8765; empty turns semantic search off),
+# KNOWLEDGE_SEMANTIC_MIN (lowest similarity kept, default 0.45), KNOWLEDGE_SEMANTIC_TIMEOUT (s, 3).
+set -euo pipefail
+
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+
+die() { # die CODE MESSAGE
+  local c="$1"
+  shift
+  printf 'knowledge-remember: %s\n' "$*" >&2
+  exit "$c"
+}
+
+find_lib() { # find_lib NAME -> prints path of the first existing candidate
+  local c
+  for c in "$here/../../knowledge-server/lib/$1" "$here/../lib/$1" "$here/$1"; do
+    if [ -f "$c" ]; then
+      printf '%s\n' "$c"
+      return 0
+    fi
+  done
+  die 1 "cannot find $1"
+}
+# shellcheck source=/dev/null
+. "$(find_lib agent-paths.sh)"
+# shellcheck source=/dev/null
+. "$(find_lib fact-check.sh)"
+# shellcheck source=/dev/null
+. "$(find_lib secret-scan.sh)"
+
+repo="${KNOWLEDGE_REPO:-$HOME/.agents/common}"
+if [ "${1-}" = --repo ]; then
+  [ "$#" -ge 2 ] || die 2 "--repo needs a directory"
+  repo="$2"
+  shift 2
+fi
+[ "$#" -ge 1 ] || die 2 "usage: knowledge-remember fact|propose|search|index (knowledge-remember --help)"
+cmd="$1"
+shift
+case "$cmd" in
+  -h | --help)
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$here/knowledge-remember"
+    exit 0
+    ;;
+esac
+cd "$repo" 2>/dev/null || die 2 "cannot enter $repo"
+host="${KNOWLEDGE_HOSTNAME:-$(hostname)}"
+today="$(date +%F)"
+
+valid_slug() { [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,79}$ ]]; }
+
+writer() { # writer -> the writer name, or die
+  local w="${KNOWLEDGE_WRITER:-${VAULT_WRITER:-}}"
+  [ -n "$w" ] || die 2 "set KNOWLEDGE_WRITER (agent:claude, agent:codex or agent:grok)"
+  [[ "$w" =~ ^[a-z]+:[a-z0-9-]+$ ]] || die 2 "writer must look like agent:claude, got: $w"
+  [ "$w" != me ] || die 2 "agents never write as me"
+  printf '%s\n' "$w"
+}
+
+one_line() { # one_line TEXT -> TEXT with newlines and tabs flattened to spaces
+  local s="${1//$'\n'/ }"
+  printf '%s' "${s//$'\t'/ }"
+}
+
+read_body() { # read_body -> stdin with outer blank lines trimmed; dies on empty
+  local body
+  body="$(cat)"
+  body="$(printf '%s\n' "$body" | sed -e '/[^[:space:]]/,$!d')"
+  [ -n "$body" ] || die 2 "the body on stdin is empty"
+  printf '%s\n' "$body"
+}
+
+first_body_line() { # first_body_line FILE -> first non-empty line after the frontmatter
+  awk 'NR == 1 && $0 == "---" { fm = 1; next }
+       fm && $0 == "---" { fm = 0; next }
+       !fm && NF { print; exit }' "$1"
+}
+
+ready() { # ready: the checkout can take a commit
+  [ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" = main ] || die 1 "$repo is not on main"
+}
+
+lock() { # lock: hold the sync lock on fd 9
+  local git_dir
+  git_dir="$(git rev-parse --git-dir)"
+  exec 9>>"$git_dir/knowledge.lock"
+  flock -w "${KNOWLEDGE_LOCK_WAIT:-30}" 9 || die 1 "the sync lock is busy; try again"
+}
+
+commit_one() { # commit_one PATH MESSAGE TMPFILE: move TMPFILE to PATH and commit only PATH
+  local path="$1" msg="$2" tmp="$3" status=A
+  [ -e "$path" ] && status=M
+  agent_path_allowed "$status" "$path" || die 1 "agents may not write $path"
+  if [ -n "$(git status --porcelain -- "$path")" ]; then
+    die 1 "$path has uncommitted changes; commit or remove them first"
+  fi
+  mv "$tmp" "$path"
+  chmod 0644 "$path"
+  if ! { git add -- "$path" && git commit -q -m "$msg" -- "$path"; }; then
+    git reset -q -- "$path" 2>/dev/null || true
+    if [ "$status" = A ]; then rm -f "$path"; else git checkout -q -- "$path" || true; fi
+    die 1 "git commit failed for $path; the checkout is as it was"
+  fi
+  printf '%s\n' "$path"
+}
+
+sync_now() { # sync_now: push now; a failure leaves the commit for the timer
+  local sync="$here/knowledge-sync" rc=0
+  [ -x "$sync" ] || sync="$(command -v knowledge-sync || true)"
+  if [ -z "$sync" ]; then
+    printf 'knowledge-remember: committed; knowledge-sync not found, the timer will push it\n' >&2
+    return 0
+  fi
+  KNOWLEDGE_REPO="$repo" "$sync" >/dev/null 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'knowledge-remember: committed; knowledge-sync exited %d, the timer will retry\n' "$rc" >&2
+  fi
+}
+
+cmd_fact() {
+  local slug="" machine="$host" source="" update=0 sync=1 w body path tmp msg reason
+  [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember fact SLUG [--machine HOST] [--source TEXT] [--update] <BODY"
+  slug="$1"
+  shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --machine) [ "$#" -ge 2 ] || die 2 "--machine needs a host"; machine="$2"; shift 2 ;;
+      --source) [ "$#" -ge 2 ] || die 2 "--source needs text"; source="$2"; shift 2 ;;
+      --update) update=1; shift ;;
+      --no-sync) sync=0; shift ;;
+      *) die 2 "unknown option: $1" ;;
+    esac
+  done
+  valid_slug "$slug" || die 2 "slug must be lowercase letters, digits and dashes: $slug"
+  [[ "$machine" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || die 2 "bad machine name: $machine"
+  w="$(writer)"
+  body="$(read_body)"
+  path="knowledge/facts/$slug.md"
+  ready
+  lock
+  if [ -e "$path" ] && [ "$update" -eq 0 ]; then
+    die 1 "$path exists: $(first_body_line "$path"). Check it, then rerun with --update"
+  fi
+  if [ ! -e "$path" ] && [ "$update" -eq 1 ]; then
+    die 1 "$path does not exist; drop --update"
+  fi
+  tmp="$(mktemp "knowledge/facts/.knowledge-remember.XXXXXX")"
+  trap 'rm -f "$tmp"' EXIT
+  {
+    printf -- '---\nkind: fact\nmachine: %s\nchecked: %s\nwriter: %s\n' "$machine" "$today" "$w"
+    [ -z "$source" ] || printf 'source: %s\n' "$(one_line "$source")"
+    printf -- '---\n%s\n' "$body"
+  } >"$tmp"
+  reason="$(fact_check "$tmp")" || die 1 "invalid fact: $reason"
+  reason="$(secret_scan "$tmp" "$path")" || die 1 "refused: $reason. The repo mirrors to GitHub"
+  msg="Fact: $(first_body_line "$tmp" | cut -c1-72)"
+  commit_one "$path" "$msg" "$tmp"
+  trap - EXIT
+  exec 9>&-
+  [ "$sync" -eq 0 ] || sync_now
+}
+
+cmd_propose() {
+  local slug="" target="" onboarding=false session="unrecorded" sync=1 id body path tmp h w reason
+  local cases=()
+  [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember propose SLUG --target TARGET [--case PATH]... <SECTIONS"
+  slug="$1"
+  shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --target) [ "$#" -ge 2 ] || die 2 "--target needs a value"; target="$2"; shift 2 ;;
+      --case) [ "$#" -ge 2 ] || die 2 "--case needs a path"; cases+=("$2"); shift 2 ;;
+      --onboarding) onboarding=true; shift ;;
+      --session) [ "$#" -ge 2 ] || die 2 "--session needs text"; session="$(one_line "$2")"; shift 2 ;;
+      --no-sync) sync=0; shift ;;
+      *) die 2 "unknown option: $1" ;;
+    esac
+  done
+  valid_slug "$slug" || die 2 "slug must be lowercase letters, digits and dashes: $slug"
+  case "$target" in
+    agents/AGENTS.md | agents/machines/*.md | agents/projects/*.md | knowledge/decisions/*.md | skill:*:*) ;;
+    *) die 2 "target must be agents/AGENTS.md, agents/machines/<host>.md, agents/projects/<file>.md, knowledge/decisions/<slug>.md or skill:<repo-path>:<file>" ;;
+  esac
+  if [ "${#cases[@]}" -eq 0 ] && [ "$onboarding" = false ]; then
+    die 2 "name at least one --case agents/cases/<slug>.md, or pass --onboarding"
+  fi
+  for h in "${cases[@]}"; do
+    [ -f "$h" ] || die 1 "case $h does not exist; add it under agents/cases/ first"
+  done
+  w="$(writer)"
+  body="$(read_body)"
+  for h in Change Failure Cause Risk 'Case results'; do
+    grep -qx "## $h" <<<"$body" || die 1 "the proposal needs a ## $h section"
+  done
+  if [[ "$target" == skill:* ]] && ! grep -qx '## Decision' <<<"$body"; then
+    die 1 "a skill: proposal needs a ## Decision section"
+  fi
+  id="$(date +%Y%m%d)-$host-$slug"
+  path="knowledge/inbox/$id.md"
+  ready
+  lock
+  [ ! -e "$path" ] || die 1 "$path already exists"
+  tmp="$(mktemp "knowledge/inbox/.knowledge-remember.XXXXXX")"
+  trap 'rm -f "$tmp"' EXIT
+  {
+    printf -- '---\nkind: proposal\nid: %s\ntarget: %s\nmachine: %s\ndate: %s\n' "$id" "$target" "$host" "$today"
+    printf 'session: %s\nwriter: %s\nonboarding: %s\n' "$session" "$w" "$onboarding"
+    if [ "${#cases[@]}" -eq 0 ]; then
+      printf 'cases: []\n'
+    else
+      printf 'cases: [%s]\n' "$(
+        IFS=,
+        printf '%s' "${cases[*]}" | sed 's/,/, /g'
+      )"
+    fi
+    printf -- '---\n%s\n' "$body"
+  } >"$tmp"
+  reason="$(secret_scan "$tmp" "$path")" || die 1 "refused: $reason. The repo mirrors to GitHub"
+  commit_one "$path" "Proposal: $id" "$tmp"
+  trap - EXIT
+  exec 9>&-
+  [ "$sync" -eq 0 ] || sync_now
+}
+
+list_facts() { # list_facts FILE... -> "SLUG: first body line" per file
+  local f
+  for f in "$@"; do
+    printf '%s: %s\n' "$(basename "$f" .md)" "$(first_body_line "$f")"
+  done
+}
+
+sql_quote() { # sql_quote TEXT -> TEXT as an SQL string literal
+  local s="${1//\'/\'\'}"
+  printf "'%s'" "$s"
+}
+
+fact_body() { # fact_body FILE -> the lines after the frontmatter
+  awk 'NR == 1 && $0 == "---" { fm = 1; next }
+       fm && $0 == "---" { fm = 0; next }
+       !fm' "$1"
+}
+
+search_index() { # search_index -> path of a current full-text index of the facts, or fail
+  command -v sqlite3 >/dev/null 2>&1 || return 1
+  local db head built f tmpdb
+  db="$(git rev-parse --git-dir)/knowledge-search.sqlite"
+  head="$(git rev-parse HEAD 2>/dev/null)" || return 1
+  if [ -s "$db" ]; then
+    built="$(sqlite3 "$db" "select value from meta where key = 'commit'" 2>/dev/null || true)"
+    if [ "$built" = "$head" ] && [ -z "$(git status --porcelain -- knowledge/facts)" ]; then
+      printf '%s\n' "$db"
+      return 0
+    fi
+  fi
+  tmpdb="$(mktemp "$db.XXXXXX")"
+  {
+    printf 'begin;\n'
+    printf "create virtual table facts using fts5(slug, body, first unindexed, tokenize='porter unicode61');\n"
+    printf 'create table meta (key text primary key, value text);\n'
+    printf "insert into meta values ('commit', %s);\n" "$(sql_quote "$head")"
+    shopt -s nullglob
+    for f in knowledge/facts/*.md; do
+      printf 'insert into facts values (%s, %s, %s);\n' \
+        "$(sql_quote "$(basename "$f" .md | tr '-' ' ')")" \
+        "$(sql_quote "$(fact_body "$f")")" \
+        "$(sql_quote "$(basename "$f" .md): $(first_body_line "$f")")"
+    done
+    printf 'commit;\n'
+  } | sqlite3 "$tmpdb" >/dev/null 2>&1 || {
+    rm -f "$tmpdb"
+    return 1
+  }
+  mv -f "$tmpdb" "$db"
+  printf '%s\n' "$db"
+}
+
+grep_search() { # grep_search TERM... -> facts containing every term, in name order
+  local files=() f term keep
+  shopt -s nullglob
+  for f in knowledge/facts/*.md; do
+    keep=1
+    for term in "$@"; do
+      grep -qiF -- "$term" "$f" || {
+        keep=0
+        break
+      }
+    done
+    [ "$keep" -eq 0 ] || files+=("$f")
+  done
+  [ "${#files[@]}" -gt 0 ] || return 0
+  list_facts "${files[@]}"
+}
+
+keyword_search() { # keyword_search TERM... -> "slug: first" lines, best first
+  local db query="" term out
+  # Each term is a quoted FTS5 phrase; OR ranks facts with more of the terms higher.
+  for term in "$@"; do
+    term="${term//\"/\"\"}"
+    query="${query:+$query OR }\"$term\""
+  done
+  if db="$(search_index)" &&
+    out="$(sqlite3 "$db" "select first from facts where facts match $(sql_quote "$query") order by bm25(facts, 3.0, 1.0) limit 20" 2>/dev/null)"; then
+    [ -z "$out" ] || printf '%s\n' "$out"
+  else
+    grep_search "$@"
+  fi
+}
+
+semantic_search() { # semantic_search TERM... -> "slug: first" lines from the semantic service
+  local url="${KNOWLEDGE_SEMANTIC_URL-http://100.91.221.97:8765}" min="${KNOWLEDGE_SEMANTIC_MIN:-0.45}"
+  [ -n "$url" ] || return 1
+  command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || return 1
+  curl -fsS -m "${KNOWLEDGE_SEMANTIC_TIMEOUT:-3}" --get --data-urlencode "q=$*" --data k=10 \
+    "$url/search" 2>/dev/null |
+    jq -r --argjson min "$min" '.results[] | select(.score >= $min) | "\(.slug): \(.first)"' 2>/dev/null
+}
+
+# fuse LIST_A LIST_B -> the two ranked "slug: first" lists merged by reciprocal rank (k = 60):
+# a fact near the top of either list, or in both, comes first. At most 20 lines.
+fuse() {
+  awk -F': ' '
+    FNR == 1 { list++ }
+    NF { slug = $1; rank[list, slug] = FNR; score[slug] += 1 / (60 + FNR); if (!(slug in line)) line[slug] = $0 }
+    END { for (s in score) printf "%.8f\t%s\n", score[s], line[s] }
+  ' "$1" "$2" | sort -t "$(printf '\t')" -k1,1gr -k2,2 | head -n 20 | cut -f2-
+}
+
+cmd_search() {
+  local keyword_only=0
+  if [ "${1-}" = --keyword ]; then
+    keyword_only=1
+    shift
+  fi
+  [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember search [--keyword] TERM..."
+  local kw sem out
+  kw="$(mktemp)"
+  sem="$(mktemp)"
+  keyword_search "$@" >"$kw"
+  if [ "$keyword_only" -eq 0 ] && semantic_search "$@" >"$sem" && [ -s "$sem" ]; then
+    out="$(fuse "$kw" "$sem")"
+  else
+    out="$(cat "$kw")"
+  fi
+  rm -f "$kw" "$sem"
+  [ -n "$out" ] || {
+    printf 'knowledge-remember: no fact matches\n' >&2
+    return 0
+  }
+  printf '%s\n' "$out"
+}
+
+cmd_index() {
+  [ "$#" -eq 0 ] || die 2 "usage: knowledge-remember index"
+  shopt -s nullglob
+  local files=(knowledge/facts/*.md)
+  [ "${#files[@]}" -eq 0 ] || list_facts "${files[@]}"
+}
+
+case "$cmd" in
+  fact) cmd_fact "$@" ;;
+  propose) cmd_propose "$@" ;;
+  search) cmd_search "$@" ;;
+  index) cmd_index "$@" ;;
+  *) die 2 "unknown command: $cmd" ;;
+esac
