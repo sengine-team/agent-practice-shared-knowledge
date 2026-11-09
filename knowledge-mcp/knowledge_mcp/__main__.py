@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import io
 import sys
 
 from knowledge_mcp.protocol import serve
 
 
 def main() -> int:
-    serve(sys.stdin, sys.stdout)
+    source = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace")
+    sink = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", newline="\n")
+    serve(source, sink)
     return 0
 
 

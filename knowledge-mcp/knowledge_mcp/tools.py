@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
+import signal
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -126,11 +128,17 @@ class _Call:
     prefix: str = ""
 
 
+def _checked(key: str, value: str) -> str:
+    if "\x00" in value:
+        raise BadArguments(f"{key} must not contain a NUL character")
+    return value
+
+
 def _required_str(args: dict[str, Json], key: str) -> str:
     value = args.get(key)
     if not isinstance(value, str) or not value:
         raise BadArguments(f"{key} must be a non-empty string")
-    return value
+    return _checked(key, value)
 
 
 def _optional_str(args: dict[str, Json], key: str) -> str | None:
@@ -139,7 +147,7 @@ def _optional_str(args: dict[str, Json], key: str) -> str | None:
         return None
     if not isinstance(value, str) or not value:
         raise BadArguments(f"{key} must be a non-empty string")
-    return value
+    return _checked(key, value)
 
 
 def _flag(args: dict[str, Json], key: str) -> bool:
@@ -161,12 +169,12 @@ def _string_list(args: dict[str, Json], key: str) -> list[str]:
     for item in value:
         if not isinstance(item, str) or not item:
             raise BadArguments(f"{key} must be a list of strings")
-        items.append(item)
+        items.append(_checked(key, item))
     return items
 
 
 def _no_dash(label: str, value: str) -> str:
-    """Refuse a value the CLI would read as an option."""
+    """Refuse a positional the CLI would read as an option. Option values are taken verbatim."""
     if value.startswith("-"):
         raise BadArguments(f"{label} must not start with '-'")
     return value
@@ -174,7 +182,7 @@ def _no_dash(label: str, value: str) -> str:
 
 def _opt(argv: list[str], flag: str, value: str | None) -> None:
     if value is not None:
-        argv.extend([flag, _no_dash(flag, value)])
+        argv.extend([flag, value])
 
 
 def _build(name: str, args: dict[str, Json]) -> _Call | None:
@@ -217,7 +225,7 @@ def _build(name: str, args: dict[str, Json]) -> _Call | None:
             argv = ["propose", _no_dash("slug", _required_str(args, "slug"))]
             _opt(argv, "--target", _required_str(args, "target"))
             for case in _string_list(args, "cases"):
-                argv.extend(["--case", _no_dash("case", case)])
+                argv.extend(["--case", case])
             if _flag(args, "onboarding"):
                 argv.append("--onboarding")
             _opt(argv, "--session", _optional_str(args, "session"))
@@ -242,33 +250,49 @@ def find_cli() -> str:
     return shutil.which(CLI_NAME) or CLI_NAME
 
 
+def _kill_group(proc: subprocess.Popen[str]) -> None:
+    """Kill the child and everything it started (curl, git, ssh), then reap it."""
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(proc.pid, signal.SIGKILL)
+    proc.kill()
+    proc.communicate()
+
+
 def _run(call: _Call) -> ToolOutcome:
     env = dict(os.environ)
     if call.writer is not None:
         env["KNOWLEDGE_WRITER"] = call.writer
     argv = [find_cli(), *call.argv]
     try:
-        done = subprocess.run(
+        proc = subprocess.Popen(
             argv,
-            input=call.stdin,
-            capture_output=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=call.timeout,
+            encoding="utf-8",
+            errors="replace",
             env=env,
-            check=False,
+            start_new_session=True,
         )
+    except (OSError, ValueError) as exc:
+        return ToolOutcome(f"cannot run knowledge-remember: {exc}", is_error=True)
+    try:
+        stdout, stderr = proc.communicate(call.stdin, timeout=call.timeout)
     except subprocess.TimeoutExpired:
+        _kill_group(proc)
         return ToolOutcome(
             f"knowledge-remember timed out after {call.timeout} s", is_error=True
         )
-    except OSError as exc:
-        return ToolOutcome(f"cannot run knowledge-remember: {exc}", is_error=True)
-    if done.returncode != 0:
-        detail = done.stderr.strip() or done.stdout.strip() or "no output"
+    except (ValueError, UnicodeError) as exc:
+        _kill_group(proc)
+        return ToolOutcome(f"cannot talk to knowledge-remember: {exc}", is_error=True)
+    if proc.returncode != 0:
+        detail = stderr.strip() or stdout.strip() or "no output"
         return ToolOutcome(
-            f"knowledge-remember exited {done.returncode}: {detail}", is_error=True
+            f"knowledge-remember exited {proc.returncode}: {detail}", is_error=True
         )
-    return ToolOutcome(call.prefix + done.stdout, is_error=False)
+    return ToolOutcome(call.prefix + stdout, is_error=False)
 
 
 def call_tool(name: str, args: dict[str, Json]) -> ToolOutcome | None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -19,7 +20,10 @@ def _call(name: str, args: dict[str, Json]) -> ToolOutcome:
     return outcome
 
 
-def test_search_argv_splits_terms(fake_cli: FakeCli) -> None:
+def test_search_argv_splits_terms(
+    fake_cli: FakeCli, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("KNOWLEDGE_WRITER", raising=False)
     outcome = _call(
         "knowledge_search",
         {"terms": "  sunshine   port ", "project": "demo", "keyword": True},
@@ -34,7 +38,7 @@ def test_search_argv_splits_terms(fake_cli: FakeCli) -> None:
         "sunshine",
         "port",
     ]
-    assert record["writer"] == os.environ.get("KNOWLEDGE_WRITER")
+    assert record["writer"] is None
 
 
 def test_search_all(fake_cli: FakeCli) -> None:
@@ -139,13 +143,101 @@ def test_nonzero_exit_is_error_with_stderr(
     assert fake_cli.record()["argv"] == ["show", "gone"]
 
 
-def test_timeout_is_error(fake_cli: FakeCli, monkeypatch: pytest.MonkeyPatch) -> None:
+def _gone(pid: int) -> bool:
+    for _ in range(40):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_timeout_kills_the_process_group(
+    fake_cli: FakeCli, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(tools, "READ_TIMEOUT_S", 1)
-    monkeypatch.setenv("FAKE_SLEEP", "5")
-    # _build reads READ_TIMEOUT_S at call time, so the patched value applies.
+    monkeypatch.setenv("FAKE_SLEEP", "20")
+    monkeypatch.setenv("FAKE_GRANDCHILD", "1")
     outcome = _call("knowledge_index", {})
     assert outcome.is_error
     assert "timed out" in outcome.text
+    record = fake_cli.record()
+    pid, grandchild = record["pid"], record["grandchild"]
+    assert isinstance(pid, int)
+    assert isinstance(grandchild, int)
+    assert _gone(pid)
+    assert _gone(grandchild)
+
+
+def test_option_values_may_start_with_dash(fake_cli: FakeCli) -> None:
+    _call(
+        "knowledge_fact",
+        {
+            "slug": "s",
+            "body": "b",
+            "writer": "w",
+            "source": "-5 degrees",
+            "machine": "-m",
+        },
+    )
+    assert fake_cli.record()["argv"] == [
+        "fact",
+        "s",
+        "--machine",
+        "-m",
+        "--source",
+        "-5 degrees",
+    ]
+    _call(
+        "knowledge_propose",
+        {"slug": "p", "target": "-t", "sections": "s", "writer": "w", "cases": ["-c"]},
+    )
+    assert fake_cli.record()["argv"] == [
+        "propose",
+        "p",
+        "--target",
+        "-t",
+        "--case",
+        "-c",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("knowledge_search", {"terms": "a\x00b"}),
+        ("knowledge_index", {"project": "a\x00b"}),
+        ("knowledge_fact", {"slug": "s", "body": "b", "writer": "w\x00"}),
+        ("knowledge_fact", {"slug": "s", "body": "b\x00", "writer": "w"}),
+        (
+            "knowledge_propose",
+            {
+                "slug": "p",
+                "target": "t",
+                "sections": "s",
+                "writer": "w",
+                "cases": ["c\x00"],
+            },
+        ),
+    ],
+)
+def test_nul_is_a_tool_error(
+    fake_cli: FakeCli, name: str, args: dict[str, Json]
+) -> None:
+    outcome = _call(name, args)
+    assert outcome.is_error
+    assert "NUL" in outcome.text
+    assert not fake_cli.log.exists()
+
+
+def test_invalid_utf8_output_does_not_raise(
+    fake_cli: FakeCli, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_BADBYTES", "1")
+    outcome = _call("knowledge_index", {})
+    assert not outcome.is_error
+    assert "bad" in outcome.text
     assert fake_cli.log.exists()
 
 

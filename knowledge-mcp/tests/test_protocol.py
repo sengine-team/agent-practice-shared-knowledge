@@ -106,3 +106,71 @@ def test_run_py_speaks_over_stdio() -> None:
     )
     assert done.returncode == 0
     assert json.loads(done.stdout) == {"jsonrpc": "2.0", "id": 1, "result": {}}
+
+
+def _ids(sink: io.StringIO) -> list[Json]:
+    return [json.loads(line) for line in sink.getvalue().splitlines()]
+
+
+def test_nul_argument_then_server_answers_next_request(fake_cli: object) -> None:
+    del fake_cli
+    call = _request(
+        "tools/call",
+        {"name": "knowledge_search", "arguments": {"terms": "a\u0000b"}},
+        1,
+    )
+    sink = io.StringIO()
+    serve(io.StringIO(call + "\n" + _request("ping", request_id=2) + "\n"), sink)
+    first, second = _ids(sink)
+    assert isinstance(first, dict)
+    result = first["result"]
+    assert isinstance(result, dict)
+    assert result["isError"] is True
+    assert second == {"jsonrpc": "2.0", "id": 2, "result": {}}
+
+
+def test_raising_handler_returns_internal_error_and_continues() -> None:
+    def handler(line: str) -> dict[str, Json] | None:
+        if '"id":1' in line:
+            raise RuntimeError("boom")
+        return handle_message(line)
+
+    source = io.StringIO(
+        _request("ping", request_id=1).replace(" ", "")
+        + "\n"
+        + _request("ping", request_id=2)
+        + "\n"
+    )
+    sink = io.StringIO()
+    serve(source, sink, handler)
+    first, second = _ids(sink)
+    assert first == {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "error": {"code": -32603, "message": "internal error"},
+    }
+    assert second == {"jsonrpc": "2.0", "id": 2, "result": {}}
+
+
+def test_deeply_nested_json_does_not_end_the_session() -> None:
+    deep = "[" * 100000 + "]" * 100000
+    sink = io.StringIO()
+    serve(io.StringIO(deep + "\n" + _request("ping", request_id=3) + "\n"), sink)
+    first, second = _ids(sink)
+    assert isinstance(first, dict)
+    assert first["error"] is not None
+    assert second == {"jsonrpc": "2.0", "id": 3, "result": {}}
+
+
+def test_invalid_utf8_input_bytes_do_not_end_the_loop() -> None:
+    payload = b"\xff\xfe bad\n" + _request("ping", request_id=4).encode() + b"\n"
+    done = subprocess.run(
+        [sys.executable, str(RUN_PY)],
+        input=payload,
+        capture_output=True,
+        timeout=15,
+        check=False,
+    )
+    lines = [json.loads(line) for line in done.stdout.decode().splitlines()]
+    assert lines[0]["error"]["code"] == -32700
+    assert lines[1] == {"jsonrpc": "2.0", "id": 4, "result": {}}

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import sys
+import traceback
 from typing import TYPE_CHECKING
 
 from knowledge_mcp.tools import TOOL_DEFINITIONS, Json, call_tool
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from typing import TextIO
 
 SERVER_NAME = "agent-knowledge"
@@ -19,6 +21,7 @@ PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
 METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
+INTERNAL_ERROR = -32603
 
 
 def _error(request_id: Json, code: int, message: str) -> dict[str, Json]:
@@ -94,13 +97,40 @@ def handle_message(line: str) -> dict[str, Json] | None:
             return _error(request_id, METHOD_NOT_FOUND, f"method not found: {method}")
 
 
-def serve(source: TextIO, sink: TextIO) -> None:
+def _recover_id(line: str) -> Json:
+    """Best-effort request id from a line whose handler failed."""
+    try:
+        message: Json = json.loads(line)
+    except (ValueError, RecursionError):
+        return None
+    if isinstance(message, dict):
+        request_id = message.get("id")
+        if isinstance(request_id, str | int):
+            return request_id
+    return None
+
+
+def _safe_handle(
+    line: str, handler: Callable[[str], dict[str, Json] | None]
+) -> dict[str, Json] | None:
+    try:
+        return handler(line)
+    except Exception:  # keep the session alive; report and log everything else
+        traceback.print_exc(file=sys.stderr)
+        return _error(_recover_id(line), INTERNAL_ERROR, "internal error")
+
+
+def serve(
+    source: TextIO,
+    sink: TextIO,
+    handler: Callable[[str], dict[str, Json] | None] = handle_message,
+) -> None:
     """Read one message per line from source; write one response per line to sink."""
     for raw in source:
         line = raw.strip()
         if not line:
             continue
-        response = handle_message(line)
+        response = _safe_handle(line, handler)
         if response is None:
             continue
         sink.write(json.dumps(response, separators=(",", ":")) + "\n")

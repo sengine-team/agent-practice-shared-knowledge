@@ -12,14 +12,17 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 FAKE_SOURCE = f"""#!{sys.executable}
-import json, os, sys, time
+import json, os, subprocess, sys, time
 log = os.environ["FAKE_LOG"]
 record = {{
     "argv": sys.argv[1:],
     "writer": os.environ.get("KNOWLEDGE_WRITER"),
     "stdin": sys.stdin.read(),
     "cwd": os.getcwd(),
+    "pid": os.getpid(),
 }}
+if os.environ.get("FAKE_GRANDCHILD"):
+    record["grandchild"] = subprocess.Popen(["sleep", "30"]).pid
 with open(log, "w") as handle:
     json.dump(record, handle)
 sleep = float(os.environ.get("FAKE_SLEEP", "0"))
@@ -28,6 +31,8 @@ if sleep:
 code = int(os.environ.get("FAKE_EXIT", "0"))
 if code:
     sys.stderr.write("refused: fake reason\\n")
+elif os.environ.get("FAKE_BADBYTES"):
+    sys.stdout.buffer.write(b"bad \\xff byte\\n")
 else:
     sys.stdout.write("fake output\\n")
 sys.exit(code)
@@ -53,4 +58,6 @@ def fake_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeCli:
     monkeypatch.setenv("FAKE_LOG", str(log))
     monkeypatch.delenv("FAKE_EXIT", raising=False)
     monkeypatch.delenv("FAKE_SLEEP", raising=False)
+    monkeypatch.delenv("FAKE_GRANDCHILD", raising=False)
+    monkeypatch.delenv("FAKE_BADBYTES", raising=False)
     return FakeCli(log)
