@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2088 # expected doc text holds literal backticks, $names and ~ paths
 # Content tests for the docs: knowledge-sync/README.md must keep covering the operations it
 # documents, and docs/rollout.md must list every cutover step.
 set -euo pipefail
@@ -86,6 +87,134 @@ rollout_lists_steps() {
   check "${FUNCNAME[0]} no local tag a bundle clone lacks" lacks 'import-baseline' "$ROLLOUT"
 }
 
+# section FILE HEADING-PREFIX -> the lines from that heading up to the next heading of any level;
+# a # line inside a fenced code block is not a heading
+section() {
+  awk -v h="$2" '
+    !f && index($0, h) == 1 { f = 1; print; next }
+    f && /^```/ { c = !c; print; next }
+    f && !c && /^#/ { exit }
+    f' "$1"
+}
+has() { grep -qF -- "$1" <<<"$2"; }
+has_re() { grep -qE -- "$1" <<<"$2"; }
+
+sync_readme_projects_explains_default() {
+  local s
+  # Joined into one line, so a phrase may wrap; matched without case, so it may start a sentence.
+  s="$(section "$README" '### Projects' | tr '\n' ' ' | tr -s ' ' | tr '[:upper:]' '[:lower:]')"
+  check "${FUNCNAME[0]} section found" test -n "$s"
+  for want in 'no project by default' 'most facts describe a machine' 'agents usually run inside some repo' \
+    'a missing tag only costs ranking' 'a wrong tag adds noise to every session in that project' \
+    'knowledge-remember project'; do
+    check "${FUNCNAME[0]} says $want" has "$want" "$s"
+  done
+  check "${FUNCNAME[0]} no relative link to a knowledge/README.md this repo lacks" \
+    lacks '\]\(\.\./knowledge/README\.md' "$README"
+  check "${FUNCNAME[0]} names the common repo's knowledge/README.md" \
+    has 'the common repo'"'"'s `knowledge/README.md`' "$(tr '\n' ' ' <"$README" | tr -s ' ')"
+}
+
+rollout_step2_backs_up_and_undoes_in_order() {
+  local s
+  s="$(section "$ROLLOUT" '## Step 2: ')"
+  local f
+  for f in '~/.claude/settings.json' '~/.codex/hooks.json' '~/.grok/hooks/knowledge-sync.json'; do
+    check "${FUNCNAME[0]} backs up $f" has "$f" "$s"
+  done
+  check "${FUNCNAME[0]} backs up only what exists" has 'only if it exists' "$s"
+  check "${FUNCNAME[0]} undo restores links from the saved list" has 'done <~/knowledge-links-before.txt' "$s"
+  check "${FUNCNAME[0]} undo does not rebuild links from the common repo" \
+    not has_re 'ln -sfn "\$common/knowledge-sync/bin' "$s"
+  local undo k n prev=0 order_ok=1
+  # The undo's first code block, so the prose that names the same files does not count.
+  undo="$(awk '/^Undo/ { u = 1 } u && /^```bash/ { f = 1; next } f && /^```$/ { exit } f' <<<"$s")"
+  for k in 'claude plugin uninstall' 'codex plugin remove' 'done <~/knowledge-links-before.txt' \
+    '~/knowledge-hooks-before' 'knowledge-sync-receipt-before "$receipt"'; do
+    n="$(awk -v k="$k" 'index($0, k) { print NR; exit }' <<<"$undo")"
+    if [ -z "$n" ] || [ "$n" -le "$prev" ]; then order_ok=0; fi
+    prev="${n:-0}"
+  done
+  check "${FUNCNAME[0]} undo order: plugins, links, hook files, receipt" test "$order_ok" -eq 1
+}
+
+rollout_step6_rebases_and_checks() {
+  local s order
+  s="$(section "$ROLLOUT" '## Step 6: ')"
+  order="$(grep -oE "^(git add -A|git commit|git fetch origin|git rebase origin/main|git log -1 --format='%ae %ce'|git diff --stat origin/main|bash tests/test-knowledge-content.bash|GIT_SSH_COMMAND=.* git push origin HEAD:main)" <<<"$s" |
+    sed -E 's/^GIT_SSH_COMMAND=.*/push/' | awk '!seen[$0]++' | paste -sd'|')"
+  check "${FUNCNAME[0]} commands in order ($order)" test "$order" = \
+    "git add -A|git commit|git fetch origin|git rebase origin/main|git log -1 --format='%ae %ce'|git diff --stat origin/main|bash tests/test-knowledge-content.bash|push"
+  check "${FUNCNAME[0]} names the owner email" has '7564298+ntwest@users.noreply.github.com' "$s"
+  check "${FUNCNAME[0]} says why it rebases" has 'refuses a non-fast-forward' "$s"
+}
+
+rollout_gates_before_step6() {
+  local gate fix
+  gate="$(section "$ROLLOUT" '### Before step 6: check every machine')"
+  fix="$(section "$ROLLOUT" '### Before step 6: ship the install-agent-instructions alert fix')"
+  check "${FUNCNAME[0]} machine gate exists" test -n "$gate"
+  check "${FUNCNAME[0]} alert fix step exists" test -n "$fix"
+  check "${FUNCNAME[0]} gate reads the knowledge-sync link" has 'readlink -f ~/.local/bin/knowledge-sync' "$gate"
+  check "${FUNCNAME[0]} gate reads the receipt version" \
+    has '~/.local/state/installed-components/knowledge-sync/version' "$gate"
+  check "${FUNCNAME[0]} gate checks the alert lookup" has 'alert.sh' "$gate"
+  check "${FUNCNAME[0]} gate covers all four" has 'all four' "$gate"
+  check "${FUNCNAME[0]} recovery for a machine that was off" has 'was off during step 6' "$gate"
+  check "${FUNCNAME[0]} alert fix needs owner approval" has 'Needs owner approval: yes' "$fix"
+  check "${FUNCNAME[0]} alert fix has a check" has 'Check' "$fix"
+  check "${FUNCNAME[0]} alert fix has an undo" has 'Undo' "$fix"
+  check "${FUNCNAME[0]} alert fix names its branch" has 'work/agent-knowledge-alert' "$fix"
+  local fix_line gate_line step6_line
+  fix_line="$(awk -v h='### Before step 6: ship' 'index($0, h) == 1 { print NR; exit }' "$ROLLOUT")"
+  gate_line="$(awk -v h='### Before step 6: check every machine' 'index($0, h) == 1 { print NR; exit }' "$ROLLOUT")"
+  step6_line="$(awk -v h='## Step 6: ' 'index($0, h) == 1 { print NR; exit }' "$ROLLOUT")"
+  check "${FUNCNAME[0]} fix, then gate, then step 6" \
+    test "${fix_line:-0}" -gt 0 -a "${fix_line:-0}" -lt "${gate_line:-0}" -a "${gate_line:-0}" -lt "${step6_line:-0}"
+}
+
+rollout_submits_proposal_before_step7() {
+  local s gate
+  s="$(section "$ROLLOUT" '### Before step 7: submit the AGENTS.md proposal')"
+  check "${FUNCNAME[0]} section exists" test -n "$s"
+  for want in '~/.agents/common' 'agents/cases/knowledge-project-scope.md' 'knowledge-sync' \
+    "KNOWLEDGE_WRITER=agent:claude knowledge-remember propose agents-md-knowledge-skill --target agents/AGENTS.md --case agents/cases/knowledge-project-scope.md --case agents/cases/vault-writer-as-codex.md --session '<harness and id>' <docs/proposal/agents-md-knowledge-skill.md" \
+    'knowledge-review list' 'rejects'; do
+    check "${FUNCNAME[0]} mentions $want" has "$want" "$s"
+  done
+  gate="$(section "$ROLLOUT" '## Step 7: ')"
+  for want in '- [ ] Step 2 passes on all four machines' '- [ ] The `using-knowledge` skill loads in Claude, in Codex and in Grok' \
+    '- [ ] Both cases are re-run live'; do
+    check "${FUNCNAME[0]} step 7 gate: $want" has "$want" "$gate"
+  done
+  local p="$ROOT/docs/proposal/agents-md-knowledge-skill.md" results risk c
+  results="$(section "$p" '## Case results' | tr '\n' ' ' | tr -s ' ')"
+  for c in agents/cases/knowledge-project-scope.md agents/cases/vault-writer-as-codex.md; do
+    check "${FUNCNAME[0]} proposal: $c to be re-run live" \
+      has_re "${c//./\\.}( \\(new\\))?: to be re-run live before approval" "$results"
+  done
+  check "${FUNCNAME[0]} proposal: both cases marked to be re-run" \
+    test "$(grep -o 'to be re-run live before approval' <<<"$results" | wc -l)" -eq 2
+  risk="$(section "$p" '## Risk' | tr '\n' ' ' | tr -s ' ')"
+  check "${FUNCNAME[0]} proposal risk states the step 2 gate" has 'Step 2 of the agent-knowledge rollout passes on all four machines' "$risk"
+  check "${FUNCNAME[0]} proposal risk states the Grok choice" has 'Grok cannot load it' "$risk"
+  check "${FUNCNAME[0]} proposal risk states the live re-run" has 'Both cases below are re-run live' "$risk"
+  check "${FUNCNAME[0]} proposal file is in the repo" test -f "$p"
+  check "${FUNCNAME[0]} case file is in the repo" test -f "$ROOT/docs/proposal/knowledge-project-scope.md"
+}
+
+rollout_maps_folders_to_steps() {
+  local s
+  s="$(section "$ROLLOUT" '### Later releases')"
+  check "${FUNCNAME[0]} section exists" test -n "$s"
+  check "${FUNCNAME[0]} knowledge-server" has_re '^\| `knowledge-server/` \| Step 3' "$s"
+  check "${FUNCNAME[0]} knowledge-semantic" has_re '^\| `knowledge-semantic/` \| Step 4' "$s"
+  check "${FUNCNAME[0]} knowledge-sync" has_re '^\| `knowledge-sync/` \| Step 2' "$s"
+  check "${FUNCNAME[0]} knowledge-mcp" has_re '^\| `knowledge-mcp/` \| Step 2' "$s"
+  check "${FUNCNAME[0]} plugin" has_re '^\| `plugin/` or anything the plugin bundles \| Step 5' "$s"
+  check "${FUNCNAME[0]} client change rebuilds the plugin" has 'always include rebuilding the plugin' "$s"
+}
+
 semantic_readme_cli_sends_no_project() {
   local r="$ROOT/knowledge-semantic/README.md"
   # shellcheck disable=SC2016 # backticks are literal Markdown in the expected text
@@ -96,6 +225,12 @@ semantic_readme_cli_sends_no_project() {
 
 sync_readme_covers_operations
 sync_readme_names_this_repo
+sync_readme_projects_explains_default
+rollout_step2_backs_up_and_undoes_in_order
+rollout_step6_rebases_and_checks
+rollout_gates_before_step6
+rollout_submits_proposal_before_step7
+rollout_maps_folders_to_steps
 semantic_readme_cli_sends_no_project
 rollout_lists_steps
 

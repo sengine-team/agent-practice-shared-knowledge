@@ -36,14 +36,19 @@ knowledge-remember show omarchy-main-dvdauthor                          # the wh
 
 A fact gets `kind`, `machine` (this host unless `--machine`), `checked` (today), `writer` and an
 optional `source`. An existing slug is refused until you check it and pass `--update`. A proposal
-gets its id, `date`, `session` and `writer`; stdin holds the sections listed in
-[`knowledge/README.md`](../knowledge/README.md). `knowledge-remember` exits 0 when done, 1 when it refused
+gets its id, `date`, `session` and `writer`; stdin holds the sections listed in the common repo's
+`knowledge/README.md`. `knowledge-remember` exits 0 when done, 1 when it refused
 and changed nothing, and 2 on bad use.
 
 ### Projects
 
 A fact may carry `project: NAME`, the directory name of the repo it is about. Facts without one
 stay valid and apply everywhere.
+
+`fact` adds no project by default. Most facts describe a machine, and agents usually run inside
+some repo, so a default taken from the folder would tag machine facts with whatever project the
+agent happened to be in. The two mistakes cost different amounts: a missing tag only costs ranking,
+because search still finds the fact, but a wrong tag adds noise to every session in that project.
 
 - `fact --project NAME` adds the field. `--project .` uses the main checkout of the folder you
   run it from, worktrees included, and exits 2 outside git. `--no-project` leaves it out. With
@@ -63,6 +68,10 @@ stay valid and apply everywhere.
   reads it: `project:se-llm` and `project:  se-llm ` both mean `se-llm`.
 - `index --project NAME` lists only that project's facts. `index` alone lists every fact.
 - `show SLUG` prints the fact file as written, or exits 1 if there is no such fact.
+- `knowledge-remember project [DIR]` prints the project name of DIR, by default the folder you run
+  it from, using the same rules as `search`. It prints nothing outside git or for a name that is
+  not valid, and exits 0 either way; only bad use exits 2. It needs no facts checkout. The plugin's
+  SessionStart hook uses it, so the hook and the CLI cannot disagree on a name.
 
 ### Search
 
