@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import contextlib
 import os
+import signal
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -168,11 +170,23 @@ def test_nonzero_exit_is_error_with_stderr(
     assert fake_cli.record()["argv"] == ["show", "gone"]
 
 
+def _is_zombie(pid: int) -> bool:
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return False
+    # The state letter follows the last ")" (the command name may hold spaces and parens).
+    return stat.rpartition(")")[2].split()[0] == "Z"
+
+
 def _gone(pid: int) -> bool:
+    """True once the process is dead. A zombie is dead: it only awaits its parent's wait()."""
     for _ in range(40):
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
+            return True
+        if _is_zombie(pid):
             return True
         time.sleep(0.05)
     return False
@@ -193,6 +207,27 @@ def test_timeout_kills_the_process_group(
     assert isinstance(grandchild, int)
     assert _gone(pid)
     assert _gone(grandchild)
+
+
+def test_detached_descendant_holding_the_pipes_cannot_hang_the_server(
+    fake_cli: FakeCli, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tools, "READ_TIMEOUT_S", 1)
+    monkeypatch.setattr(tools, "KILL_WAIT_S", 1)
+    monkeypatch.setenv("FAKE_SLEEP", "20")
+    monkeypatch.setenv("FAKE_DETACHED", "1")
+    started = time.monotonic()
+    try:
+        outcome = _call("knowledge_index", {})
+    finally:
+        detached = fake_cli.record().get("detached") if fake_cli.log.exists() else None
+        if isinstance(detached, int):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(detached, signal.SIGKILL)
+    assert time.monotonic() - started < 6
+    assert outcome.is_error
+    assert "timed out" in outcome.text
+    assert "still holds" in outcome.text
 
 
 def test_option_values_may_start_with_dash(fake_cli: FakeCli) -> None:
@@ -297,3 +332,116 @@ def test_bad_arguments_are_errors(
 
 def test_unknown_tool_returns_none() -> None:
     assert call_tool("nope", {}) is None
+
+
+def _project_description(tool_name: str) -> str:
+    definition = next(t for t in tools.TOOL_DEFINITIONS if t["name"] == tool_name)
+    schema = definition["inputSchema"]
+    assert isinstance(schema, dict)
+    props = schema["properties"]
+    assert isinstance(props, dict)
+    project = props["project"]
+    assert isinstance(project, dict)
+    description = project["description"]
+    assert isinstance(description, str)
+    return description
+
+
+@pytest.mark.parametrize("tool_name", ["knowledge_search", "knowledge_index"])
+def test_project_description_is_truthful_about_the_default(tool_name: str) -> None:
+    description = _project_description(tool_name)
+    assert "Omit to use" not in description
+    assert "folder the server was started in" in description
+    assert "reorders" in description
+
+
+def test_search_refuses_project_with_all(fake_cli: FakeCli) -> None:
+    outcome = _call("knowledge_search", {"terms": "x", "project": "demo", "all": True})
+    assert outcome.is_error
+    assert outcome.text.startswith("bad arguments:")
+    assert "project" in outcome.text
+    assert "all" in outcome.text
+    assert not fake_cli.log.exists()
+
+
+def test_fact_refuses_project_with_no_project(fake_cli: FakeCli) -> None:
+    outcome = _call(
+        "knowledge_fact",
+        {
+            "slug": "s",
+            "body": "b",
+            "writer": "w",
+            "project": "demo",
+            "no_project": True,
+        },
+    )
+    assert outcome.is_error
+    assert outcome.text.startswith("bad arguments:")
+    assert "project" in outcome.text
+    assert "no_project" in outcome.text
+    assert not fake_cli.log.exists()
+
+
+def _executable(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n")
+    path.chmod(0o755)
+    return path
+
+
+@pytest.fixture
+def bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A fake plugin layout: <root>/mcp/knowledge_mcp/tools.py with <root>/bin beside mcp."""
+    root = tmp_path / "plugin"
+    monkeypatch.setattr(
+        tools, "__file__", str(root / "mcp" / "knowledge_mcp" / "tools.py")
+    )
+    (root / "mcp" / "knowledge_mcp").mkdir(parents=True)
+    monkeypatch.delenv("KNOWLEDGE_REMEMBER", raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path / "emptybin"))
+    return root
+
+
+def test_find_cli_override_wins(bundle: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _executable(bundle / "bin" / tools.CLI_NAME)
+    monkeypatch.setenv("KNOWLEDGE_REMEMBER", "/somewhere/else")
+    assert tools.find_cli() == "/somewhere/else"
+
+
+def test_find_cli_empty_override_is_ignored(
+    bundle: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundled = _executable(bundle / "bin" / tools.CLI_NAME)
+    monkeypatch.setenv("KNOWLEDGE_REMEMBER", "")
+    assert tools.find_cli() == str(bundled)
+
+
+def test_find_cli_prefers_bundled_over_path(
+    bundle: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundled = _executable(bundle / "bin" / tools.CLI_NAME)
+    _executable(tmp_path / "pathbin" / tools.CLI_NAME)
+    monkeypatch.setenv("PATH", str(tmp_path / "pathbin"))
+    assert tools.find_cli() == str(bundled)
+
+
+def test_find_cli_skips_a_bundled_file_that_is_not_executable(
+    bundle: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plain = bundle / "bin" / tools.CLI_NAME
+    plain.parent.mkdir(parents=True)
+    plain.write_text("#!/bin/sh\n")
+    plain.chmod(0o644)
+    on_path = _executable(tmp_path / "pathbin" / tools.CLI_NAME)
+    monkeypatch.setenv("PATH", str(tmp_path / "pathbin"))
+    assert tools.find_cli() == str(on_path)
+
+
+def test_find_cli_falls_back_to_path_then_bare_name(
+    bundle: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert bundle.exists()
+    assert tools.find_cli() == tools.CLI_NAME
+    on_path = _executable(tmp_path / "pathbin" / tools.CLI_NAME)
+    monkeypatch.setenv("PATH", str(tmp_path / "pathbin"))
+    assert tools.find_cli() == str(on_path)

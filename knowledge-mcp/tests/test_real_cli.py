@@ -1,0 +1,140 @@
+"""Smoke tests: each tool against the real knowledge-remember and a temporary data repo.
+
+The MCP tools cannot pass --no-sync, so the CLI runs from a copy with no knowledge-sync
+beside it, and the PATH holds a stub that records the call instead of pushing anything.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from knowledge_mcp.tools import SHOW_PREFIX, Json, ToolOutcome, call_tool
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+REAL_CLI = REPO_ROOT / "knowledge-sync" / "bin" / "knowledge-remember"
+SERVER_LIB = REPO_ROOT / "knowledge-server" / "lib"
+FACT = (
+    "---\nmachine: omarchy-main\nverified: 2026-11-01\nsource: smoke\n"
+    "project: demo\n---\nSunshine listens on port 47989.\n"
+)
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+@pytest.fixture
+def data_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    tree = tmp_path / "tree"
+    bin_dir = tree / "knowledge-sync" / "bin"
+    bin_dir.mkdir(parents=True)
+    cli = bin_dir / "knowledge-remember"
+    shutil.copy2(REAL_CLI, cli)
+    shutil.copytree(SERVER_LIB, tree / "knowledge-server" / "lib")
+
+    stub_dir = tmp_path / "stubbin"
+    stub_dir.mkdir()
+    sync_log = tmp_path / "sync.log"
+    stub = stub_dir / "knowledge-sync"
+    stub.write_text(f'#!/bin/sh\necho called >>"{sync_log}"\n')
+    stub.chmod(0o755)
+
+    repo = tmp_path / "data"
+    for sub in ("knowledge/facts", "knowledge/inbox", "agents/cases"):
+        (repo / sub).mkdir(parents=True)
+    (repo / "knowledge" / "facts" / "sunshine-port.md").write_text(FACT)
+    (repo / "agents" / "cases" / "case-one.md").write_text("# Case one\n")
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    identity = {
+        "GIT_AUTHOR_NAME": "Owner",
+        "GIT_AUTHOR_EMAIL": "owner@example.invalid",
+        "GIT_COMMITTER_NAME": "Owner",
+        "GIT_COMMITTER_EMAIL": "owner@example.invalid",
+    }
+    for key, value in identity.items():
+        monkeypatch.setenv(key, value)
+    _git(repo, "commit", "-q", "-m", "seed")
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("KNOWLEDGE_REMEMBER", str(cli))
+    monkeypatch.setenv("KNOWLEDGE_REPO", str(repo))
+    monkeypatch.setenv("KNOWLEDGE_SEMANTIC_URL", "")
+    monkeypatch.setenv("KNOWLEDGE_HOSTNAME", "test-host")
+    monkeypatch.setenv("PATH", f"{stub_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.chdir(tmp_path)
+    return repo
+
+
+def _call(name: str, args: dict[str, Json]) -> ToolOutcome:
+    outcome = call_tool(name, args)
+    assert outcome is not None
+    return outcome
+
+
+def test_search_finds_the_fact(data_repo: Path) -> None:
+    assert data_repo.exists()
+    outcome = _call("knowledge_search", {"terms": "sunshine", "keyword": True})
+    assert not outcome.is_error, outcome.text
+    assert "sunshine-port" in outcome.text
+
+
+def test_index_lists_the_fact(data_repo: Path) -> None:
+    assert data_repo.exists()
+    outcome = _call("knowledge_index", {})
+    assert not outcome.is_error, outcome.text
+    assert "sunshine-port [demo]" in outcome.text
+
+
+def test_show_has_the_data_prefix(data_repo: Path) -> None:
+    assert data_repo.exists()
+    outcome = _call("knowledge_show", {"slug": "sunshine-port"})
+    assert not outcome.is_error, outcome.text
+    assert outcome.text.startswith(SHOW_PREFIX)
+    assert "port 47989" in outcome.text
+
+
+def test_fact_writes_the_file_with_its_project(data_repo: Path) -> None:
+    outcome = _call(
+        "knowledge_fact",
+        {
+            "slug": "new-fact",
+            "body": "The router is at 192.168.1.1.\n",
+            "writer": "agent:claude",
+            "project": "demo",
+            "source": "checked in smoke test",
+        },
+    )
+    assert not outcome.is_error, outcome.text
+    text = (data_repo / "knowledge" / "facts" / "new-fact.md").read_text()
+    assert "\nproject: demo\n" in text
+    assert "The router is at 192.168.1.1." in text
+    assert (data_repo.parent / "sync.log").read_text() == "called\n"
+
+
+def test_propose_writes_an_inbox_file(data_repo: Path) -> None:
+    outcome = _call(
+        "knowledge_propose",
+        {
+            "slug": "prefer-x",
+            "target": "agents/AGENTS.md",
+            "sections": (
+                "## Change\nUse x.\n## Failure\nY broke.\n## Cause\nZ.\n"
+                "## Risk\nLow.\n## Case results\nRe-ran case-one: pass.\n"
+            ),
+            "writer": "agent:claude",
+            "cases": ["agents/cases/case-one.md"],
+        },
+    )
+    assert not outcome.is_error, outcome.text
+    written = [p for p in (data_repo / "knowledge" / "inbox").iterdir() if p.is_file()]
+    assert len(written) == 1
+    assert "prefer-x" in written[0].name
+    assert "agents/AGENTS.md" in written[0].read_text()

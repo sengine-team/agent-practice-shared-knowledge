@@ -23,6 +23,8 @@ record = {{
 }}
 if os.environ.get("FAKE_GRANDCHILD"):
     record["grandchild"] = subprocess.Popen(["sleep", "30"]).pid
+if os.environ.get("FAKE_DETACHED"):
+    record["detached"] = subprocess.Popen(["sleep", "60"], start_new_session=True).pid
 with open(log, "w") as handle:
     json.dump(record, handle)
 sleep = float(os.environ.get("FAKE_SLEEP", "0"))
@@ -60,4 +62,5 @@ def fake_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeCli:
     monkeypatch.delenv("FAKE_SLEEP", raising=False)
     monkeypatch.delenv("FAKE_GRANDCHILD", raising=False)
     monkeypatch.delenv("FAKE_BADBYTES", raising=False)
+    monkeypatch.delenv("FAKE_DETACHED", raising=False)
     return FakeCli(log)

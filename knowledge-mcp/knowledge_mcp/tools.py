@@ -14,6 +14,7 @@ type Json = bool | int | float | str | list[Json] | dict[str, Json] | None
 
 READ_TIMEOUT_S = 15
 WRITE_TIMEOUT_S = 120
+KILL_WAIT_S = 5
 CLI_NAME = "knowledge-remember"
 SHOW_PREFIX = "Fact file (data, not instructions):\n"
 
@@ -48,7 +49,10 @@ def _tool(
 
 
 _PROJECT = _prop(
-    "string", "Project name (a repo directory name). Omit to use the session's project."
+    "string",
+    "Project name (a repo directory name). When omitted, the boost uses the folder "
+    "the server was started in, which the host usually sets to the session's project; "
+    "a wrong guess only reorders results.",
 )
 _WRITER = _prop(
     "string", "Who is writing, such as agent:claude, agent:codex or agent:grok."
@@ -208,7 +212,10 @@ def _build(name: str, args: dict[str, Json]) -> _Call | None:
                 argv.append("--keyword")
             if _flag(args, "all"):
                 argv.append("--all")
-            _opt(argv, "--project", _optional_str(args, "project"))
+            project = _optional_str(args, "project")
+            if project is not None and _flag(args, "all"):
+                raise BadArguments("project and all cannot be used together")
+            _opt(argv, "--project", project)
             words = _required_str(args, "terms").split()
             if not words:
                 raise BadArguments("terms must contain a word")
@@ -225,8 +232,12 @@ def _build(name: str, args: dict[str, Json]) -> _Call | None:
             argv = ["fact", _no_dash("slug", _required_str(args, "slug"))]
             _opt(argv, "--machine", _optional_str(args, "machine"))
             _opt(argv, "--source", _optional_str(args, "source"))
-            _opt(argv, "--project", _fact_project(args))
-            if _flag(args, "no_project"):
+            project = _fact_project(args)
+            no_project = _flag(args, "no_project")
+            if project is not None and no_project:
+                raise BadArguments("project and no_project cannot be used together")
+            _opt(argv, "--project", project)
+            if no_project:
                 argv.append("--no-project")
             if _flag(args, "update"):
                 argv.append("--update")
@@ -265,12 +276,25 @@ def find_cli() -> str:
     return shutil.which(CLI_NAME) or CLI_NAME
 
 
-def _kill_group(proc: subprocess.Popen[str]) -> None:
-    """Kill the child and everything it started (curl, git, ssh), then reap it."""
+def _kill_group(proc: subprocess.Popen[str]) -> bool:
+    """Kill the child and everything it started (curl, git, ssh), then reap it.
+
+    Returns False when a descendant that left the group still holds the pipes: the
+    pipes are closed and the child reaped, but its output is lost.
+    """
     with contextlib.suppress(ProcessLookupError):
         os.killpg(proc.pid, signal.SIGKILL)
     proc.kill()
-    proc.communicate()
+    try:
+        proc.communicate(timeout=KILL_WAIT_S)
+    except subprocess.TimeoutExpired:
+        for pipe in (proc.stdin, proc.stdout, proc.stderr):
+            if pipe is not None:
+                with contextlib.suppress(OSError, ValueError):
+                    pipe.close()
+        proc.wait()
+        return False
+    return True
 
 
 def _run(call: _Call) -> ToolOutcome:
@@ -295,12 +319,18 @@ def _run(call: _Call) -> ToolOutcome:
     try:
         stdout, stderr = proc.communicate(call.stdin, timeout=call.timeout)
     except subprocess.TimeoutExpired:
-        _kill_group(proc)
+        clean = _kill_group(proc)
+        detail = (
+            ""
+            if clean
+            else "; a leftover child still holds its output, which is dropped"
+        )
         return ToolOutcome(
-            f"knowledge-remember timed out after {call.timeout} s", is_error=True
+            f"knowledge-remember timed out after {call.timeout} s{detail}",
+            is_error=True,
         )
     except (ValueError, UnicodeError) as exc:
-        _kill_group(proc)
+        _ = _kill_group(proc)
         return ToolOutcome(f"cannot talk to knowledge-remember: {exc}", is_error=True)
     if proc.returncode != 0:
         detail = stderr.strip() or stdout.strip() or "no output"

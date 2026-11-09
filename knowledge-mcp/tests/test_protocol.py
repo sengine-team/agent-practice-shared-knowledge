@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 from knowledge_mcp.protocol import handle_message, serve
 
 if TYPE_CHECKING:
@@ -108,12 +110,54 @@ def test_run_py_speaks_over_stdio() -> None:
     assert json.loads(done.stdout) == {"jsonrpc": "2.0", "id": 1, "result": {}}
 
 
+@pytest.mark.parametrize("request_id", [7, "abc-1"])
+@pytest.mark.usefixtures("fake_cli")
+def test_tools_call_success_shape_and_id_echo(request_id: int | str) -> None:
+    message: dict[str, Json] = {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": "tools/call",
+        "params": {"name": "knowledge_index", "arguments": {}},
+    }
+    response = handle_message(json.dumps(message))
+    assert response == {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "result": {
+            "content": [{"type": "text", "text": "fake output\n"}],
+            "isError": False,
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "params",
+    [{"arguments": {}}, {"name": "knowledge_index", "arguments": "no"}],
+    ids=["missing-name", "non-dict-arguments"],
+)
+def test_tools_call_bad_params_is_invalid_params(params: dict[str, Json]) -> None:
+    response = handle_message(_request("tools/call", params))
+    assert response is not None
+    error = response["error"]
+    assert isinstance(error, dict)
+    assert error["code"] == -32602
+
+
+def test_json_array_body_is_invalid_request() -> None:
+    response = handle_message("[1, 2]")
+    assert response is not None
+    error = response["error"]
+    assert isinstance(error, dict)
+    assert error["code"] == -32600
+    assert response["id"] is None
+
+
 def _ids(sink: io.StringIO) -> list[Json]:
     return [json.loads(line) for line in sink.getvalue().splitlines()]
 
 
-def test_nul_argument_then_server_answers_next_request(fake_cli: object) -> None:
-    del fake_cli
+@pytest.mark.usefixtures("fake_cli")
+def test_nul_argument_then_server_answers_next_request() -> None:
     call = _request(
         "tools/call",
         {"name": "knowledge_search", "arguments": {"terms": "a\u0000b"}},
@@ -158,7 +202,7 @@ def test_deeply_nested_json_does_not_end_the_session() -> None:
     serve(io.StringIO(deep + "\n" + _request("ping", request_id=3) + "\n"), sink)
     first, second = _ids(sink)
     assert isinstance(first, dict)
-    assert first["error"] is not None
+    assert first["error"] == {"code": -32603, "message": "internal error"}
     assert second == {"jsonrpc": "2.0", "id": 3, "result": {}}
 
 
