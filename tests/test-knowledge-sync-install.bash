@@ -65,6 +65,7 @@ check "links_both_binaries" bash -c '
   [ "$(readlink "$1/knowledge-sync")" = "$2/knowledge-sync/bin/knowledge-sync" ] &&
   [ "$(readlink "$1/knowledge-review")" = "$2/knowledge-sync/bin/knowledge-review" ] &&
   [ "$(readlink "$1/knowledge-remember")" = "$2/knowledge-sync/bin/knowledge-remember" ]' _ "$HOME/.local/bin" "$ROOT"
+check "links_knowledge_mcp_launcher" test "$(readlink "$HOME/.local/bin/knowledge-mcp")" = "$ROOT/knowledge-mcp/bin/knowledge-mcp"
 check "units installed with PATH and KNOWLEDGE_REPO" bash -c '
   grep -Fxq "Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin" "$1/knowledge-sync.service" &&
   grep -Fxq "Environment=KNOWLEDGE_REPO=$2" "$1/knowledge-sync.service" &&
@@ -148,6 +149,41 @@ rm -rf "$HOME/.agents/common"
 
 # Installed symlink must still find the libraries (run from a clone that has the real tree)
 check "linked knowledge-sync resolves its libs" bash -c '"$1" --help >/dev/null 2>&1; [ $? -ne 127 ] && ! "$1" --help 2>&1 | grep -q "cannot find"' _ "$HOME/.local/bin/knowledge-sync"
+
+# Without KNOWLEDGE_REPO the installer follows ~/.agents/common, and without either it stops.
+fresh_home() { # fresh_home NAME: print a new scratch HOME with its XDG variables
+  mkdir -p "$scratch/$1"
+  printf '%s\n' "$scratch/$1"
+}
+run_fresh() { # run_fresh HOME [VAR=VALUE]...: the installer with no KNOWLEDGE_REPO
+  local h="$1"
+  shift
+  env -u KNOWLEDGE_REPO HOME="$h" XDG_CONFIG_HOME="$h/.config" XDG_DATA_HOME="$h/.local/share" \
+    XDG_STATE_HOME="$h/.local/state" XDG_CACHE_HOME="$h/.cache" "$@" bash "$INSTALLER"
+}
+h2="$(fresh_home home-link)"
+mkdir -p "$h2/.agents"
+ln -s "$repo" "$h2/.agents/common"
+install_repo_from_agents_common() {
+  run_fresh "$h2" >"$scratch/out-link" 2>&1 &&
+    grep -Fxq "Environment=KNOWLEDGE_REPO=$repo" "$h2/.config/systemd/user/knowledge-sync.service" &&
+    [ "$(git -C "$repo" config --local knowledge.host)" = testhost ] &&
+    [ "$(readlink "$h2/.agents/common")" = "$repo" ]
+}
+check "install_repo_from_agents_common" install_repo_from_agents_common
+h3="$(fresh_home home-none)"
+install_without_repo_exits_2() {
+  local c=0
+  run_fresh "$h3" >"$scratch/out-none" 2>&1 || c=$?
+  [ "$c" -eq 2 ] && grep -q 'KNOWLEDGE_REPO' "$scratch/out-none" && [ ! -e "$h3/.local/bin" ]
+}
+check "install_without_repo_exits_2" install_without_repo_exits_2
+install_receipt_has_version() {
+  local d="$XDG_STATE_HOME/installed-components/knowledge-sync"
+  [ "$(cat "$d/version")" = "$(tr -d '[:space:]' <"$ROOT/VERSION")" ] &&
+    [ "$(cat "$d/commit")" = "$(git -C "$ROOT" rev-parse HEAD)" ]
+}
+check "install_receipt_has_version" install_receipt_has_version
 
 if [ "$failures" -gt 0 ]; then
   printf '%d check(s) failed\n' "$failures"

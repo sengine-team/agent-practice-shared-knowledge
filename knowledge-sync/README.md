@@ -1,13 +1,19 @@
 # knowledge-sync
 
-`knowledge-sync` keeps a machine's checkout of this repo in step with the knowledge server.
+These commands live in agent-knowledge. They work on the facts, which stay in the common repo
+(`machine-configuration-common`) and are checked out on each machine at `~/.agents/common`.
+`knowledge-sync` keeps a machine's checkout of the common repo in step with the knowledge server.
 `knowledge-review` lets the owner approve or reject the proposals in `knowledge/inbox/`. It
 pushes with `~/.ssh/id_ed25519_knowledge_approver` over a connection kept open for 8 hours when
 that key exists, with no prompt, and otherwise with the owner's security key, which asks for a touch.
 `knowledge-remember` lets an agent write one fact or one proposal, commit it and push it.
-`install.sh` sets both up for the current user. It also links the checkout at `~/.agents/common`,
-the path the shared agent rules use on every machine, and records the host name and keeps git's
-cleanup in the foreground in the checkout's git config.
+`install.sh` sets both up for the current user, from a release checkout of agent-knowledge. It
+configures the common repo named by `KNOWLEDGE_REPO`, else the current target of
+`~/.agents/common`, and exits 2 if there is neither. It also links `~/.agents/common` at that repo,
+the path the shared agent rules use on every machine, records the host name and keeps git's
+cleanup in the foreground in the repo's git config. It links `knowledge-sync`, `knowledge-review`,
+`knowledge-remember` and `knowledge-mcp` into `~/.local/bin`, and records the agent-knowledge
+commit and version in `~/.local/state/installed-components/knowledge-sync/`.
 
 ## Write with knowledge-remember
 
@@ -22,7 +28,9 @@ echo 'dvdauthor 0.7.2-16 is installed at /usr/bin/dvdauthor.' |
 knowledge-remember fact omarchy-main-dvdauthor --update <new-body.md   # recheck an existing fact
 knowledge-remember propose yazi-everywhere --target agents/AGENTS.md --case agents/cases/x.md <sections.md
 knowledge-remember search gpu driver                                    # best matches first
-knowledge-remember index                                                # every fact, one line each
+knowledge-remember search --all gpu driver                              # ignore the project
+knowledge-remember index --project agent-knowledge                      # one project's facts
+knowledge-remember show omarchy-main-dvdauthor                          # the whole file
 ```
 
 A fact gets `kind`, `machine` (this host unless `--machine`), `checked` (today), `writer` and an
@@ -30,6 +38,27 @@ optional `source`. An existing slug is refused until you check it and pass `--up
 gets its id, `date`, `session` and `writer`; stdin holds the sections listed in
 [`knowledge/README.md`](../knowledge/README.md). `knowledge-remember` exits 0 when done, 1 when it refused
 and changed nothing, and 2 on bad use.
+
+### Projects
+
+A fact may carry `project: NAME`, the directory name of the repo it is about. Facts without one
+stay valid and apply everywhere.
+
+- `fact --project NAME` adds the field. `--project .` uses the main checkout of the folder you
+  run it from, worktrees included, and exits 2 outside git. `--no-project` leaves it out. With
+  `--update`, the fact keeps its project unless you pass one of these.
+- `search` and `index` print one line per fact: `SLUG: first body line`, or
+  `SLUG [project]: first body line` when the fact has a project.
+- `search` defaults to the project of the folder you run it from, so facts about the work in front
+  of you come first without a flag. `--project NAME` picks another project. `--all` turns the
+  boost off. `--project` with `--all` exits 2. Outside a project, or when the folder name is not a
+  valid project name, the search runs with no project and no error.
+- A project lifts its tagged facts from the best 40 matches to the top, ahead of the best 20 other
+  matches. The boost only reorders, so nothing the plain search prints is hidden.
+- `index --project NAME` lists only that project's facts. `index` alone lists every fact.
+- `show SLUG` prints the fact file as written, or exits 1 if there is no such fact.
+
+### Search
 
 `search` ranks facts by how well they match, so a fact with only some of the terms still appears,
 lower down, and word forms match: `drivers` finds `driver`. Its full-text index lives in the git
@@ -77,12 +106,12 @@ no untracked files under `knowledge/` or `agents/`. Otherwise it exits 2 and cha
 It never resets with `--hard`. If an untracked file anywhere would be overwritten by
 `origin/main`, it also exits 2.
 
-## Change this repo's code through a worktree and the owner key
+## Change the common repo's rules through a worktree and the owner key
 
 The agent key may only add or change facts and inbox proposals, and add new cases. If an owner
-change to the code or rules is committed in the live checkout, the next sync pushes it with the
-agent key. The server refuses it, and the sync moves it to a conflict branch.
+change to the rules or decisions is committed in the live checkout of the common repo, the next
+sync pushes it with the agent key. The server refuses it, and the sync moves it to a conflict branch.
 
-To change the code or rules, work in a separate worktree. Push from there with the owner key, for
+To change the rules, work in a separate worktree. Push from there with the owner key, for
 example `GIT_SSH_COMMAND='ssh -i ~/.ssh/id_ed25519_sk_ntw_0407 -o IdentitiesOnly=yes' git push
 origin HEAD:main`. The next sync brings the change into the live checkout.

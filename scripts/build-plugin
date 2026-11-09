@@ -8,6 +8,8 @@
 #   claude/plugins/agent-knowledge/          .claude-plugin/plugin.json and .mcp.json
 #   codex/.agents/plugins/marketplace.json   marketplace agent-knowledge-local
 #   codex/plugins/agent-knowledge/           .codex-plugin/plugin.json (MCP and hooks inside)
+# The Codex manifest starts the MCP server with the absolute $HOME/.local/bin/knowledge-mcp, which
+# knowledge-sync/install.sh links. The Claude tree uses ${CLAUDE_PLUGIN_ROOT}/mcp/knowledge-mcp.
 # Each plugin carries bin/ (the three CLIs), lib/ (the server libs and alert.sh), mcp/ (the MCP
 # server and its launcher), skills/, hooks/ and README.md. Files are 0644 and scripts 0755.
 # Manifest versions come from VERSION. An existing DIR is replaced only when an earlier build made
@@ -121,6 +123,13 @@ xp_root="$stage/codex/plugins/$PLUGIN"
 stage_plugin "$xp_root"
 mkdir -p "$xp_root/.codex-plugin" "$stage/codex/.agents/plugins"
 with_version "$ROOT/plugin/.codex-plugin/plugin.json" "$xp_root/.codex-plugin/plugin.json"
+# Codex runs no plugin-relative command, so the manifest names the launcher install.sh links into
+# ~/.local/bin. $HOME is expanded here, at build time.
+[ -n "${HOME:-}" ] || die 1 "HOME is not set"
+jq --arg c "$HOME/.local/bin/knowledge-mcp" '.mcpServers.knowledge.command = $c | .mcpServers.knowledge.args = []' \
+  "$xp_root/.codex-plugin/plugin.json" >"$stage/codex-manifest.json"
+mv -- "$stage/codex-manifest.json" "$xp_root/.codex-plugin/plugin.json"
+chmod 0644 "$xp_root/.codex-plugin/plugin.json"
 # shellcheck disable=SC2016 # a jq filter; $name and $plugin are jq variables
 json_file "$stage/codex/.agents/plugins/marketplace.json" '{
   name: $name,

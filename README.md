@@ -1,7 +1,53 @@
 # agent-knowledge
 
-The tools agents use to share verified facts across the owner's machines: the `knowledge-remember`,
-`knowledge-review` and `knowledge-sync` commands, the push checks on the knowledge server, and the
-semantic search service. The facts themselves stay in `machine-configuration-common`.
+agent-knowledge is the tooling that lets Claude Code, Codex and Grok share verified facts across the
+owner's four machines. The facts themselves stay in the common repo, `machine-configuration-common`,
+checked out on each machine at `~/.agents/common`. This repo holds the code that reads, writes,
+syncs, checks and searches them.
 
-Run `make test` for the full gate. Design: `docs/design/2026-11-09-agent-knowledge-design.md`.
+Run `make test` for the full gate. The design is in
+[docs/design/2026-11-09-agent-knowledge-design.md](docs/design/2026-11-09-agent-knowledge-design.md).
+To put a release on the machines, follow [docs/rollout.md](docs/rollout.md).
+
+## Layout
+
+| Folder | What it holds |
+| --- | --- |
+| `knowledge-sync/` | The `knowledge-sync`, `knowledge-review` and `knowledge-remember` commands, the 5-minute timer and `install.sh`. Its [README](knowledge-sync/README.md) documents the commands, including `--project`, `--no-project`, `--all` and `show`. |
+| `knowledge-server/` | The push checks that run on omarchy-basement, their libraries, the agent keys and `install-server.sh`. |
+| `knowledge-semantic/` | The meaning-based search service, a Python project managed by uv. |
+| `knowledge-mcp/` | The MCP server that exposes the commands as tools, and `bin/knowledge-mcp`, the launcher that `install.sh` links into `~/.local/bin`. |
+| `plugin/` | The Claude and Codex plugin sources: skill, SessionStart hook, manifests. |
+| `scripts/build-plugin` | Builds both plugin marketplaces into `dist/<version>/`. |
+| `tests/` | The Bash tests, `tests/test-knowledge-*.bash`. |
+| `docs/` | The design, the rollout, the Grok notes and the plans. |
+
+## The gate
+
+`make test` runs ShellCheck on every Bash file and `shfmt -i 2 -ci` on the files written here, then
+every `tests/test-knowledge-*.bash`, then the lint, type check and tests of `knowledge-semantic` and
+`knowledge-mcp`. Files moved from the common repo get ShellCheck only, so their history stays
+readable. Add each new Bash file to `NEW_BASH` in the `Makefile`.
+
+## Build the plugin
+
+```bash
+scripts/build-plugin            # writes dist/<VERSION>/
+scripts/build-plugin --out DIR  # writes DIR instead
+```
+
+The output holds a Claude marketplace and a Codex marketplace, both named `agent-knowledge-local`.
+The Codex manifest starts the MCP server with the absolute path `$HOME/.local/bin/knowledge-mcp`,
+expanded when you build, so build as the user who will run it. The Claude tree starts it from
+`${CLAUDE_PLUGIN_ROOT}/mcp/knowledge-mcp`. Grok installs from the Claude tree; see
+[docs/grok-support.md](docs/grok-support.md).
+
+## Versions and releases
+
+`VERSION` holds the version. A release is the local git tag `v<VERSION>`, for example `v0.1.0`.
+This repo has no remote, so tags stay on omarchy-main.
+
+A machine installs from a release checkout, never from the working tree. Create it with
+`git worktree add ~/.local/share/agent-knowledge/<version> v<version>`, or on another machine with
+a `git clone` from a bundle. Then run `knowledge-sync/install.sh` and `scripts/build-plugin` from
+that checkout. The exact commands are in [docs/rollout.md](docs/rollout.md).

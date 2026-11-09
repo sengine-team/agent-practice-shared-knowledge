@@ -3,13 +3,23 @@
 #
 # Links the binaries into ~/.local/bin, installs and enables the 5-minute timer, adds a Claude Code
 # SessionStart hook, sets the repo-local git identity and ssh key, and records a receipt.
-# Environment: KNOWLEDGE_REPO (repo to configure, default: this checkout),
+# Environment: KNOWLEDGE_REPO (the facts repo to configure; default: where ~/.agents/common points;
+#              exit 2 if neither exists),
 #              KNOWLEDGE_HOSTNAME (default: $(hostname)).
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 checkout="$(cd "$here/.." && pwd)"
-repo="${KNOWLEDGE_REPO:-$checkout}"
+# The facts live in another repo, never in this checkout.
+repo="${KNOWLEDGE_REPO:-}"
+if [ -z "$repo" ] && [ -e "$HOME/.agents/common" ]; then
+  repo="$(readlink -f "$HOME/.agents/common")"
+fi
+if [ -z "$repo" ]; then
+  printf 'install: no facts repo. Set KNOWLEDGE_REPO to the checkout, or point %s at it.\n' \
+    "$HOME/.agents/common" >&2
+  exit 2
+fi
 host="${KNOWLEDGE_HOSTNAME:-$(hostname)}"
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
@@ -28,6 +38,8 @@ link "$here/bin/knowledge-sync" knowledge-sync
 # knowledge-review arrives with a later task; the link is harmless until then.
 link "$here/bin/knowledge-review" knowledge-review
 link "$here/bin/knowledge-remember" knowledge-remember
+# The Codex plugin starts the MCP server through this absolute path.
+link "$checkout/knowledge-mcp/bin/knowledge-mcp" knowledge-mcp
 
 # Units: write to a temp file and replace only on change, so a second run touches nothing.
 put() { # put CONTENT_FILE DEST
@@ -113,6 +125,8 @@ receipt="$state_home/installed-components/knowledge-sync"
 mkdir -p "$receipt"
 printf '%s\n' "$checkout" >"$receipt/source"
 git -C "$checkout" rev-parse HEAD >"$receipt/commit" 2>/dev/null || echo unknown >"$receipt/commit"
+if [ -s "$checkout/VERSION" ]; then tr -d '[:space:]' <"$checkout/VERSION" >"$receipt/version"; else printf unknown >"$receipt/version"; fi
+echo >>"$receipt/version"
 
 printf '\nknowledge-sync installed for host %s.\n' "$host"
 if [ "$codex_hook_changed" -eq 1 ]; then

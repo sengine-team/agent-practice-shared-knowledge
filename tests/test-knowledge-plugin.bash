@@ -140,8 +140,10 @@ build_has_layout() {
   check "${FUNCNAME[0]} hook is SessionStart" \
     test "$(jq -r '.hooks | keys | join(",")' "$CP/hooks/hooks.json")" = SessionStart
   check "${FUNCNAME[0]} codex points at hooks" test "$(jq -r .hooks "$XP/.codex-plugin/plugin.json")" = ./hooks/hooks.json
-  check "${FUNCNAME[0]} codex mcp command" \
-    test "$(jq -r '.mcpServers.knowledge.command' "$XP/.codex-plugin/plugin.json")" = ./mcp/knowledge-mcp
+  check "${FUNCNAME[0]} codex mcp command is the absolute installed launcher" \
+    test "$(jq -r '.mcpServers.knowledge.command' "$XP/.codex-plugin/plugin.json")" = "$HOME/.local/bin/knowledge-mcp"
+  check "${FUNCNAME[0]} codex mcp has no args" \
+    test "$(jq -c '.mcpServers.knowledge.args' "$XP/.codex-plugin/plugin.json")" = '[]'
   # shellcheck disable=SC2016 # the literal placeholder the host expands
   check "${FUNCNAME[0]} claude mcp command" \
     test "$(jq -r '.mcpServers.knowledge.command' "$CP/.mcp.json")" = '${CLAUDE_PLUGIN_ROOT}/mcp/knowledge-mcp'
@@ -312,6 +314,34 @@ mcp_starts_from_bundle() {
   done
 }
 
+# The source launcher that install.sh links to ~/.local/bin/knowledge-mcp: it must find its checkout
+# through the link and use that checkout's knowledge-remember, with none on PATH.
+source_launcher_runs_through_link() {
+  local l="$scratch/linkbin/knowledge-mcp" o c=0
+  mkdir -p "$scratch/linkbin"
+  ln -sfn "$ROOT/knowledge-mcp/bin/knowledge-mcp" "$l"
+  check "${FUNCNAME[0]} is executable" test -x "$ROOT/knowledge-mcp/bin/knowledge-mcp"
+  o="$(cd "$proj" && printf '%s\n' \
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}' \
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"knowledge_index","arguments":{"project":"myproj"}}}' |
+    env KNOWLEDGE_REPO="$data" timeout 20 "$l" 2>"$scratch/mcp2.err")" || c=$?
+  check "${FUNCNAME[0]} exit 0" test "$c" -eq 0
+  check "${FUNCNAME[0]} source CLI answers" \
+    grep -q 'alpha-tool \[myproj\]' <<<"$(jq -r 'select(.id == 3) | .result.content[0].text' <<<"$o")"
+  # An explicit KNOWLEDGE_REMEMBER wins over the checkout's CLI.
+  printf '#!/usr/bin/env bash\necho "custom-cli: used"\n' >"$scratch/custom-cli"
+  chmod +x "$scratch/custom-cli"
+  c=0
+  o="$(cd "$proj" && printf '%s\n' \
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}' \
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"knowledge_index","arguments":{"project":"myproj"}}}' |
+    env KNOWLEDGE_REPO="$data" KNOWLEDGE_REMEMBER="$scratch/custom-cli" timeout 20 "$l" 2>"$scratch/mcp2.err")" || c=$?
+  check "${FUNCNAME[0]} KNOWLEDGE_REMEMBER kept" \
+    grep -q 'custom-cli: used' <<<"$(jq -r 'select(.id == 3) | .result.content[0].text' <<<"$o")"
+}
+
 skill_has_rules() {
   local s="$CP/skills/using-knowledge/SKILL.md"
   check "${FUNCNAME[0]} frontmatter name" grep -qx 'name: using-knowledge' "$s"
@@ -328,7 +358,7 @@ skill_has_rules() {
 
 for test_fn in build_has_layout build_versions_match bundled_cli_finds_libs hook_lists_project_facts \
   hook_silent_without_facts hook_silent_when_unavailable hook_caps_lines mcp_starts_from_bundle \
-  skill_has_rules; do
+  source_launcher_runs_through_link skill_has_rules; do
   fresh
   "$test_fn"
 done
