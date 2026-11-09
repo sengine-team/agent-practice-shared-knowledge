@@ -85,8 +85,11 @@ listing the facts that contain every term.
 
 - **Every 5 minutes**, and 1 minute after boot, the `knowledge-sync.timer` user timer runs
   `knowledge-sync` on the checkout named by `KNOWLEDGE_REPO` in the unit.
-- **At the start of each Claude Code session**, a `SessionStart` hook runs
-  `KNOWLEDGE_REPO=<repo> knowledge-sync` on the same checkout.
+- **At the start of each Claude Code, Codex and Grok session**, a `SessionStart` hook runs
+  `KNOWLEDGE_REPO=<repo> setsid -f timeout 60 knowledge-sync` on the same checkout. Codex runs it
+  only after you approve the hook once in `/hooks`. The hook is detached and bounded: the session
+  never waits on the network, a hung sync is stopped after 60 seconds, and the timer keeps the
+  facts fresh.
 - **`knowledge-review approve` and `reject`** run `knowledge-sync` first, then commit and push
   under the owner key. `list` and `facts` also sync first.
 

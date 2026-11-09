@@ -224,11 +224,60 @@ rollout_submits_proposal_before_step7() {
   check "${FUNCNAME[0]} case file is in the repo" test -f "$ROOT/docs/proposal/knowledge-project-scope.md"
 }
 
+# line_of FILE-TEXT PATTERN -> the first line number whose text contains PATTERN, or 0
+line_of() { awk -v k="$2" 'index($0, k) { print NR; exit }' <<<"$1" | grep . || echo 0; }
+
+rollout_proposal_sequence_and_gates() {
+  local s sub step7 step8 p="$ROOT/docs/proposal/agents-md-knowledge-skill.md" risk
+  s="$(section "$ROLLOUT" '### Before step 7: submit the AGENTS.md proposal')"
+  local tag results grep_line propose
+  tag="$(line_of "$s" 'retag docgraph-native-install-0-11-2-2026-11-08 docgraph-mcp')"
+  results="$(line_of "$s" 'then write the results into the proposal')"
+  grep_line="$(line_of "$s" "! grep -q 'to be re-run' docs/proposal/agents-md-knowledge-skill.md &&")"
+  propose="$(line_of "$s" 'KNOWLEDGE_WRITER=agent:claude knowledge-remember propose')"
+  check "${FUNCNAME[0]} order: tag the case's fact, re-run, check, propose" \
+    test "$tag" -gt 0 -a "$tag" -lt "$results" -a "$results" -lt "$grep_line" -a "$grep_line" -lt "$propose"
+  check "${FUNCNAME[0]} the case runs in a git repo, docgraph-mcp" has '/mnt/work/projects/docgraph-mcp' "$s"
+  check "${FUNCNAME[0]} no pdomain-data in the submit sequence" not has 'pdomain-data' "$s"
+  step7="$(section "$ROLLOUT" '## Step 7: ')"
+  check "${FUNCNAME[0]} step 7 gate: step 5 on all four machines, every agent" \
+    has 'Step 5 passes on all four machines, for every agent installed there' "$step7"
+  risk="$(section "$p" '## Risk' | tr '\n' ' ' | tr -s ' ')"
+  check "${FUNCNAME[0]} proposal risk: step 5 on all four machines, every agent" \
+    has 'Step 5 passes on all four machines, for every agent installed there' "$risk"
+  check "${FUNCNAME[0]} proposal failure says the session was not recorded" \
+    has 'was not' "$(section "$p" '## Failure' | tr '\n' ' ' | tr -s ' ')"
+  check "${FUNCNAME[0]} case file uses docgraph-mcp" grep -q 'docgraph-native-install-0-11-2-2026-11-08' "$ROOT/docs/proposal/knowledge-project-scope.md"
+  check "${FUNCNAME[0]} case file no longer names pdomain-data" lacks 'pdomain-data' "$ROOT/docs/proposal/knowledge-project-scope.md"
+  step8="$(section "$ROLLOUT" '## Step 8: ')"
+  check "${FUNCNAME[0]} step 8 check names the project" has 'knowledge-remember search --project pdomain-data pgdp corpus' "$step8"
+  check "${FUNCNAME[0]} step 8 index check names the project" has 'knowledge-remember index --project pdomain-data' "$step8"
+  sub="$(section "$ROLLOUT" '### Before step 3: ')"
+  check "${FUNCNAME[0]} step 3 preflight builds the plan unprivileged" has 'install-server.sh --root "$plan" --no-account' "$sub"
+  check "${FUNCNAME[0]} step 3 preflight diffs authorized_keys and server.conf" \
+    has 'diff "$plan/var/lib/knowledge-git/.ssh/authorized_keys"' "$sub"
+  check "${FUNCNAME[0]} step 3 preflight stops on a difference" has 'stops the rollout until the owner decides' "$sub"
+  sub="$(section "$ROLLOUT" '### Before step 6: check every machine')"
+  check "${FUNCNAME[0]} step 6 gate loops over the four links" has 'for c in knowledge-sync knowledge-remember knowledge-review knowledge-mcp; do' "$sub"
+  check "${FUNCNAME[0]} step 6 gate checks the semantic unit" has 'systemctl --user cat knowledge-semantic.service' "$sub"
+  check "${FUNCNAME[0]} step 6 gate prints a pass" has 'step 6 check: pass' "$sub"
+  sub="$(section "$ROLLOUT" '## Step 6: ')"
+  check "${FUNCNAME[0]} step 6 commit has a message" has "git commit -m '" "$sub"
+  check "${FUNCNAME[0]} step 6 first-release rollback" has_re 'no previous release' "$sub"
+  check "${FUNCNAME[0]} step 6 lists the common repo's old plan note" \
+    has 'docs/superpowers/plans/2026-10-29-cross-machine-consistency.md' "$sub"
+  sub="$(section "$ROLLOUT" '## Step 5: ')"
+  check "${FUNCNAME[0]} step 5 Codex checks the hook in docgraph-mcp" has 'CLAUDE_PLUGIN_ROOT' "$sub"
+  sub="$(section "$ROLLOUT" '## Step 2: ')"
+  check "${FUNCNAME[0]} step 2 says Codex approves the changed hook" has 'Codex asks to approve the changed hook once' "$sub"
+}
+
 rollout_maps_folders_to_steps() {
   local s
   s="$(section "$ROLLOUT" '### Later releases')"
   check "${FUNCNAME[0]} section exists" test -n "$s"
   check "${FUNCNAME[0]} knowledge-server" has_re '^\| `knowledge-server/` \| Step 3' "$s"
+  check "${FUNCNAME[0]} knowledge-server lib change adds step 2" has_re '^\| `knowledge-server/` .*step 2 if `knowledge-server/lib/` changed' "$s"
   check "${FUNCNAME[0]} knowledge-semantic" has_re '^\| `knowledge-semantic/` \| Step 4' "$s"
   check "${FUNCNAME[0]} knowledge-sync" has_re '^\| `knowledge-sync/` \| Step 2' "$s"
   check "${FUNCNAME[0]} knowledge-mcp" has_re '^\| `knowledge-mcp/` \| Step 2' "$s"
@@ -251,6 +300,7 @@ rollout_step2_backs_up_and_undoes_in_order
 rollout_step6_rebases_and_checks
 rollout_gates_before_step6
 rollout_submits_proposal_before_step7
+rollout_proposal_sequence_and_gates
 rollout_maps_folders_to_steps
 semantic_readme_cli_sends_no_project
 rollout_lists_steps

@@ -36,18 +36,21 @@ index a9d540a..7b5bfb1 100644
 ## Failure
 On omarchy-main, up to 2026-11-09, agents searched shared facts with project words, such as
 `se-llm-research archive research questions` and `pgdp corpus pdomain`, because facts had no
-project scope and search had no project filter. The design for the agent-knowledge repo
-(`docs/design/2026-11-09-agent-knowledge-design.md` there) records this. The rules for using
-the tool also sat only in this section, so a Codex or Claude session with the plugin had no skill
+project scope and search had no project filter. The session that ran those searches was not
+recorded. The queries come from the design for the agent-knowledge repo
+(`docs/design/2026-11-09-agent-knowledge-design.md` there), which quotes them without a session
+id. The rules for using the tool also sat only in this section, so a Codex or Claude session with the plugin had no skill
 to load.
 ## Cause
 Facts carried only `machine`, `checked`, `writer` and `source`. The usage rules lived in
 `agents/AGENTS.md` and grew with each tool change.
 ## Risk
-- Approve this only when all three of these hold. Before that, agents are told to load a skill
+- Approve this only when all four of these hold. Before that, agents are told to load a skill
   they may not have, and the installed `knowledge-remember` refuses `--project`.
   - Step 2 of the agent-knowledge rollout passes on all four machines, so `knowledge-remember`
     0.1.0 is installed everywhere.
+  - Step 5 passes on all four machines, for every agent installed there, because the new
+    AGENTS.md text sends agents to the skill.
   - The `using-knowledge` skill loads in Claude, in Codex and in Grok, or the owner accepts that
     Grok does not have it. If Grok cannot load it, the owner either keeps the inline fact and
     propose how-to in AGENTS.md or waits.

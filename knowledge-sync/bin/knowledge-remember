@@ -81,12 +81,16 @@ caller_dir="$PWD"
 valid_project() { [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$ ]]; }
 
 project_of() { # project_of DIR -> the main checkout's directory name; nothing outside a work tree
-  local common top
+  local common gitdir top
   common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
   if [[ "$common" == */.git ]]; then
     common="${common%/.git}"
     printf '%s\n' "${common##*/}"
   else
+    # A common dir not named .git has no main checkout beside it. A linked worktree of such a repo
+    # (a bare repo, or --separate-git-dir) has its own git dir, so it names no project.
+    gitdir="$(git -C "$1" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 0
+    [ "$gitdir" = "$common" ] || return 0
     top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || return 0
     [ -z "$top" ] || printf '%s\n' "${top##*/}"
   fi
@@ -409,7 +413,10 @@ semantic_search() {
   local url="${KNOWLEDGE_SEMANTIC_URL-http://100.91.221.97:8765}" min="${KNOWLEDGE_SEMANTIC_MIN:-0.45}"
   [ -n "$url" ] || return 1
   command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || return 1
-  curl -fsS -m "${KNOWLEDGE_SEMANTIC_TIMEOUT:-3}" --get --data-urlencode "q=$*" --data k=10 \
+  local limit="${KNOWLEDGE_SEMANTIC_TIMEOUT:-3}"
+  [[ "$limit" =~ ^[1-9][0-9]*$ ]] || limit=3
+  # curl -m bounds the transfer; timeout also bounds a curl that hangs elsewhere.
+  timeout -k 1 "$((limit + 1))" curl -fsS -m "$limit" --get --data-urlencode "q=$*" --data k=10 \
     "$url/search" 2>/dev/null |
     jq -r --argjson min "$min" '.results[] | select(.score >= $min) | "\(.slug): \(.first)"' 2>/dev/null
 }

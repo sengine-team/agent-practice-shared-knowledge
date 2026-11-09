@@ -87,10 +87,15 @@ check "repo_config_keeps_gc_in_the_foreground" bash -c '
 check "links_common_repo_at_agents_common" test "$(readlink "$HOME/.agents/common")" = "$repo"
 check "timer enabled and started" grep -Fxq -- '--user enable --now knowledge-sync.timer' "$SYSTEMCTL_LOG"
 
-hook_cmd="KNOWLEDGE_REPO=$(printf '%q' "$repo") knowledge-sync >/dev/null 2>&1 || true"
+hook_cmd="KNOWLEDGE_REPO=$(printf '%q' "$repo") setsid -f timeout 60 knowledge-sync >/dev/null 2>&1 || true"
+foreground_cmd="KNOWLEDGE_REPO=$(printf '%q' "$repo") knowledge-sync >/dev/null 2>&1 || true"
 hook_count() { jq --arg c "$hook_cmd" '[.hooks.SessionStart[]?.hooks[]? | select(.command == $c)] | length' "$settings"; }
 old_hook_count() { jq '[.hooks.SessionStart[]?.hooks[]? | select(.command == "knowledge-sync >/dev/null 2>&1 || true")] | length' "$settings"; }
 check "session hook present once, with KNOWLEDGE_REPO" test "$(hook_count)" = 1
+check "session hook runs detached and bounded" bash -c \
+  'jq -e --arg c "$2" "[.hooks.SessionStart[].hooks[] | select(.command == \$c)][0].command | test(\"setsid -f timeout 60 knowledge-sync\")" "$1" >/dev/null' _ "$settings" "$hook_cmd"
+check "claude session hook has timeout 10" bash -c \
+  'jq -e --arg c "$2" "[.hooks.SessionStart[].hooks[] | select(.command == \$c)][0].timeout == 10" "$1" >/dev/null' _ "$settings" "$hook_cmd"
 bash "$INSTALLER" >"$scratch/out2" 2>&1 <<<"" || { bad "second run exits 0"; cat "$scratch/out2"; }
 check "adds_session_start_hook_once" test "$(hook_count)" = 1
 check "keeps_existing_settings_keys" bash -c '
@@ -120,6 +125,12 @@ jq '.hooks.SessionStart += [{hooks: [{type: "command", command: "knowledge-sync 
 bash "$INSTALLER" >/dev/null 2>&1
 check "old session hook replaced" test "$(old_hook_count)" = 0
 check "new session hook once after migration" test "$(hook_count)" = 1
+# The foreground form of the previous release is replaced too, leaving exactly one hook.
+jq --arg c "$foreground_cmd" '.hooks.SessionStart += [{hooks: [{type: "command", command: $c}]}]' \
+  "$settings" >"$scratch/s.json" && cat "$scratch/s.json" >"$settings"
+bash "$INSTALLER" >/dev/null 2>&1
+check "foreground session hook replaced" test "$(jq --arg c "$foreground_cmd" '[.hooks.SessionStart[]?.hooks[]? | select(.command == $c)] | length' "$settings")" = 0
+check "detached session hook once after replacing the foreground one" test "$(hook_count)" = 1
 check "other session hooks kept after migration" bash -c \
   'jq -e "[.hooks.SessionStart[].hooks[].command] | index(\"echo existing\") != null" "$1" >/dev/null' _ "$settings"
 
@@ -157,7 +168,14 @@ check "existing ~/.agents/common directory reported" grep -q 'not a link' "$scra
 rm -rf "$HOME/.agents/common"
 
 # Installed symlink must still find the libraries (run from a clone that has the real tree)
-check "linked knowledge-sync resolves its libs" bash -c '"$1" --help >/dev/null 2>&1; [ $? -ne 127 ] && ! "$1" --help 2>&1 | grep -q "cannot find"' _ "$HOME/.local/bin/knowledge-sync"
+# Pointed at a directory that is not a repository, the script loads its libraries, then dies
+# with its own message and exit 2. A missing library would stop it earlier with "cannot find".
+linked_sync_loads_libs() {
+  local c=0 o
+  o="$(KNOWLEDGE_REPO="$scratch/notgit" "$HOME/.local/bin/knowledge-sync" 2>&1)" || c=$?
+  [ "$c" -eq 2 ] && grep -q 'is not a git repository' <<<"$o" && ! grep -q 'cannot find' <<<"$o"
+}
+check "linked knowledge-sync resolves its libs" linked_sync_loads_libs
 
 # Without KNOWLEDGE_REPO the installer follows ~/.agents/common, and without either it stops.
 fresh_home() { # fresh_home NAME: print a new scratch HOME with its XDG variables
@@ -216,6 +234,90 @@ install_fails_on_blank_version() {
   [ "$rc" -eq 1 ] && [ ! -e "$h/.local/bin" ] && [ ! -e "$h/.config/systemd" ] && [ ! -e "$h/.state" ]
 }
 check "install_fails_on_blank_version_and_writes_nothing" install_fails_on_blank_version
+
+# A settings file that is not valid JSON is left byte for byte as it was; the rest of the install
+# finishes, then the install exits 1 and names the file.
+bad_home="$scratch/home-badjson"
+mkdir -p "$bad_home/.claude" "$bad_home/.codex"
+printf '{"a":1,' >"$bad_home/.claude/settings.json"
+cp "$bad_home/.claude/settings.json" "$scratch/settings-before"
+install_in_bad_home() { # install_in_bad_home -> sets rc, writes $scratch/out-bad
+  rc=0
+  env HOME="$bad_home" XDG_CONFIG_HOME="$bad_home/.config" XDG_STATE_HOME="$bad_home/.state" \
+    KNOWLEDGE_REPO="$repo" bash "$INSTALLER" >"$scratch/out-bad" 2>&1 || rc=$?
+}
+rc=0
+install_in_bad_home
+check "malformed settings.json is byte-identical" cmp -s "$bad_home/.claude/settings.json" "$scratch/settings-before"
+check "malformed settings.json is named" grep -Fq "install: $bad_home/.claude/settings.json is not valid JSON; SessionStart hook not added" "$scratch/out-bad"
+check "malformed settings.json exits non-zero" test "$rc" -eq 1
+check "install finishes the rest despite malformed settings.json" bash -c \
+  '[ -L "$1/.local/bin/knowledge-sync" ] && [ -d "$1/.state/installed-components/knowledge-sync" ]' _ "$bad_home"
+check "other agent hook file still written beside a malformed one" bash -c \
+  'jq -e ".hooks.SessionStart | length == 1" "$1/.codex/hooks.json" >/dev/null' _ "$bad_home"
+# Valid JSON of the wrong shape is refused the same way.
+printf '[1,2]' >"$bad_home/.claude/settings.json"
+cp "$bad_home/.claude/settings.json" "$scratch/settings-before"
+install_in_bad_home
+check "non-object settings.json is byte-identical" cmp -s "$bad_home/.claude/settings.json" "$scratch/settings-before"
+check "non-object settings.json exits non-zero" test "$rc" -eq 1
+
+# A valid file works, keeps its mode, and a symlinked settings file stays a link.
+printf '{"model":"x"}' >"$bad_home/.claude/settings.json"
+chmod 600 "$bad_home/.claude/settings.json"
+install_in_bad_home
+check "valid settings.json installs, exit 0" test "$rc" -eq 0
+check "valid settings.json keeps mode 600" test "$(stat -c %a "$bad_home/.claude/settings.json")" = 600
+mkdir -p "$bad_home/dotfiles"
+printf '{"model":"y"}' >"$bad_home/dotfiles/settings.json"
+rm "$bad_home/.claude/settings.json"
+ln -s "$bad_home/dotfiles/settings.json" "$bad_home/.claude/settings.json"
+install_in_bad_home
+check "symlinked settings.json stays a link" test -L "$bad_home/.claude/settings.json"
+check "symlinked settings.json target got the hook" bash -c \
+  'jq -e ".model == \"y\" and (.hooks.SessionStart | length == 1)" "$1" >/dev/null' _ "$bad_home/dotfiles/settings.json"
+
+# A missing tool stops the install before any write.
+missing_tool_stops_install() {
+  local nojq="$scratch/nojq-bin" h="$scratch/home-nojq" d f rc2=0
+  mkdir -p "$nojq" "$h"
+  local IFS=:
+  for d in $PATH; do
+    [ -d "$d" ] || continue
+    for f in "$d"/*; do
+      [ -x "$f" ] && [ "${f##*/}" != jq ] && [ ! -e "$nojq/${f##*/}" ] && ln -s "$f" "$nojq/${f##*/}"
+    done
+  done
+  IFS=$' \t\n'
+  env -i PATH="$nojq" HOME="$h" XDG_CONFIG_HOME="$h/.config" XDG_STATE_HOME="$h/.state" KNOWLEDGE_REPO="$repo" \
+    "$(command -v bash)" "$INSTALLER" >"$scratch/out-nojq" 2>&1 || rc2=$?
+  [ "$rc2" -eq 1 ] && grep -Fxq 'install: missing required tool: jq' "$scratch/out-nojq" &&
+    [ ! -e "$h/.local/bin" ] && [ ! -e "$h/.config/systemd" ] && [ ! -e "$h/.state" ] && [ ! -e "$h/.ssh" ]
+}
+check "missing jq: exit 1, named, nothing written" missing_tool_stops_install
+
+# The installed hook returns at once even when knowledge-sync would take 30 s.
+hook_returns_while_sync_sleeps() {
+  local fake="$scratch/slowbin" start end
+  mkdir -p "$fake"
+  cat >"$fake/knowledge-sync" <<'FAKE'
+#!/usr/bin/env bash
+echo "$$" >"$SLOW_PID_FILE"
+exec sleep 30
+FAKE
+  chmod +x "$fake/knowledge-sync"
+  export SLOW_PID_FILE="$scratch/slow.pid"
+  rm -f "$SLOW_PID_FILE"
+  start="$(date +%s.%N)"
+  PATH="$fake:$PATH" bash -c "$hook_cmd" </dev/null >/dev/null 2>&1
+  end="$(date +%s.%N)"
+  # Let the detached fake start, prove it ran, then stop it.
+  for _ in $(seq 1 50); do [ -s "$SLOW_PID_FILE" ] && break; sleep 0.1; done
+  local ran=1
+  if [ -s "$SLOW_PID_FILE" ]; then ran=0; kill "$(cat "$SLOW_PID_FILE")" 2>/dev/null || true; fi
+  [ "$ran" -eq 0 ] && awk -v s="$start" -v e="$end" 'BEGIN { exit !(e - s < 3) }'
+}
+check "installed hook returns within 3 s while knowledge-sync sleeps 30 s" hook_returns_while_sync_sleeps
 
 if [ "$failures" -gt 0 ]; then
   printf '%d check(s) failed\n' "$failures"

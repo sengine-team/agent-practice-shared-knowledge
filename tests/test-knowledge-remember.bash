@@ -751,6 +751,65 @@ project_bad_use_exits_2() {
   check "${FUNCNAME[0]} -- then a dashed DIR prints nothing for an invalid name" test -z "$out"
 }
 
+project_of_bare_and_separate_git_dir() {
+  caller_repo
+  # A linked worktree of a bare repo has no main checkout beside the common dir: no project.
+  rm -rf "$scratch/bare.git" "$scratch/wt-bare" "$scratch/sep-proj" "$scratch/sep-git" "$scratch/wt-sep"
+  git clone -q --bare "$scratch/demo-proj" "$scratch/bare.git"
+  git -C "$scratch/bare.git" worktree add -q "$scratch/wt-bare" main
+  run project "$scratch/wt-bare"
+  check "${FUNCNAME[0]} bare-repo worktree exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} bare-repo worktree prints nothing" test -z "$out"
+  # A main checkout with its git dir elsewhere still names its own toplevel.
+  git init -q -b main --separate-git-dir "$scratch/sep-git" "$scratch/sep-proj"
+  run project "$scratch/sep-proj"
+  check "${FUNCNAME[0]} separate-git-dir checkout name" test "$out" = sep-proj
+  # Its linked worktree has a git dir of its own, so it names nothing.
+  git -C "$scratch/sep-proj" commit -q --allow-empty -m init
+  git -C "$scratch/sep-proj" worktree add -q -b sepwt "$scratch/wt-sep"
+  run project "$scratch/wt-sep"
+  check "${FUNCNAME[0]} separate-git-dir worktree prints nothing" test -z "$out"
+}
+
+# Semantic service failures never break search: keyword lines print, in time.
+semantic_failure_case() { # semantic_failure_case NAME CURL_BODY [PATH_DIR]
+  local name="$1" body="$2" path_dir="${3-}" bin="$scratch/failcurl-$1" start end
+  mkdir -p "$bin"
+  printf '#!/usr/bin/env bash\n%s\n' "$body" >"$bin/curl"
+  chmod +x "$bin/curl"
+  start="$(date +%s)"
+  code=0
+  out="$(PATH="${path_dir:-$bin:$PATH}" KNOWLEDGE_SEMANTIC_URL=http://fake:1 KNOWLEDGE_SEMANTIC_TIMEOUT=2 \
+    "$REMEMBER" --repo "$A" search zebra 2>"$scratch/err")" || code=$?
+  end="$(date +%s)"
+  check "$name exit 0" test "$code" -eq 0
+  check "$name keyword line printed" test "$out" = 'zebra-tool: Zebra 2 is installed.'
+  check "$name elapsed under timeout + 3 s" test "$((end - start))" -lt 5
+}
+
+semantic_failures_fall_back_to_keywords() {
+  "$REMEMBER" --repo "$A" fact zebra-tool --no-sync <<<"Zebra 2 is installed." >/dev/null 2>&1
+  # A curl that ignores -m and hangs: the CLI's own timeout must stop it.
+  semantic_failure_case "${FUNCNAME[0]} hung curl" 'exec sleep 30'
+  semantic_failure_case "${FUNCNAME[0]} non-JSON reply" 'echo "<html>502 Bad Gateway</html>"'
+  # PATH without jq: a directory of links to every command except jq, with the fake curl first.
+  local nojq="$scratch/nojq-path" d f
+  rm -rf "$nojq"
+  mkdir -p "$nojq"
+  while IFS= read -r d; do
+    [ -d "$d" ] || continue
+    for f in "$d"/*; do
+      [ -x "$f" ] && [ "${f##*/}" != jq ] && [ ! -e "$nojq/${f##*/}" ] && ln -s "$f" "$nojq/${f##*/}"
+    done
+  done < <(tr ':' '\n' <<<"$PATH")
+  mkdir -p "$scratch/failcurl-nojq"
+  printf '#!/usr/bin/env bash\necho "{\\"results\\":[]}"\n' >"$scratch/failcurl-nojq/curl"
+  chmod +x "$scratch/failcurl-nojq/curl"
+  rm -f "$nojq/curl"
+  ln -s "$scratch/failcurl-nojq/curl" "$nojq/curl"
+  semantic_failure_case "${FUNCNAME[0]} no jq" 'true' "$nojq"
+}
+
 for test_fn in \
   fact_new_is_written_committed_and_accepted fact_existing_needs_update \
   fact_update_replaces_and_redates fact_update_of_missing_refused \
@@ -766,7 +825,7 @@ for test_fn in \
   search_line_with_colon_and_bracket semantic_never_gets_project_param \
   search_boost_never_hides_with_semantic semantic_slug_traversal_skipped search_boost_on_fts5_path project_value_trimmed_like_fact_check index_project_filter \
   search_grep_fallback_many_matches search_project_and_all_refused show_prints_file show_missing_exits_1 \
-  project_prints_main_checkout_name project_needs_no_libs project_prints_nothing_otherwise project_bad_use_exits_2; do
+  project_prints_main_checkout_name project_needs_no_libs project_prints_nothing_otherwise project_bad_use_exits_2 project_of_bare_and_separate_git_dir semantic_failures_fall_back_to_keywords; do
   t "$test_fn"
 done
 

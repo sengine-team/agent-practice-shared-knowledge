@@ -8,6 +8,18 @@
 #              KNOWLEDGE_HOSTNAME (default: $(hostname)).
 set -euo pipefail
 
+# Every external tool this script or the installed hook runs, checked before any write.
+missing=0
+for tool in jq git systemctl ssh-keygen flock setsid timeout; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    printf 'install: missing required tool: %s\n' "$tool" >&2
+    missing=1
+  fi
+done
+if [ "$missing" -ne 0 ]; then
+  exit 1
+fi
+
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 checkout="$(cd "$here/.." && pwd)"
 # The receipt version is read first, so a broken checkout stops the install before any write.
@@ -39,8 +51,10 @@ state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
 bin_dir="$HOME/.local/bin"
 unit_dir="$config_home/systemd/user"
 key="$HOME/.ssh/id_ed25519_knowledge_$host"
-# The SessionStart hook names the repo, so a session syncs the same checkout the timer does.
-hook_command="KNOWLEDGE_REPO=$(printf '%q' "$repo") knowledge-sync >/dev/null 2>&1 || true"
+# The SessionStart hook names the repo, so a session syncs the same checkout the timer does. It
+# runs detached and bounded: the session never waits on the network, and a hung sync dies after
+# 60 s. The timer keeps the facts fresh.
+hook_command="KNOWLEDGE_REPO=$(printf '%q' "$repo") setsid -f timeout 60 knowledge-sync >/dev/null 2>&1 || true"
 
 link() { # link TARGET NAME
   ln -sfn "$1" "$bin_dir/$2"
@@ -99,26 +113,44 @@ fi
 # SessionStart hooks, one per agent, each added once. An earlier knowledge-sync hook (with or
 # without a KNOWLEDGE_REPO) is removed first, so a reinstall or a moved repo leaves exactly one.
 # add_session_hook FILE [TIMEOUT]: FILE uses the Claude Code layout, which Codex and Grok share.
+# Returns 0 when it changed the file, 1 when it left it alone (unchanged, or not valid JSON; the
+# latter is also remembered in skipped_files and fails the install at the end).
+skipped_files=()
 add_session_hook() {
-  local file="$1" timeout="${2-}" out
+  local file="$1" timeout="${2-}" out target dir mode staged
   mkdir -p "$(dirname "$file")"
   [ -s "$file" ] || echo '{}' >"$file"
   out="$tmp/$(basename "$file").new"
-  jq --arg c "$hook_command" --arg t "$timeout" '
+  if ! jq --arg c "$hook_command" --arg t "$timeout" '
     def ours: (.command // "") | test("(^| )knowledge-sync >/dev/null 2>&1 \\|\\| true$");
     .hooks.SessionStart = (
       [(.hooks.SessionStart // [])[] | .hooks = [(.hooks // [])[] | select(ours | not)] | select(.hooks | length > 0)]
       + [{hooks: [{type: "command", command: $c} + (if $t == "" then {} else {timeout: ($t | tonumber)} end)]}])' \
-    "$file" >"$out"
-  # Write only on a real change, so a second run leaves the file (and its formatting) alone.
-  if ! jq -n -e --slurpfile a "$file" --slurpfile b "$out" '$a == $b' >/dev/null; then
-    cat "$out" >"$file"
-    return 0
+    "$file" >"$out" 2>/dev/null || [ ! -s "$out" ] || ! jq -e 'type == "object"' "$out" >/dev/null 2>&1; then
+    printf 'install: %s is not valid JSON; SessionStart hook not added\n' "$file" >&2
+    skipped_files+=("$file")
+    return 1
   fi
-  return 1
+  # Write only on a real change, so a second run leaves the file (and its formatting) alone.
+  if jq -n -e --slurpfile a "$file" --slurpfile b "$out" '$a == $b' >/dev/null; then
+    return 1
+  fi
+  # Through a temp file in the same directory, then a rename; a symlink is written through to its
+  # target, so the link stays.
+  target="$(readlink -f "$file")"
+  dir="$(dirname "$target")"
+  mode="$(stat -c %a "$target")"
+  staged="$(mktemp "$dir/.knowledge-hook.XXXXXX")"
+  if ! { cat "$out" >"$staged" && chmod "$mode" "$staged" && mv -f "$staged" "$target"; }; then
+    rm -f "$staged"
+    printf 'install: cannot write %s\n' "$file" >&2
+    skipped_files+=("$file")
+    return 1
+  fi
+  return 0
 }
 
-add_session_hook "$HOME/.claude/settings.json" || true
+add_session_hook "$HOME/.claude/settings.json" 10 || true
 # Codex and Grok only when installed. Codex runs a new user hook only after it is approved once
 # in its /hooks screen; Grok runs ~/.grok/hooks/*.json in any trusted folder.
 codex_hook_changed=0
@@ -142,3 +174,8 @@ if [ "$codex_hook_changed" -eq 1 ]; then
 fi
 printf 'Commit this public key as knowledge-server/keys/%s.pub in agent-knowledge (the name must equal the hostname).\nIt reaches basement only through a new release and a rerun of docs/rollout.md step 3:\n\n' "$host"
 cat "$key.pub"
+if [ "${#skipped_files[@]}" -gt 0 ]; then
+  printf '\ninstall: the SessionStart hook was not added to these files; fix them and rerun:\n' >&2
+  printf '  %s\n' "${skipped_files[@]}" >&2
+  exit 1
+fi

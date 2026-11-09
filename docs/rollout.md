@@ -44,7 +44,7 @@ until the new one is installed. Rerun only the steps for the folders the release
 
 | Folder the release changed | Steps to rerun |
 | --- | --- |
-| `knowledge-server/` | Step 3, and step 5 if `knowledge-server/lib/` changed, because the plugin bundles it |
+| `knowledge-server/` | Step 3. Also step 2 if `knowledge-server/lib/` changed, because the installed `knowledge-remember` sources those libs, and step 5 if it changed, because the plugin bundles them |
 | `knowledge-semantic/` | Step 4 |
 | `knowledge-sync/` | Step 2, then step 5 |
 | `knowledge-mcp/` | Step 2, then step 5 |
@@ -134,7 +134,13 @@ message if neither exists. It links `knowledge-sync`, `knowledge-review`, `knowl
 `knowledge-mcp` into `~/.local/bin`, rewrites the timer unit and the SessionStart hooks, and records
 the commit and version in `~/.local/state/installed-components/knowledge-sync/`. The agent key
 already exists, so there is no new key to commit. On a machine with Codex, approve the changed hook
-once with `/hooks`.
+once with `/hooks`: Codex asks to approve the changed hook once, because the hook command changed.
+
+The SessionStart hook runs `knowledge-sync` detached and bounded, as
+`setsid -f timeout 60 knowledge-sync`. A session never waits on the network, and the timer keeps the
+facts fresh. `install.sh` checks for `jq git systemctl ssh-keygen flock setsid timeout` before it
+writes anything. If a hook file is not valid JSON, it leaves that file alone, finishes the rest, and
+exits 1 naming the file. Fix the file and rerun.
 
 Check, on that machine:
 
@@ -180,7 +186,39 @@ change made to it after step 2, so compare it with the current file first if an 
 written to it since.
 
 The timer unit calls `~/.local/bin/knowledge-sync`, so it needs no undo. After step 6 the old paths
-are gone, so reinstall the previous release instead.
+are gone, so reinstall the previous release instead. The first release has no previous release: see
+"Undo" in step 6.
+
+### Before step 3: compare the planned server files with the live ones
+
+Machine: omarchy-basement.
+
+Needs owner approval: yes. The check only reads files and writes to a temp folder.
+
+Step 3 rewrites `authorized_keys` and reads `server.conf`. This check builds the files the release
+would write, without root and without touching the account, and compares them with the live ones.
+`install-server.sh --root DIR --no-account` writes the same `authorized_keys` under `DIR`. The
+live settings are the old copy in `~/machine-configuration-common/knowledge-server/server.conf`,
+the one the installer reads today.
+
+```bash
+cd ~/.local/share/agent-knowledge/0.1.0
+plan="$(mktemp -d)"
+knowledge-server/install-server.sh --root "$plan" --no-account >/dev/null
+live=/var/lib/knowledge-git/.ssh/authorized_keys
+diff "$plan/var/lib/knowledge-git/.ssh/authorized_keys" "$live" && echo "authorized_keys same"
+diff knowledge-server/server.conf ~/machine-configuration-common/knowledge-server/server.conf && echo "server.conf same"
+rm -rf "$plan"
+```
+
+If `$live` is not readable, tell the owner that a password dialog will appear, then run
+`pkexec-queued cat "$live" | diff "$plan/var/lib/knowledge-git/.ssh/authorized_keys" -` before the
+`rm -rf`.
+
+Check: both lines print `same`. Any difference stops the rollout until the owner decides. A
+different key, option or setting here changes who can push.
+
+Undo: nothing to undo. The check changes nothing live.
 
 ## Step 3: Update the push server hooks on basement
 
@@ -306,6 +344,13 @@ does not run a new hook until you do.
 Check: `/mcp` lists `knowledge` as running. If it does not start, run
 `~/.local/bin/knowledge-mcp </dev/null; echo $?` and expect exit 0.
 
+Also check the SessionStart hook. After the fact `docgraph-native-install-0-11-2-2026-11-08` is
+tagged (the sequence before step 7 does it), start a Codex session in
+`/mnt/work/projects/docgraph-mcp` and confirm the fact list appears at the start. If it does not,
+Codex may not set `CLAUDE_PLUGIN_ROOT` for plugin hooks, and the hook needs it to find the plugin's
+files. Stop and tell the owner. The owner decides how to supply the path; do not guess an
+environment variable in code.
+
 Undo:
 
 ```bash
@@ -423,9 +468,30 @@ if iai="$(command -v install-agent-instructions)"; then
 else
   echo "no install-agent-instructions: exempt"
 fi
+pass=1
+for c in knowledge-sync knowledge-remember knowledge-review knowledge-mcp; do
+  case "$(readlink -f ~/.local/bin/$c)" in
+    "$HOME"/.local/share/agent-knowledge/*) ;;
+    *) echo "FAIL: $c does not resolve under ~/.local/share/agent-knowledge/"; pass=0 ;;
+  esac
+done
+if [ "$(hostname)" = omarchy-basement ]; then
+  # Basement also runs the semantic service and the push server.
+  if systemctl --user cat knowledge-semantic.service | grep -q 'machine-configuration-common/knowledge-semantic'; then
+    echo "FAIL: knowledge-semantic.service still points into the common repo"; pass=0
+  fi
+  cd ~/.local/share/agent-knowledge/0.1.0
+  repo=/var/lib/knowledge-git/machine-configuration-common.git
+  for f in pre-receive post-receive; do cmp knowledge-server/hooks/$f $repo/hooks/$f || pass=0; done
+  for f in fact-check.sh agent-paths.sh secret-scan.sh proposal.sh; do cmp knowledge-server/lib/$f $repo/hooks/$f || pass=0; done
+fi
+if [ "$pass" -eq 1 ]; then echo "step 6 check: pass"; else echo "step 6 check: FAIL"; fi
 ```
 
-- The link must point into `~/.local/share/agent-knowledge/`.
+- All four machines must print `step 6 check: pass`. Each of the four links must resolve under
+  `~/.local/share/agent-knowledge/`. On basement, the semantic unit must not point into the common
+  repo, and the step 3 `cmp` loop must pass.
+- The first `readlink` must point into `~/.local/share/agent-knowledge/`.
 - The version file must read `0.1.0`.
 - `alert.sh` must be found in the release checkout, and the `grep` count must be 2 or more. Then
   install-agent-instructions finds `alert.sh` through the new lookup.
@@ -461,7 +527,7 @@ rebased onto the latest `origin/main` right before the push:
 cd /home/ntw/machine-configuration-common-agent-knowledge
 git status --short
 git add -A
-git commit
+git commit -m 'Move the knowledge code to the agent-knowledge repo'
 git fetch origin
 git rebase origin/main
 git log -1 --format='%ae %ce'
@@ -482,6 +548,8 @@ Check each line before you run the next:
     `tests/test-knowledge-sync.bash`
   - the edits to `agents/trim-mapping.md`, `knowledge/README.md` and
     `tests/test-knowledge-content.bash`
+  - the historical note at the top of
+    `docs/superpowers/plans/2026-10-29-cross-machine-consistency.md`
 - `bash tests/test-knowledge-content.bash` prints `all passed`.
 
 If `%ae %ce` shows another address, set the owner identity for the amend, then check and rebase
@@ -505,7 +573,11 @@ Check, on every machine after its next sync: `knowledge-sync; echo $?` exits 0,
 `knowledge-remember search --all gpu` still works, and
 `ls ~/.agents/common/knowledge-sync` reports no such folder.
 
-Undo: revert the commit in the same worktree and push the revert with the owner key.
+Undo: revert the commit in the same worktree and push the revert with the owner key. The first
+release has no previous release to reinstall. The way back is to revert and push the step 6 commit,
+then rerun the old installers from the restored checkout on each machine: `knowledge-sync/install.sh`
+from `~/machine-configuration-common` after its next sync, and on basement the old
+`knowledge-server/install-server.sh` and `knowledge-semantic/deploy/install.sh`, as in steps 3 and 4.
 
 ```bash
 git revert HEAD
@@ -519,10 +591,21 @@ Machine: omarchy-main.
 Needs owner approval: yes. This sends the proposal to the owner's review queue.
 
 The proposal's sections are in `docs/proposal/agents-md-knowledge-skill.md`, and its new case is
-`docs/proposal/knowledge-project-scope.md`. `knowledge-remember propose` refuses a case that is not
-in the common repo yet, so the case goes in first. In the live checkout `~/.agents/common`, copy the
-case, commit only that file with the identity the checkout already has, and push it with
-knowledge-sync. The commit holds the sync lock, so the timer cannot run in between:
+`docs/proposal/knowledge-project-scope.md`. The case works in `/mnt/work/projects/docgraph-mcp`, a
+git repo, and uses the fact `docgraph-native-install-0-11-2-2026-11-08`. Run the sequence in this
+order, and stop at the first failure:
+
+1. Put the case in the common repo, because `knowledge-remember propose` refuses a case that is not
+   there yet. In the live checkout `~/.agents/common`, copy the case, commit only that file with the
+   identity the checkout already has, and push it with knowledge-sync. The commit holds the sync
+   lock, so the timer cannot run in between.
+2. Tag just the case's fact with the `retag` helper from step 8. Define the helper first. Step 8
+   tags the rest.
+3. Re-run both cases live: `agents/cases/knowledge-project-scope.md` from
+   `/mnt/work/projects/docgraph-mcp`, and `agents/cases/vault-writer-as-codex.md`.
+4. Write both results into the proposal's `## Case results`, replacing the "to be re-run" lines,
+   and commit that file in agent-knowledge.
+5. Check that no "to be re-run" text is left, then submit.
 
 ```bash
 cd ~/.agents/common
@@ -531,18 +614,27 @@ cp /mnt/work/projects/agent-knowledge/docs/proposal/knowledge-project-scope.md a
 flock -w 30 "$(git rev-parse --git-dir)/knowledge.lock" bash -c 'git add -- "$1" && git commit -q -m "$2" -- "$1"' _ \
   agents/cases/knowledge-project-scope.md 'agents/cases: add knowledge-project-scope'
 knowledge-sync; echo "exit $?"
+# Define retag from step 8 in this shell, then:
+retag docgraph-native-install-0-11-2-2026-11-08 docgraph-mcp
+(cd /mnt/work/projects/docgraph-mcp && knowledge-remember index --project docgraph-mcp)
+# Re-run both cases live, then write the results into the proposal and commit it.
 cd /mnt/work/projects/agent-knowledge
-KNOWLEDGE_WRITER=agent:claude knowledge-remember propose agents-md-knowledge-skill --target agents/AGENTS.md --case agents/cases/knowledge-project-scope.md --case agents/cases/vault-writer-as-codex.md --session '<harness and id>' <docs/proposal/agents-md-knowledge-skill.md
+! grep -q 'to be re-run' docs/proposal/agents-md-knowledge-skill.md &&
+  KNOWLEDGE_WRITER=agent:claude knowledge-remember propose agents-md-knowledge-skill --target agents/AGENTS.md --case agents/cases/knowledge-project-scope.md --case agents/cases/vault-writer-as-codex.md --session '<harness and id>' <docs/proposal/agents-md-knowledge-skill.md
 ```
 
 `git status --short` must print nothing before the copy. Replace `<harness and id>` with the
 harness and session id of the agent that submits it, such as `claude-code 896b49dc`. The sync
-must exit 0.
+must exit 0. The `index` line must list the fact as
+`docgraph-native-install-0-11-2-2026-11-08 [docgraph-mcp]: ...`. The `grep` check prints nothing
+and must succeed. If it fails, the proposal still has "to be re-run" text, and `&&` keeps
+`propose` from running.
 
 Check: `knowledge-review list` shows the id `<YYYYMMDD>-omarchy-main-agents-md-knowledge-skill`.
 
 Undo: the owner rejects it with `knowledge-review reject <id> <reason>`. The case file can stay;
-agents may add cases but not remove them.
+agents may add cases but not remove them. The tag on the case's fact can stay too, because step 8
+adds it anyway.
 
 ## Step 7: Approve the AGENTS.md proposal
 
@@ -556,6 +648,8 @@ the `using-knowledge` skill.
 Approve only when every box is ticked:
 
 - [ ] Step 2 passes on all four machines.
+- [ ] Step 5 passes on all four machines, for every agent installed there, because the new
+  AGENTS.md text sends agents to the skill.
 - [ ] The `using-knowledge` skill loads in Claude, in Codex and in Grok, or the owner explicitly
   accepts that Grok does not have it. If Grok cannot load it, the owner either keeps the inline fact
   and propose how-to in `agents/AGENTS.md`, or waits.
@@ -612,8 +706,18 @@ retag pdomain-pgdp-corpus-layout pdomain-data
 `checked` still becomes today, so recheck each fact before you tag it. `writer` becomes the agent
 that runs the command.
 
-Check: `knowledge-remember index --project pdomain-data` lists the fact as `SLUG [pdomain-data]: ...`, and a
-search from inside that project ranks it first.
+`/mnt/work/projects/pdomain-data` is not a git repo, so no search or hook run from inside it gets a
+project. Name the project instead.
+
+Check, from any folder:
+
+```bash
+knowledge-remember search --project pdomain-data pgdp corpus
+knowledge-remember index --project pdomain-data
+```
+
+The `index` output lists the fact as `pdomain-pgdp-corpus-layout [pdomain-data]: ...`, and the
+`search` output ranks it first.
 
 Undo: run the same helper with `--no-project`. It keeps the body, machine and source too.
 
