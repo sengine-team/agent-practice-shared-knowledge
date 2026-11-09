@@ -482,23 +482,78 @@ search_line_with_colon_and_bracket() {
   check "${FUNCNAME[0]} line intact" test "$out" = 'odd-one [p]: Note: see [1]: the thing.'
 }
 
-semantic_gets_project_param() {
-  boost_pair
-  local bin="$scratch/fakecurl2"
-  mkdir -p "$bin"
-  cat >"$bin/curl" <<'FAKE'
+fake_semantic_curl() { # fake_semantic_curl DIR -> a curl in DIR that logs its arguments and mimics the service
+  # Unboosted: u21..u30. With project=p the service puts p01..p10 first, as index.search does.
+  mkdir -p "$1"
+  cat >"$1/curl" <<'FAKE'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$FAKE_CURL_LOG"
-printf '{"results":[]}\n'
+u="" p=""
+for i in $(seq -w 21 30); do u="$u{\"slug\":\"u$i\",\"first\":\"Semantic only fact $i.\",\"score\":0.9},"; done
+for i in $(seq -w 1 10); do p="$p{\"slug\":\"p$i\",\"first\":\"Project fact $i.\",\"score\":0.8},"; done
+if [[ "$*" == *project=p* ]]; then r="$p$u"; else r="$u"; fi
+printf '{"results":[%s]}\n' "${r%,}"
 FAKE
-  chmod +x "$bin/curl"
+  chmod +x "$1/curl"
+}
+
+run_semantic() { # run_semantic ARGS... -> like run, with the fake semantic curl on PATH
+  code=0
+  out="$(PATH="$scratch/fakesem:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 \
+    "$REMEMBER" --repo "$A" "$@" 2>"$scratch/err")" || code=$?
+}
+
+semantic_never_gets_project_param() {
+  boost_pair
+  fake_semantic_curl "$scratch/fakesem"
   export FAKE_CURL_LOG="$scratch/curl2.log"
   : >"$FAKE_CURL_LOG"
-  PATH="$bin:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 "$REMEMBER" --repo "$A" search --project p widget >/dev/null 2>&1
-  check "${FUNCNAME[0]} project sent" grep -q -- '--data-urlencode project=p' "$FAKE_CURL_LOG"
+  run_semantic search --project p widget
+  check "${FUNCNAME[0]} service called" grep -q -- 'q=widget' "$FAKE_CURL_LOG"
+  run_semantic search --all widget
+  caller_repo
+  code=0
+  out="$(cd "$scratch/demo-proj" && PATH="$scratch/fakesem:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 \
+    "$REMEMBER" --repo "$A" search widget 2>"$scratch/err")" || code=$?
+  check "${FUNCNAME[0]} three calls" test "$(grep -c 'q=widget' "$FAKE_CURL_LOG")" -eq 3
+  check "${FUNCNAME[0]} project never sent" bash -c '! grep -q project= "$1"' _ "$FAKE_CURL_LOG"
+}
+
+search_boost_never_hides_with_semantic() {
+  local i
+  for i in $(seq -w 1 10); do mkf "u$i" - "Zeta keyword fact $i."; done
+  for i in $(seq -w 21 30); do mkf "u$i" - "Semantic only fact $i."; done
+  for i in $(seq -w 1 10); do mkf "p$i" p "Project fact $i."; done
+  fake_semantic_curl "$scratch/fakesem"
+  export FAKE_CURL_LOG="$scratch/curl3.log"
   : >"$FAKE_CURL_LOG"
-  PATH="$bin:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 "$REMEMBER" --repo "$A" search --all widget >/dev/null 2>&1
-  check "${FUNCNAME[0]} no project with --all" bash -c '! grep -q project= "$1"' _ "$FAKE_CURL_LOG"
+  run_semantic search --all zeta
+  check "${FUNCNAME[0]} --all exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} --all has semantic-only facts" grep -qx 'u21: Semantic only fact 21.' <<<"$out"
+  printf '%s\n' "$out" >"$scratch/all-sem"
+  run_semantic search --project p zeta
+  check "${FUNCNAME[0]} --project exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} every --all line still printed" \
+    bash -c '! grep -vxFf <(printf "%s\n" "$1") "$2" | grep -q .' _ "$out" "$scratch/all-sem"
+}
+
+project_value_trimmed_like_fact_check() {
+  printf -- '---\nkind: fact\nmachine: m1\nchecked: 2026-01-01\nproject:p\n---\nTight marker.\n' \
+    >"$A/knowledge/facts/tight.md"
+  printf -- '---\nkind: fact\nmachine: m1\nchecked: 2026-01-01\nproject:   p  \n---\nPadded marker.\n' \
+    >"$A/knowledge/facts/padded.md"
+  git -C "$A" add -A
+  git -C "$A" commit -q -m odd-spacing
+  check "${FUNCNAME[0]} server accepts both" agent_push
+  run index --project p
+  check "${FUNCNAME[0]} index finds both" test "$(wc -l <<<"$out")" -eq 2
+  check "${FUNCNAME[0]} tight tag" grep -qx 'tight \[p\]: Tight marker.' <<<"$out"
+  check "${FUNCNAME[0]} padded tag" grep -qx 'padded \[p\]: Padded marker.' <<<"$out"
+  run search --project p marker
+  check "${FUNCNAME[0]} search tags both" test "$(grep -c ' \[p\]: ' <<<"$out")" -eq 2
+  run fact padded --update --no-sync <<<"Padded again."
+  check "${FUNCNAME[0]} update exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} update keeps trimmed project" test "$(fm "$A/knowledge/facts/padded.md" project)" = p
 }
 
 index_project_filter() {
@@ -560,7 +615,8 @@ for test_fn in \
   fact_project_and_no_project update_keeps_project update_no_project_drops_it \
   update_project_replaces_it search_boost_first search_all_no_boost search_boost_never_hides \
   search_default_project_from_cwd search_bad_project_name search_shows_project_tag \
-  search_line_with_colon_and_bracket semantic_gets_project_param index_project_filter \
+  search_line_with_colon_and_bracket semantic_never_gets_project_param \
+  search_boost_never_hides_with_semantic project_value_trimmed_like_fact_check index_project_filter \
   search_grep_fallback_many_matches search_project_and_all_refused show_prints_file show_missing_exits_1; do
   t "$test_fn"
 done

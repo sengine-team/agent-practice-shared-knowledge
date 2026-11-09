@@ -56,6 +56,11 @@ stay valid and apply everywhere.
   valid project name, the search runs with no project and no error.
 - A project lifts its tagged facts from the best 40 matches to the top, ahead of the best 20 other
   matches. The boost only reorders, so nothing the plain search prints is hidden.
+- The boost happens after the keyword and semantic results are merged. `search` never sends the
+  project to the semantic service, because the service's boosted list is longer and reordered,
+  and merging it would push untagged facts out of the best 20.
+- A `project:` value reads the same with or without spaces around it, as the server's check
+  reads it: `project:se-llm` and `project:  se-llm ` both mean `se-llm`.
 - `index --project NAME` lists only that project's facts. `index` alone lists every fact.
 - `show SLUG` prints the fact file as written, or exits 1 if there is no such fact.
 

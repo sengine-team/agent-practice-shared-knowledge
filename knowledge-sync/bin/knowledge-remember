@@ -126,11 +126,6 @@ first_body_line() { # first_body_line FILE -> first non-empty line after the fro
        !fm && NF { print; exit }' "$1"
 }
 
-fm_value() { # fm_value FILE KEY -> the frontmatter value of KEY, or nothing
-  awk -v k="$2" 'NR > 1 && $0 == "---" { exit }
-       NR > 1 && index($0, k ": ") == 1 { print substr($0, length(k) + 3); exit }' "$1"
-}
-
 ready() { # ready: the checkout can take a commit
   [ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" = main ] || die 1 "$repo is not on main"
 }
@@ -213,7 +208,7 @@ cmd_fact() {
     die 1 "$path does not exist; drop --update"
   fi
   if [ "$update" -eq 1 ] && [ "$project_set" -eq 0 ] && [ "$no_project" -eq 0 ]; then
-    project="$(fm_value "$path" project)"
+    project="$(fact_project "$path")"
     project_set=1
     [ -z "$project" ] || valid_project "$project" || die 1 "$path has a bad project: $project"
   fi
@@ -382,14 +377,14 @@ keyword_search() { # keyword_search TERM... -> "slug: first" lines, best first
   fi
 }
 
-semantic_search() { # semantic_search PROJECT TERM... -> "slug: first" lines from the semantic service
-  local project="$1" extra=()
-  shift
-  [ -z "$project" ] || extra=(--data-urlencode "project=$project")
+# semantic_search TERM... -> "slug: first" lines from the semantic service.
+# Never sends project=: the service's boosted list is longer and reordered, and fusing it
+# would push untagged facts out of the top 20. cmd_search boosts after fusion instead.
+semantic_search() {
   local url="${KNOWLEDGE_SEMANTIC_URL-http://100.91.221.97:8765}" min="${KNOWLEDGE_SEMANTIC_MIN:-0.45}"
   [ -n "$url" ] || return 1
   command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || return 1
-  curl -fsS -m "${KNOWLEDGE_SEMANTIC_TIMEOUT:-3}" --get --data-urlencode "q=$*" "${extra[@]}" --data k=10 \
+  curl -fsS -m "${KNOWLEDGE_SEMANTIC_TIMEOUT:-3}" --get --data-urlencode "q=$*" --data k=10 \
     "$url/search" 2>/dev/null |
     jq -r --argjson min "$min" '.results[] | select(.score >= $min) | "\(.slug): \(.first)"' 2>/dev/null
 }
@@ -414,8 +409,13 @@ print_tagged() { # print_tagged "slug: first" -> the line, with " [project]" aft
   fi
 }
 
-fact_project() { # fact_project FILE -> the fact's project: value
-  fm_value "$1" project
+# fact_project FILE -> the fact's project: value, trimmed of spaces, tabs and CRs the way
+# fact-check.sh trims it, so "project:name" and "project:  name " both read as "name".
+fact_project() {
+  awk 'function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
+       NR == 1 && $0 != "---" { exit }
+       NR > 1 && $0 == "---" { exit }
+       NR > 1 && /^project:/ { v = $0; sub(/^project:/, "", v); print trim(v); exit }' "$1"
 }
 
 cmd_search() {
@@ -445,7 +445,7 @@ cmd_search() {
   sem="$(mktemp)"
   trap 'rm -f "$kw" "$sem"' EXIT
   keyword_search "$@" >"$kw"
-  if [ "$keyword_only" -eq 0 ] && semantic_search "$project" "$@" >"$sem" && [ -s "$sem" ]; then
+  if [ "$keyword_only" -eq 0 ] && semantic_search "$@" >"$sem" && [ -s "$sem" ]; then
     out="$(fuse "$kw" "$sem")"
   else
     out="$(cat "$kw")"

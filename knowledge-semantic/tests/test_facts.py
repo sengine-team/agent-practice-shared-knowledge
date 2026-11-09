@@ -43,6 +43,16 @@ def test_parse_fact_project() -> None:
     assert "project" not in fact.body
 
 
+def test_parse_fact_project_trimmed_like_fact_check() -> None:
+    for line in (
+        b"project:agent-knowledge",
+        b"project:   agent-knowledge  ",
+        b"project:\tagent-knowledge\r",
+    ):
+        raw = b"---\nkind: fact\n" + line + b"\n---\nBody.\n"
+        assert parse_fact("s", raw).project == "agent-knowledge", line
+
+
 def test_parse_fact_no_project() -> None:
     assert parse_fact("s", b"---\nkind: fact\n---\nBody.\n").project is None
     assert parse_fact("s", b"project: x\n").project is None  # no frontmatter

@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 FACTS_SUBDIR = "knowledge/facts"
 PROJECT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
-_PROJECT_KEY = "project: "
+_PROJECT_KEY = "project:"
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,10 +30,14 @@ class Fact:
 
 
 def _frontmatter_project(lines: list[str]) -> str | None:
-    """The first `project: NAME` line, or None when absent or not a valid name."""
+    """The first `project:` line's value, or None when absent or not a valid name.
+
+    Trims spaces, tabs and carriage returns around the value, as fact-check.sh does,
+    so `project:name` and `project:  name ` both read as `name`.
+    """
     for line in lines:
         if line.startswith(_PROJECT_KEY):
-            value = line[len(_PROJECT_KEY) :].strip()
+            value = line[len(_PROJECT_KEY) :].strip(" \t\r")
             return value if PROJECT_RE.fullmatch(value) else None
     return None
 

@@ -104,7 +104,7 @@ Done by the controller, not a subagent: this is git plumbing, not new code.
 - Produces: `search [--keyword] [--project NAME | --all] TERM...`. Default project is `project_of "$caller_dir"`. `fact_project FILE` prints a fact's `project:` value.
 - Produces: `index [--project NAME]` lists only that project's facts when given; without it, all facts as today.
 - Produces: `show SLUG` prints `knowledge/facts/SLUG.md` verbatim; exit 1 if missing, 2 on a bad slug.
-- Produces: the semantic request adds `--data-urlencode project=NAME` when a project is set. An old service ignores it.
+- Produces: the semantic request adds `--data-urlencode project=NAME` when a project is set. An old service ignores it. (Superseded by the final review: the CLI never sends `project`; it boosts after fusion, so the service's boosted list cannot hide untagged facts. `semantic_gets_project_param` became `semantic_never_gets_project_param`.)
 - Output lines: `slug [project]: first line` or `slug: first line`. Internal lists stay `slug: first` until the final print, so `fuse` is unchanged. Add the tag by reading each slug's file.
 
 - [ ] **Step 1:** Tests: `search_boost_first` (two facts match; the tagged one prints first when run with `--project p`), `search_all_no_boost` (same order as before), `search_boost_never_hides` (25 facts match, the 20 best untagged; with `--project p` all 20 still print plus the tagged ones from rank 21 to 40, tagged first), `search_default_project_from_cwd`, `search_shows_project_tag`, `search_line_with_colon_and_bracket`, `semantic_gets_project_param` (fake curl records its args), `index_project_filter`, `show_prints_file`, `show_missing_exits_1`.

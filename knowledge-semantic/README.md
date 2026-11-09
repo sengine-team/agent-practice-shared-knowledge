@@ -36,8 +36,8 @@ curl -s http://100.91.221.97:8765/health
 ```
 
 `/search` takes `q`, 1 to 500 characters, `k`, 1 to 50 with a default of 10, and an optional
-`project`. `knowledge-remember` sends `k=10`, and `project=NAME` (URL-encoded) when it knows the
-project. It returns JSON with the indexed `commit`, the `model` and a `results` list of `slug`,
+`project`. `knowledge-remember` sends `k=10` and never sends `project`: it boosts a project
+itself, after it merges these results with its keyword results. It returns JSON with the indexed `commit`, the `model` and a `results` list of `slug`,
 `first` (the fact's first line), `score` (cosine similarity, best first) and `project` (the
 fact's `project:` value, or `null` when it has none).
 
