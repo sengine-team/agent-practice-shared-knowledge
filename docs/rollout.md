@@ -326,7 +326,7 @@ retag pdomain-pgdp-corpus-layout pdomain-data
 `checked` still becomes today, so recheck each fact before you tag it. `writer` becomes the agent
 that runs the command.
 
-Check: `knowledge-remember index --project pdomain` lists the fact as `SLUG [pdomain]: ...`, and a
+Check: `knowledge-remember index --project pdomain-data` lists the fact as `SLUG [pdomain-data]: ...`, and a
 search from inside that project ranks it first.
 
 Undo: run the same helper with `--no-project`. It keeps the body, machine and source too.
