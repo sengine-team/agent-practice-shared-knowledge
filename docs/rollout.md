@@ -38,7 +38,10 @@ Undo: `git worktree remove ~/.local/share/agent-knowledge/0.1.0` on omarchy-main
 clone on another machine. Do this only if no link, unit or plugin points into it yet.
 
 Later releases follow the same pattern with the new version number. The old release checkout stays
-until the new one is installed.
+until the new one is installed. For each later release, rerun step 2 to move the links to the new
+checkout, and on the same machine rebuild and reinstall the plugin from step 5. The plugin bundles
+its own copy of `knowledge-remember`, so updating only one of the two leaves Claude Code and the
+command line on different versions.
 
 ## Step 1: Client installs can come before the server update
 
@@ -46,7 +49,7 @@ Machine: none. This step is a fact, not a command.
 
 Basement's live push check already accepts a `project:` line in a fact. The test
 `old_check_accepts_project` in `tests/test-knowledge-pre-receive.bash` runs the check as it was
-before this work, from the `import-baseline` commit, and passes. So the client can ship first.
+before this work, from the baseline commit `b4b5d1e`, and passes. So the client can ship first.
 
 Needs owner approval: yes, for the order.
 
@@ -54,6 +57,27 @@ Check: `bash tests/test-knowledge-pre-receive.bash` in the release checkout prin
 `ok   - old_check_accepts_project`.
 
 Undo: nothing to undo.
+
+### Before step 2: confirm basement's live check is the baseline
+
+Machine: omarchy-basement.
+
+Needs owner approval: yes. The check only reads files, but run it before any install.
+
+The test above proves only that a copy of the baseline check accepts `project:`. This check proves
+that basement runs that same copy. In the release checkout on basement:
+
+```bash
+cd ~/.local/share/agent-knowledge/0.1.0
+cmp /var/lib/knowledge-git/machine-configuration-common.git/hooks/fact-check.sh \
+  <(git show b4b5d1e:knowledge-server/lib/fact-check.sh) && echo "live fact-check.sh is the baseline"
+```
+
+Check: it prints `live fact-check.sh is the baseline`. If `cmp` reports a difference, or cannot
+read the live file, stop and ask the owner before step 2. A different live check may refuse
+`project:` facts that the new client writes.
+
+Undo: nothing to undo. The check changes nothing.
 
 ## Step 2: Install the links and the timer on each machine
 
@@ -67,6 +91,9 @@ Make the release checkout first. Then, on that machine:
 ```bash
 cd ~/.local/share/agent-knowledge/0.1.0
 readlink ~/.local/bin/knowledge-sync ~/.local/bin/knowledge-review ~/.local/bin/knowledge-remember > ~/knowledge-links-before.txt
+receipt=~/.local/state/installed-components/knowledge-sync
+rm -rf ~/knowledge-sync-receipt-before
+if [ -d "$receipt" ]; then cp -a "$receipt" ~/knowledge-sync-receipt-before; fi
 knowledge-sync/install.sh
 ```
 
@@ -99,7 +126,13 @@ for c in knowledge-sync knowledge-review knowledge-remember; do
   ln -sfn "$common/knowledge-sync/bin/$c" ~/.local/bin/$c
 done
 rm -f ~/.local/bin/knowledge-mcp
+receipt=~/.local/state/installed-components/knowledge-sync
+rm -rf "$receipt"
+if [ -d ~/knowledge-sync-receipt-before ]; then cp -a ~/knowledge-sync-receipt-before "$receipt"; fi
 ```
+
+The undo also puts back the install receipt in `~/.local/state/installed-components/knowledge-sync`,
+or removes it if there was none before.
 
 The timer unit calls `~/.local/bin/knowledge-sync`, so it needs no undo. After step 6 the old paths
 are gone, so reinstall the previous release instead.

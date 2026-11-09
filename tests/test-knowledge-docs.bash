@@ -54,14 +54,26 @@ rollout_lists_steps() {
     'knowledge-sync/install.sh' 'knowledge-server/install-server.sh' 'pkexec-queued' \
     'knowledge-semantic/deploy/install.sh' 'work/agent-knowledge-move' '/hooks' '/mcp' \
     'grok-support.md' 'backfill.md' 'old_check_accepts_project' \
-    'git worktree add' 'scripts/build-plugin' 'Needs owner approval'; do
+    'git worktree add' 'scripts/build-plugin' 'Needs owner approval' \
+    'git show b4b5d1e:knowledge-server/lib/fact-check.sh' 'knowledge-sync-receipt-before' \
+    'rebuild and reinstall the plugin'; do
     check "${FUNCNAME[0]} mentions $want" grep -qF -- "$want" "$ROLLOUT"
   done
   check "${FUNCNAME[0]} never tells anyone to use sudo" lacks '(^|[^a-z`])sudo [a-z]' "$ROLLOUT"
+  check "${FUNCNAME[0]} no local tag a bundle clone lacks" lacks 'import-baseline' "$ROLLOUT"
+}
+
+semantic_readme_cli_sends_no_project() {
+  local r="$ROOT/knowledge-semantic/README.md"
+  # shellcheck disable=SC2016 # backticks are literal Markdown in the expected text
+  check "${FUNCNAME[0]} says the CLI never sends project" grep -qF 'never sends `project`' "$r"
+  check "${FUNCNAME[0]} sync README says the boost follows the merge" \
+    grep -qF 'never sends the' "$README"
 }
 
 sync_readme_covers_operations
 sync_readme_names_this_repo
+semantic_readme_cli_sends_no_project
 rollout_lists_steps
 
 if [ "$failures" -gt 0 ]; then

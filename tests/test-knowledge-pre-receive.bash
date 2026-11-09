@@ -198,8 +198,16 @@ run_check() { (
   source "$1"
   fact_check "$2" >/dev/null
 ); }
+# The live server's fact-check.sh before project: existed: commit b4b5d1e, the imported
+# baseline. A SHA, not the import-baseline tag, because a release clone made from a bundle
+# has the commit but not that local tag.
+BASELINE_COMMIT=b4b5d1e4f1ff69d53507786e19a7758a39ce22ae
 old_check_accepts_project() {
-  git -C "$ROOT" show import-baseline:knowledge-server/lib/fact-check.sh >"$scratch/old-fact-check.sh"
+  if ! git -C "$ROOT" cat-file -e "$BASELINE_COMMIT^{commit}" 2>/dev/null; then
+    bad "${FUNCNAME[0]}: baseline commit b4b5d1e is missing from $ROOT; this test needs the full history"
+    return 0
+  fi
+  git -C "$ROOT" show "$BASELINE_COMMIT:knowledge-server/lib/fact-check.sh" >"$scratch/old-fact-check.sh"
   project_fact 'project: se-llm' >"$scratch/p.md"
   check "${FUNCNAME[0]}" run_check "$scratch/old-fact-check.sh" "$scratch/p.md"
 }
