@@ -401,6 +401,8 @@ fuse() {
 
 print_tagged() { # print_tagged "slug: first" -> the line, with " [project]" after the slug when tagged
   local slug="${1%%: *}" tag
+  # Slugs can come from the remote semantic service: never build a path from a bad one.
+  valid_slug "$slug" || return 0
   tag="$(fact_project "knowledge/facts/$slug.md" 2>/dev/null)" || tag=""
   if [ -n "$tag" ]; then
     printf '%s [%s]: %s\n' "$slug" "$tag" "${1#*: }"

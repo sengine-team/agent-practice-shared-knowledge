@@ -407,22 +407,36 @@ first_slug() { head -n1 <<<"$out" | sed 's/[ :].*//'; }
 
 boost_pair() {
   mkf widget-alpha - "Widget alpha is the plain one."
-  mkf other-note p "A longer note that mentions widget once among many other words here."
+  mkf zeta-note p "A longer note that mentions widget once among many other words here."
+}
+
+# grep_order -> a directory whose sqlite3 always fails, so keyword search falls back to grep in
+# name order. Tests that assert an order use it, so they do not depend on FTS5 ranking:
+# widget-alpha sorts before wt-note and zeta-note.
+grep_order() {
+  mkdir -p "$scratch/grep-order"
+  printf '#!/bin/sh\nexit 1\n' >"$scratch/grep-order/sqlite3"
+  chmod +x "$scratch/grep-order/sqlite3"
+  printf '%s\n' "$scratch/grep-order"
 }
 
 search_boost_first() {
+  local PATH="$PATH"
+  PATH="$(grep_order):$PATH"
   boost_pair
   run search --project p widget
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
-  check "${FUNCNAME[0]} tagged first" test "$(head -n1 <<<"$out")" = 'other-note [p]: A longer note that mentions widget once among many other words here.'
+  check "${FUNCNAME[0]} tagged first" test "$(head -n1 <<<"$out")" = 'zeta-note [p]: A longer note that mentions widget once among many other words here.'
   check "${FUNCNAME[0]} untagged still listed" grep -qx 'widget-alpha: Widget alpha is the plain one.' <<<"$out"
 }
 
 search_all_no_boost() {
+  local PATH="$PATH"
+  PATH="$(grep_order):$PATH"
   boost_pair
   run search --all widget
   check "${FUNCNAME[0]} order unchanged" test "$(head -n1 <<<"$out")" = 'widget-alpha: Widget alpha is the plain one.'
-  check "${FUNCNAME[0]} tag still shown" grep -q '^other-note \[p\]: ' <<<"$out"
+  check "${FUNCNAME[0]} tag still shown" grep -q '^zeta-note \[p\]: ' <<<"$out"
   mkdir -p "$scratch/plain"
   run_in "$scratch/plain" search widget
   check "${FUNCNAME[0]} no project means no boost" test "$(head -n1 <<<"$out")" = 'widget-alpha: Widget alpha is the plain one.'
@@ -445,6 +459,8 @@ search_boost_never_hides() {
 }
 
 search_default_project_from_cwd() {
+  local PATH="$PATH"
+  PATH="$(grep_order):$PATH"
   boost_pair
   caller_repo
   git -C "$scratch/demo-proj" worktree add -q -b wtb "$scratch/wt-other"
@@ -458,6 +474,8 @@ search_default_project_from_cwd() {
 }
 
 search_bad_project_name() {
+  local PATH="$PATH"
+  PATH="$(grep_order):$PATH"
   boost_pair
   run search --project 'a b' widget
   check "${FUNCNAME[0]} --project bad exit 2" test "$code" -eq 2
@@ -520,21 +538,60 @@ semantic_never_gets_project_param() {
 }
 
 search_boost_never_hides_with_semantic() {
-  local i
+  local i n
+  # Keyword matches: ten untagged and three p-tagged. Semantic-only: ten untagged and three
+  # p-tagged facts that do not contain the term, which only the fake service returns.
   for i in $(seq -w 1 10); do mkf "u$i" - "Zeta keyword fact $i."; done
+  for i in $(seq -w 1 3); do mkf "p$i" p "Zeta project fact $i."; done
   for i in $(seq -w 21 30); do mkf "u$i" - "Semantic only fact $i."; done
-  for i in $(seq -w 1 10); do mkf "p$i" p "Project fact $i."; done
-  fake_semantic_curl "$scratch/fakesem"
+  for i in $(seq -w 21 23); do mkf "p$i" p "Semantic project fact $i."; done
+  mkdir -p "$scratch/fakesem2"
+  cat >"$scratch/fakesem2/curl" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE_CURL_LOG"
+r=""
+for i in $(seq -w 21 30); do r="$r{\"slug\":\"u$i\",\"first\":\"Semantic only fact $i.\",\"score\":0.9},"; done
+for i in $(seq -w 21 23); do r="$r{\"slug\":\"p$i\",\"first\":\"Semantic project fact $i.\",\"score\":0.8},"; done
+printf '{"results":[%s]}\n' "${r%,}"
+FAKE
+  chmod +x "$scratch/fakesem2/curl"
   export FAKE_CURL_LOG="$scratch/curl3.log"
   : >"$FAKE_CURL_LOG"
-  run_semantic search --all zeta
+  code=0
+  out="$(PATH="$scratch/fakesem2:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 \
+    "$REMEMBER" --repo "$A" search --all zeta 2>"$scratch/err")" || code=$?
   check "${FUNCNAME[0]} --all exit 0" test "$code" -eq 0
   check "${FUNCNAME[0]} --all has semantic-only facts" grep -qx 'u21: Semantic only fact 21.' <<<"$out"
   printf '%s\n' "$out" >"$scratch/all-sem"
-  run_semantic search --project p zeta
+  code=0
+  out="$(PATH="$scratch/fakesem2:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 \
+    "$REMEMBER" --repo "$A" search --project p zeta 2>"$scratch/err")" || code=$?
   check "${FUNCNAME[0]} --project exit 0" test "$code" -eq 0
   check "${FUNCNAME[0]} every --all line still printed" \
     bash -c '! grep -vxFf <(printf "%s\n" "$1") "$2" | grep -q .' _ "$out" "$scratch/all-sem"
+  n="$(grep -c ' \[p\]: ' <<<"$out" || true)"
+  check "${FUNCNAME[0]} p-tagged lines present" test "$n" -ge 1
+  check "${FUNCNAME[0]} semantic-only p fact present" grep -q '^p21 \[p\]: ' <<<"$out"
+  check "${FUNCNAME[0]} p-tagged lines come first" test "$(head -n "$n" <<<"$out" | grep -c ' \[p\]: ')" -eq "$n"
+  check "${FUNCNAME[0]} service never got project=" bash -c '! grep -q project= "$1"' _ "$FAKE_CURL_LOG"
+  check "${FUNCNAME[0]} service was called" grep -q 'q=zeta' "$FAKE_CURL_LOG"
+}
+
+semantic_slug_traversal_skipped() {
+  mkf good-one - "Good one marker."
+  mkdir -p "$scratch/fakebad"
+  cat >"$scratch/fakebad/curl" <<'FAKE'
+#!/usr/bin/env bash
+printf '{"results":[{"slug":"../../etc/x","first":"evil","score":0.9},{"slug":"good-one","first":"Good one marker.","score":0.8}]}\n'
+FAKE
+  chmod +x "$scratch/fakebad/curl"
+  code=0
+  out="$(PATH="$scratch/fakebad:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 \
+    "$REMEMBER" --repo "$A" search --all marker 2>"$scratch/err")" || code=$?
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} valid one printed" grep -qx 'good-one: Good one marker.' <<<"$out"
+  check "${FUNCNAME[0]} bad slug not printed" bash -c '! grep -q evil <<<"$1"' _ "$out"
+  check "${FUNCNAME[0]} only one line" test "$(wc -l <<<"$out")" -eq 1
 }
 
 project_value_trimmed_like_fact_check() {
@@ -616,7 +673,7 @@ for test_fn in \
   update_project_replaces_it search_boost_first search_all_no_boost search_boost_never_hides \
   search_default_project_from_cwd search_bad_project_name search_shows_project_tag \
   search_line_with_colon_and_bracket semantic_never_gets_project_param \
-  search_boost_never_hides_with_semantic project_value_trimmed_like_fact_check index_project_filter \
+  search_boost_never_hides_with_semantic semantic_slug_traversal_skipped project_value_trimmed_like_fact_check index_project_filter \
   search_grep_fallback_many_matches search_project_and_all_refused show_prints_file show_missing_exits_1; do
   t "$test_fn"
 done
