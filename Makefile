@@ -3,14 +3,17 @@ SHELL := /bin/bash
 .ONESHELL:
 .PHONY: test test-bash test-semantic test-mcp lint-bash
 
+# New test files: shfmt applies to them, so they stay out of MOVED_BASH.
+NEW_TESTS := tests/test-knowledge-plugin.bash
 # Bash files moved from machine-configuration-common: ShellCheck only, never reformatted, so
 # their history stays readable.
 MOVED_BASH := knowledge-semantic/deploy/install.sh knowledge-server/git-shell-commands/knowledge-shell \
   knowledge-server/hooks/post-receive knowledge-server/hooks/pre-receive knowledge-server/install-server.sh \
   $(wildcard knowledge-server/lib/*.sh) $(wildcard knowledge-sync/bin/*) knowledge-sync/install.sh \
-  knowledge-sync/lib/alert.sh $(wildcard tests/test-knowledge-*.bash)
+  knowledge-sync/lib/alert.sh \
+  $(filter-out $(NEW_TESTS),$(wildcard tests/test-knowledge-*.bash))
 # Bash files written in this repo: ShellCheck and shfmt -i 2 -ci. Add each new file here.
-NEW_BASH :=
+NEW_BASH := plugin/hooks/session-start plugin/mcp/knowledge-mcp scripts/build-plugin $(NEW_TESTS)
 SHFMT := $(shell command -v shfmt || echo uvx --from shfmt-py shfmt)
 
 test: lint-bash test-bash test-semantic test-mcp

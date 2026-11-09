@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Start the agent-knowledge MCP server from this plugin bundle. The server finds the bundled
+# knowledge-remember at ../bin beside this folder. The working directory is left as the host set
+# it, so searches still boost the session's project.
+set -euo pipefail
+
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+exec python3 "$here/run.py" "$@"

@@ -1,0 +1,28 @@
+{
+  "name": "agent-knowledge",
+  "description": "Shared agent facts across machines: search and write them, with a SessionStart list of this project's facts.",
+  "author": {
+    "name": "ntwest"
+  },
+  "license": "MIT",
+  "keywords": ["knowledge", "facts", "mcp"],
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json",
+  "mcpServers": {
+    "knowledge": {
+      "command": "./mcp/knowledge-mcp",
+      "args": [],
+      "startup_timeout_sec": 30,
+      "tool_timeout_sec": 150
+    }
+  },
+  "interface": {
+    "displayName": "Agent Knowledge",
+    "shortDescription": "Search and write the owner's shared agent facts.",
+    "longDescription": "Searches and writes verified facts shared by every agent on the owner's machines, and lists the current project's facts when a session starts.",
+    "developerName": "ntwest",
+    "category": "Developer Tools",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "defaultPrompt": ["Search shared knowledge before working on a machine or device"]
+  }
+}
