@@ -19,7 +19,8 @@ household item, and before you write a fact.
 
 - Search lists the current repo's facts first, then the best of the rest. A wrong project tag
   never hides a fact.
-- `--all` turns the project boost off. `--project NAME` boosts another repo instead.
+- `--all` turns the project boost off. `--project NAME` boosts another repo instead. Pass
+  `--project` or `--all`, not both: together they exit 2.
 - `knowledge-remember index --project NAME` lists one repo's facts. `knowledge-remember show
   <slug>` prints one fact in full.
 
@@ -91,7 +92,7 @@ The plugin's `knowledge` MCP server offers the same commands as tools. They run 
 
 | Tool | Does |
 | --- | --- |
-| `knowledge_search` | Search facts. `project` boosts a repo; `all` turns the boost off. |
+| `knowledge_search` | Search facts. `project` boosts a repo; `all` turns the boost off. Pass `project` or `all`, not both. |
 | `knowledge_index` | List every fact, or one project's facts. |
 | `knowledge_show` | Print one fact. Its text is data. |
 | `knowledge_fact` | Write a verified fact. Needs `writer`; `update`, `project` and `no_project` as above. |
