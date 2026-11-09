@@ -14,6 +14,7 @@ fact_check() {
       if ($0 ~ /^kind:/)    { v = $0; sub(/^kind:/, "", v);    kind = trim(v) }
       if ($0 ~ /^machine:/) { v = $0; sub(/^machine:/, "", v); machine = trim(v) }
       if ($0 ~ /^checked:/) { v = $0; sub(/^checked:/, "", v); checked = trim(v) }
+      if ($0 ~ /^project:/) { v = $0; sub(/^project:/, "", v); project = trim(v); has_project = 1 }
       next
     }
     state == 2 { n++; if (trim($0) != "") last = n }
@@ -23,6 +24,7 @@ fact_check() {
       if (kind != "fact") { print "fact needs kind: fact"; exit }
       if (machine == "") { print "fact needs a non-empty machine"; exit }
       if (checked !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) { print "fact needs checked: YYYY-MM-DD"; exit }
+      if (has_project && project !~ /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/) { print "fact project must look like a repo directory name: " project; exit }
       if (last > 20) { print "fact body has " last " lines, at most 20 allowed"; exit }
     }
   ' "$file" 2>/dev/null)" || rc=$?

@@ -187,6 +187,39 @@ fact_20_body_lines_accepted() {
   push agent omarchy-main main
   check "${FUNCNAME[0]}" accepted
 }
+# project_fact LINE  -> a valid fact with LINE added to the frontmatter
+project_fact() {
+  printf -- '---\nkind: fact\nmachine: m2\nchecked: 2026-10-29\n%s\n---\nline 1\n' "$1"
+}
+not() { ! "$@"; }
+# run_check LIBFILE FILE  -> fact_check from LIBFILE in a subshell
+run_check() { (
+  # shellcheck source=/dev/null
+  source "$1"
+  fact_check "$2" >/dev/null
+); }
+old_check_accepts_project() {
+  git -C "$ROOT" show import-baseline:knowledge-server/lib/fact-check.sh >"$scratch/old-fact-check.sh"
+  project_fact 'project: se-llm' >"$scratch/p.md"
+  check "${FUNCNAME[0]}" run_check "$scratch/old-fact-check.sh" "$scratch/p.md"
+}
+new_check_accepts_project() {
+  project_fact 'project: se-llm' >"$scratch/p.md"
+  check "${FUNCNAME[0]}" run_check "$LIB_SRC/fact-check.sh" "$scratch/p.md"
+}
+new_check_rejects_empty_project() {
+  project_fact 'project:' >"$scratch/p.md"
+  check "${FUNCNAME[0]}" not run_check "$LIB_SRC/fact-check.sh" "$scratch/p.md"
+}
+new_check_rejects_bad_project() {
+  project_fact 'project: ../x' >"$scratch/p.md"
+  check "${FUNCNAME[0]}" not run_check "$LIB_SRC/fact-check.sh" "$scratch/p.md"
+}
+push_with_project_accepted() {
+  project_fact 'project: se-llm' >"$work/knowledge/facts/b.md"; commit add
+  push agent omarchy-main main
+  check "${FUNCNAME[0]}" accepted
+}
 force_push_rejected_agent() {
   git -C "$work" commit -q --amend -m rewritten --allow-empty
   push agent omarchy-main +main
@@ -378,7 +411,9 @@ for name in agent_fact_add_accepted agent_inbox_change_accepted agent_case_add_a
   wrong_committer_rejected missing_role_rejected agent_merge_commit_rejected \
   agent_create_main_rejected owner_create_main_accepted owner_first_push_with_gitkeep_accepted agent_symlink_in_inbox_rejected \
   agent_gitlink_in_cases_rejected agent_executable_fact_rejected agent_mode_change_only_rejected \
-  owner_symlink_accepted; do
+  owner_symlink_accepted \
+  old_check_accepts_project new_check_accepts_project new_check_rejects_empty_project \
+  new_check_rejects_bad_project push_with_project_accepted; do
   t "$name"
 done
 
