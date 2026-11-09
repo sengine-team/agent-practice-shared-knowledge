@@ -20,6 +20,10 @@ if [ -z "$repo" ]; then
     "$HOME/.agents/common" >&2
   exit 2
 fi
+if ! git -C "$repo" rev-parse --git-dir >/dev/null 2>&1; then
+  printf 'install: %s is not a git repository. Nothing was written.\n' "$repo" >&2
+  exit 2
+fi
 host="${KNOWLEDGE_HOSTNAME:-$(hostname)}"
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
@@ -125,8 +129,11 @@ receipt="$state_home/installed-components/knowledge-sync"
 mkdir -p "$receipt"
 printf '%s\n' "$checkout" >"$receipt/source"
 git -C "$checkout" rev-parse HEAD >"$receipt/commit" 2>/dev/null || echo unknown >"$receipt/commit"
-if [ -s "$checkout/VERSION" ]; then tr -d '[:space:]' <"$checkout/VERSION" >"$receipt/version"; else printf unknown >"$receipt/version"; fi
-echo >>"$receipt/version"
+version="$(tr -d '[:space:]' <"$checkout/VERSION")" || {
+  printf 'install: cannot read %s\n' "$checkout/VERSION" >&2
+  exit 1
+}
+printf '%s\n' "$version" >"$receipt/version"
 
 printf '\nknowledge-sync installed for host %s.\n' "$host"
 if [ "$codex_hook_changed" -eq 1 ]; then

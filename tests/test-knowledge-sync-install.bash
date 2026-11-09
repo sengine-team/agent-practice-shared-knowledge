@@ -57,6 +57,15 @@ cat >"$settings" <<'JSON'
 {"model":"opus","permissions":{"allow":["Bash(ls)"]},"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo existing"}]}],"Stop":[{"hooks":[{"type":"command","command":"echo stop"}]}]}}
 JSON
 
+# A facts repo that is not a git repository stops the install before it writes anything.
+mkdir -p "$scratch/notgit"
+code=0
+KNOWLEDGE_REPO="$scratch/notgit" bash "$INSTALLER" >"$scratch/out-notgit" 2>&1 || code=$?
+check "non_git_repo_exits_2" test "$code" -eq 2
+check "non_git_repo_names_the_problem" grep -q 'not a git repository' "$scratch/out-notgit"
+check "non_git_repo_writes_no_links_or_units" bash -c \
+  '[ ! -e "$1/.local/bin" ] && [ ! -e "$2/systemd/user" ]' _ "$HOME" "$XDG_CONFIG_HOME"
+
 export KNOWLEDGE_REPO="$repo"
 out="$scratch/out1"
 (bash "$INSTALLER" >"$out" 2>&1) || { bad "installer exits 0"; cat "$out"; }
@@ -184,6 +193,17 @@ install_receipt_has_version() {
     [ "$(cat "$d/commit")" = "$(git -C "$ROOT" rev-parse HEAD)" ]
 }
 check "install_receipt_has_version" install_receipt_has_version
+
+# An unreadable VERSION fails the install instead of writing a bogus receipt.
+install_fails_without_version() {
+  local co="$scratch/co" rc=0
+  mkdir -p "$co" "$scratch/h2"
+  cp -r "$ROOT/knowledge-sync" "$co/knowledge-sync"
+  HOME="$scratch/h2" XDG_CONFIG_HOME="$scratch/h2/.config" XDG_STATE_HOME="$scratch/h2/.state" \
+    KNOWLEDGE_REPO="$repo" bash "$co/knowledge-sync/install.sh" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] && [ ! -s "$scratch/h2/.state/installed-components/knowledge-sync/version" ]
+}
+check "install_fails_without_version" install_fails_without_version
 
 if [ "$failures" -gt 0 ]; then
   printf '%d check(s) failed\n' "$failures"
