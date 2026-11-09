@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+import subprocess
 from typing import TYPE_CHECKING
+
+import pytest
 
 from knowledge_semantic.facts import parse_fact, read_facts
 
@@ -63,7 +66,7 @@ def test_parse_fact_no_project() -> None:
 def test_padded_opener_is_not_frontmatter() -> None:
     fact = parse_fact("s", b"--- \nproject: demo\n---\nBody.\n")
     assert fact.project is None
-    assert fact.first == "---"
+    assert fact.first == "--- "
 
 
 def test_crlf_file_has_no_frontmatter() -> None:
@@ -89,7 +92,7 @@ def test_unclosed_frontmatter_is_not_frontmatter() -> None:
     # The server refuses these files (fact-check.sh: frontmatter is not closed).
     fact = parse_fact("s", b"---\nproject: demo\nBody.\n")
     assert fact.project is None
-    assert fact.first == "---"
+    assert fact.first == ""
     assert fact.body == "---\nproject: demo\nBody."
 
 
@@ -97,3 +100,47 @@ def test_bad_project_value_stays_none() -> None:
     fact = parse_fact("s", b"---\nproject: a b\n---\nBody.\n")
     assert fact.project is None
     assert fact.body == "Body."
+
+
+# Copied from first_body_line in knowledge-sync/bin/knowledge-remember.
+_AWK_FIRST = (
+    'NR == 1 && $0 == "---" { fm = 1; next }'
+    ' fm && $0 == "---" { fm = 0; next }'
+    " !fm && NF { print; exit }"
+)
+
+
+def _awk_first(raw: bytes) -> str:
+    done = subprocess.run(
+        ["awk", _AWK_FIRST], input=raw, capture_output=True, check=True
+    )
+    return done.stdout.decode("utf-8", errors="replace").removesuffix("\n")
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"---\nkind: fact\n---\n  padded line  \nnext\n",
+        b"---\nkind: fact\n---\n\t tab\t\n",
+        b"   leading\ntext\n",
+        b"---\nproject: demo\nBody.\n",
+        b"---\nproject: demo\n",
+        b"--- \nproject: demo\n---\nBody.\n",
+        b"---\n---\n \t \n\nlate\n",
+        b"---\nk: v\n---\nwith cr\r\nnext\n",
+    ],
+)
+def test_first_equals_the_awk_reader(raw: bytes) -> None:
+    expected = _awk_first(raw).removesuffix("\r")
+    assert parse_fact("s", raw).first == expected
+
+
+def test_padded_first_line_is_kept_raw() -> None:
+    fact = parse_fact("s", b"---\nk: v\n---\n  padded  \n")
+    assert fact.first == "  padded  "
+
+
+def test_unclosed_frontmatter_gives_no_first_and_no_project() -> None:
+    fact = parse_fact("s", b"---\nproject: demo\nBody.\n")
+    assert fact.first == ""
+    assert fact.project is None

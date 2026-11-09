@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from knowledge_mcp.protocol import handle_message, serve
+from knowledge_mcp.tools import LINES_PREFIX
 
 if TYPE_CHECKING:
     from knowledge_mcp.tools import Json
@@ -124,7 +125,7 @@ def test_tools_call_success_shape_and_id_echo(request_id: int | str) -> None:
         "jsonrpc": "2.0",
         "id": request_id,
         "result": {
-            "content": [{"type": "text", "text": "fake output\n"}],
+            "content": [{"type": "text", "text": LINES_PREFIX + "fake output\n"}],
             "isError": False,
         },
     }

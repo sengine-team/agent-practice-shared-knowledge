@@ -50,16 +50,21 @@ def parse_fact(slug: str, raw: bytes) -> Fact:
         lines.pop()
     body_lines = [ln.removesuffix("\r") for ln in lines]
     project: str | None = None
+    # `first` mirrors first_body_line in knowledge-remember (awk): a line 1 of exactly
+    # `---` opens frontmatter, the next exact `---` closes it, and without a close
+    # there is no body line at all. The first line with a field (not only spaces and
+    # tabs) is kept raw, minus a trailing "\r"; a "\r" line is not empty.
+    first_from = 0
     if lines and lines[0] == "---":
-        for i in range(1, len(lines)):
-            if lines[i] == "---":
-                body_lines = body_lines[i + 1 :]
-                project = _frontmatter_project(lines[1:i])
-                break
-    # Empty means only spaces and tabs, as awk's NF decides in first_body_line: a "\r"
-    # line is not empty. Judge the raw lines, then drop the "\r" from the value.
-    raw_body = lines[len(lines) - len(body_lines) :]
-    first = next((ln.strip() for ln in raw_body if ln.strip(" \t")), "")
+        close = next((i for i in range(1, len(lines)) if lines[i] == "---"), None)
+        if close is None:
+            first_from = len(lines)
+        else:
+            first_from = close + 1
+            body_lines = body_lines[close + 1 :]
+            project = _frontmatter_project(lines[1:close])
+    first = next((ln for ln in lines[first_from:] if ln.strip(" \t")), "")
+    first = first.removesuffix("\r")
     return Fact(
         slug=slug,
         body="\n".join(body_lines).strip("\n"),

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from knowledge_mcp.tools import SHOW_PREFIX, Json, ToolOutcome, call_tool
+from knowledge_mcp.tools import LINES_PREFIX, SHOW_PREFIX, Json, ToolOutcome, call_tool
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REAL_CLI = REPO_ROOT / "knowledge-sync" / "bin" / "knowledge-remember"
@@ -85,6 +85,7 @@ def _call(name: str, args: dict[str, Json]) -> ToolOutcome:
 def test_search_finds_the_fact() -> None:
     outcome = _call("knowledge_search", {"terms": "sunshine", "keyword": True})
     assert not outcome.is_error, outcome.text
+    assert outcome.text.startswith(LINES_PREFIX)
     assert "sunshine-port" in outcome.text
 
 
@@ -100,14 +101,18 @@ def test_search_later_dash_term_is_a_word_not_an_option(data_repo: Path) -> None
         {"terms": "sunshine --all", "project": "demo", "keyword": True},
     )
     assert not outcome.is_error, outcome.text
-    lines = outcome.text.splitlines()
+    lines = outcome.text.removeprefix(LINES_PREFIX).splitlines()
     # "--all" was searched as a word: it alone matches flag-fact.
     assert any(line.startswith("flag-fact") for line in lines)
     # flag-fact matches both words, so it outranks sunshine-port without the boost.
     unboosted = _call(
         "knowledge_search", {"terms": "sunshine --all", "all": True, "keyword": True}
     )
-    assert unboosted.text.splitlines()[0].startswith("flag-fact")
+    assert (
+        unboosted.text.removeprefix(LINES_PREFIX)
+        .splitlines()[0]
+        .startswith("flag-fact")
+    )
     # The demo boost is still on: the tagged fact comes first despite the rank.
     assert lines[0].startswith("sunshine-port")
 
@@ -116,6 +121,7 @@ def test_search_later_dash_term_is_a_word_not_an_option(data_repo: Path) -> None
 def test_index_lists_the_fact() -> None:
     outcome = _call("knowledge_index", {})
     assert not outcome.is_error, outcome.text
+    assert outcome.text.startswith(LINES_PREFIX)
     assert "sunshine-port [demo]" in outcome.text
 
 
