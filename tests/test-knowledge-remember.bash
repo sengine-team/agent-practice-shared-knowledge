@@ -283,13 +283,131 @@ propose_with_secret_refused() {
   check "${FUNCNAME[0]} clean" clean
 }
 
+run_in() { # run_in DIR ARGS... (stdin passes through) -> run from DIR
+  local d="$1"
+  shift
+  code=0
+  out="$(cd "$d" && "$REMEMBER" --repo "$A" "$@" 2>"$scratch/err")" || code=$?
+}
+caller_repo() { # caller_repo -> creates $scratch/demo-proj (a git repo with one commit)
+  rm -rf "$scratch/demo-proj" "$scratch/wt-other" "$scratch/plain"
+  git init -q -b main "$scratch/demo-proj"
+  git -C "$scratch/demo-proj" commit -q --allow-empty -m init
+  mkdir -p "$scratch/plain"
+}
+
+fact_no_flag_has_no_project() {
+  run fact no-proj --no-sync <<<"Plain."
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} no project line" bash -c '! grep -q "^project:" "$1"' _ "$A/knowledge/facts/no-proj.md"
+}
+
+fact_project_name() {
+  run fact has-proj --project demo-proj --no-sync <<<"Tagged."
+  local f="$A/knowledge/facts/has-proj.md"
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} project" test "$(fm "$f" project)" = demo-proj
+  check "${FUNCNAME[0]} after writer, before source" bash -c \
+    'grep -n "^writer:\|^project:" "$1" | cut -d: -f2 | paste -sd, | grep -qx "writer,project"' _ "$f"
+  check "${FUNCNAME[0]} server accepts" agent_push
+}
+
+fact_project_with_source_orders_keys() {
+  run fact ordered --project demo-proj --source 'cmd' --no-sync <<<"Tagged."
+  local f="$A/knowledge/facts/ordered.md"
+  check "${FUNCNAME[0]} order" test "$(grep -n '^project:\|^source:' "$f" | cut -d: -f2 | paste -sd,)" = project,source
+  check "${FUNCNAME[0]} server accepts" agent_push
+}
+
+fact_project_dot() {
+  caller_repo
+  run_in "$scratch/demo-proj" fact dot-proj --project . --no-sync <<<"Dot."
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} project" test "$(fm "$A/knowledge/facts/dot-proj.md" project)" = demo-proj
+  check "${FUNCNAME[0]} server accepts" agent_push
+}
+
+fact_project_dot_in_worktree() {
+  caller_repo
+  git -C "$scratch/demo-proj" worktree add -q -b other "$scratch/wt-other"
+  run_in "$scratch/wt-other" fact wt-proj --project . --no-sync <<<"Worktree."
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} project" test "$(fm "$A/knowledge/facts/wt-proj.md" project)" = demo-proj
+  check "${FUNCNAME[0]} server accepts" agent_push
+}
+
+fact_project_dot_outside_git() {
+  caller_repo
+  run_in "$scratch/plain" fact out-proj --project . --no-sync <<<"Outside."
+  check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
+  check "${FUNCNAME[0]} no file" test ! -e "$A/knowledge/facts/out-proj.md"
+}
+
+fact_project_bad_name() {
+  local bad
+  for bad in 'a b' '-x' '../x' 'a/b' ''; do
+    run fact bad-proj --project "$bad" --no-sync <<<"Bad."
+    check "${FUNCNAME[0]} exit 2 for '$bad'" test "$code" -eq 2
+  done
+  check "${FUNCNAME[0]} no file" test ! -e "$A/knowledge/facts/bad-proj.md"
+  run fact bad-proj --project "$(printf 'a%.0s' {1..101})" --no-sync <<<"Bad."
+  check "${FUNCNAME[0]} exit 2 for 101 chars" test "$code" -eq 2
+  run fact under-proj --project _dc-foo --no-sync <<<"Underscore."
+  check "${FUNCNAME[0]} leading underscore ok" test "$code" -eq 0
+  check "${FUNCNAME[0]} clean" clean
+}
+
+fact_project_and_no_project() {
+  run fact both-proj --project demo-proj --no-project --no-sync <<<"Both."
+  check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
+  run fact both-proj --no-project --project demo-proj --no-sync <<<"Both."
+  check "${FUNCNAME[0]} exit 2 reversed" test "$code" -eq 2
+  check "${FUNCNAME[0]} no file" test ! -e "$A/knowledge/facts/both-proj.md"
+}
+
+update_setup() { # update_setup -> upd fact tagged demo-proj, pushed
+  run fact upd --project demo-proj --no-sync <<<"First."
+  agent_push
+}
+
+update_keeps_project() {
+  update_setup
+  run fact upd --update --no-sync <<<"Second."
+  local f="$A/knowledge/facts/upd.md"
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} kept" test "$(fm "$f" project)" = demo-proj
+  check "${FUNCNAME[0]} body" grep -qx 'Second.' "$f"
+  check "${FUNCNAME[0]} server accepts" agent_push
+}
+
+update_no_project_drops_it() {
+  update_setup
+  run fact upd --update --no-project --no-sync <<<"Second."
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} dropped" bash -c '! grep -q "^project:" "$1"' _ "$A/knowledge/facts/upd.md"
+  check "${FUNCNAME[0]} server accepts" agent_push
+}
+
+update_project_replaces_it() {
+  update_setup
+  run fact upd --update --project other-proj --no-sync <<<"Second."
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} replaced" test "$(fm "$A/knowledge/facts/upd.md" project)" = other-proj
+  check "${FUNCNAME[0]} one line" test "$(grep -c '^project:' "$A/knowledge/facts/upd.md")" -eq 1
+  check "${FUNCNAME[0]} server accepts" agent_push
+}
+
 for test_fn in \
   fact_new_is_written_committed_and_accepted fact_existing_needs_update \
   fact_update_replaces_and_redates fact_update_of_missing_refused \
   fact_too_long_leaves_checkout_clean fact_leading_blank_lines_trimmed fact_empty_body_refused \
   fact_needs_writer fact_bad_slug_refused fact_commits_only_its_file fact_off_main_refused \
   propose_writes_inbox_and_is_accepted propose_needs_sections_and_cases search_and_index \
-  fact_with_secret_refused propose_with_secret_refused help_prints_whole_header semantic_merges_results; do
+  fact_with_secret_refused propose_with_secret_refused help_prints_whole_header semantic_merges_results \
+  fact_no_flag_has_no_project fact_project_name fact_project_with_source_orders_keys fact_project_dot \
+  fact_project_dot_in_worktree fact_project_dot_outside_git fact_project_bad_name \
+  fact_project_and_no_project update_keeps_project update_no_project_drops_it \
+  update_project_replaces_it; do
   t "$test_fn"
 done
 

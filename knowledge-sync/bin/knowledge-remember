@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Write shared agent knowledge: one fact, or one proposal for the owner, committed and pushed.
 #
-# Usage: knowledge-remember [--repo DIR] fact SLUG [--machine HOST] [--source TEXT] [--update] [--no-sync] <BODY
+# Usage: knowledge-remember [--repo DIR] fact SLUG [--machine HOST] [--source TEXT] [--project NAME | --no-project]
+#                 [--update] [--no-sync] <BODY
 #        knowledge-remember [--repo DIR] propose SLUG --target TARGET [--case PATH]... [--onboarding]
 #                 [--session TEXT] [--no-sync] <SECTIONS
 #        knowledge-remember [--repo DIR] search [--keyword] TERM...
@@ -9,6 +10,9 @@
 #
 # fact     writes knowledge/facts/SLUG.md with kind, machine, checked (today), writer and source.
 #          An existing SLUG needs --update, which replaces its body and dates it today.
+#          --project NAME adds project: NAME (a repo directory name); --project . uses the main
+#          checkout of the folder you run it from, worktrees included, and exits 2 outside git.
+#          --update keeps the fact's project: unless --project replaces it or --no-project drops it.
 # propose  writes knowledge/inbox/<YYYYMMDD>-<host>-SLUG.md. Stdin holds the sections
 #          ## Change, ## Failure, ## Cause, ## Risk and ## Case results (## Decision for skill:).
 # search   lists facts matching any TERM, best match first, as "SLUG: first body line". It merges
@@ -68,9 +72,24 @@ case "$cmd" in
     exit 0
     ;;
 esac
+caller_dir="$PWD"
 cd "$repo" 2>/dev/null || die 2 "cannot enter $repo"
 host="${KNOWLEDGE_HOSTNAME:-$(hostname)}"
 today="$(date +%F)"
+
+valid_project() { [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$ ]]; }
+
+project_of() { # project_of DIR -> the main checkout's directory name; nothing outside a work tree
+  local common top
+  common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+  if [[ "$common" == */.git ]]; then
+    common="${common%/.git}"
+    printf '%s\n' "${common##*/}"
+  else
+    top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || return 0
+    [ -z "$top" ] || printf '%s\n' "${top##*/}"
+  fi
+}
 
 valid_slug() { [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,79}$ ]]; }
 
@@ -99,6 +118,11 @@ first_body_line() { # first_body_line FILE -> first non-empty line after the fro
   awk 'NR == 1 && $0 == "---" { fm = 1; next }
        fm && $0 == "---" { fm = 0; next }
        !fm && NF { print; exit }' "$1"
+}
+
+fm_value() { # fm_value FILE KEY -> the frontmatter value of KEY, or nothing
+  awk -v k="$2" 'NR > 1 && $0 == "---" { exit }
+       NR > 1 && index($0, k ": ") == 1 { print substr($0, length(k) + 3); exit }' "$1"
 }
 
 ready() { # ready: the checkout can take a commit
@@ -144,19 +168,32 @@ sync_now() { # sync_now: push now; a failure leaves the commit for the timer
 
 cmd_fact() {
   local slug="" machine="$host" source="" update=0 sync=1 w body path tmp msg reason
-  [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember fact SLUG [--machine HOST] [--source TEXT] [--update] <BODY"
+  local project="" project_set=0 no_project=0
+  [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember fact SLUG [--machine HOST] [--source TEXT] [--project NAME | --no-project] [--update] <BODY"
   slug="$1"
   shift
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --machine) [ "$#" -ge 2 ] || die 2 "--machine needs a host"; machine="$2"; shift 2 ;;
       --source) [ "$#" -ge 2 ] || die 2 "--source needs text"; source="$2"; shift 2 ;;
+      --project) [ "$#" -ge 2 ] || die 2 "--project needs a name"; project="$2"; project_set=1; shift 2 ;;
+      --no-project) no_project=1; shift ;;
       --update) update=1; shift ;;
       --no-sync) sync=0; shift ;;
       *) die 2 "unknown option: $1" ;;
     esac
   done
   valid_slug "$slug" || die 2 "slug must be lowercase letters, digits and dashes: $slug"
+  if [ "$project_set" -eq 1 ] && [ "$no_project" -eq 1 ]; then
+    die 2 "--project and --no-project cannot be used together"
+  fi
+  if [ "$project_set" -eq 1 ] && [ "$project" = . ]; then
+    project="$(project_of "$caller_dir")"
+    [ -n "$project" ] || die 2 "--project . needs a git work tree; $caller_dir is not in one"
+  fi
+  if [ "$project_set" -eq 1 ]; then
+    valid_project "$project" || die 2 "bad project name: $project"
+  fi
   [[ "$machine" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || die 2 "bad machine name: $machine"
   w="$(writer)"
   body="$(read_body)"
@@ -169,10 +206,16 @@ cmd_fact() {
   if [ ! -e "$path" ] && [ "$update" -eq 1 ]; then
     die 1 "$path does not exist; drop --update"
   fi
+  if [ "$update" -eq 1 ] && [ "$project_set" -eq 0 ] && [ "$no_project" -eq 0 ]; then
+    project="$(fm_value "$path" project)"
+    project_set=1
+    [ -z "$project" ] || valid_project "$project" || die 1 "$path has a bad project: $project"
+  fi
   tmp="$(mktemp "knowledge/facts/.knowledge-remember.XXXXXX")"
   trap 'rm -f "$tmp"' EXIT
   {
     printf -- '---\nkind: fact\nmachine: %s\nchecked: %s\nwriter: %s\n' "$machine" "$today" "$w"
+    [ "$no_project" -eq 1 ] || [ -z "$project" ] || printf 'project: %s\n' "$project"
     [ -z "$source" ] || printf 'source: %s\n' "$(one_line "$source")"
     printf -- '---\n%s\n' "$body"
   } >"$tmp"
