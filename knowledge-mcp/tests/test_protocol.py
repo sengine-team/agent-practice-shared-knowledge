@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from knowledge_mcp.protocol import handle_message, serve
+
+if TYPE_CHECKING:
+    from knowledge_mcp.tools import Json
+
+RUN_PY = Path(__file__).resolve().parent.parent / "run.py"
+
+
+def _request(
+    method: str, params: dict[str, Json] | None = None, request_id: int = 1
+) -> str:
+    message: dict[str, Json] = {"jsonrpc": "2.0", "id": request_id, "method": method}
+    if params is not None:
+        message["params"] = params
+    return json.dumps(message)
+
+
+def _result(line: str) -> dict[str, Json]:
+    response = handle_message(line)
+    assert response is not None
+    result = response["result"]
+    assert isinstance(result, dict)
+    return result
+
+
+def test_initialize_echoes_protocol_version() -> None:
+    result = _result(_request("initialize", {"protocolVersion": "2024-11-05"}))
+    assert result["protocolVersion"] == "2024-11-05"
+    assert result["serverInfo"] == {"name": "agent-knowledge", "version": "0.1.0"}
+    assert result["capabilities"] == {"tools": {}}
+
+
+def test_initialized_notification_gets_no_response() -> None:
+    line = json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    assert handle_message(line) is None
+
+
+def test_ping() -> None:
+    assert _result(_request("ping")) == {}
+
+
+def test_tools_list_names_and_required() -> None:
+    tools = _result(_request("tools/list"))["tools"]
+    assert isinstance(tools, list)
+    names: list[Json] = []
+    for tool in tools:
+        assert isinstance(tool, dict)
+        names.append(tool["name"])
+        schema = tool["inputSchema"]
+        assert isinstance(schema, dict)
+        assert schema["type"] == "object"
+        assert isinstance(schema["required"], list)
+    assert names == [
+        "knowledge_search",
+        "knowledge_index",
+        "knowledge_show",
+        "knowledge_fact",
+        "knowledge_propose",
+    ]
+
+
+def test_unknown_method() -> None:
+    response = handle_message(_request("nope", request_id=7))
+    assert response == {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "error": {"code": -32601, "message": "method not found: nope"},
+    }
+
+
+def test_malformed_json_then_server_keeps_running() -> None:
+    source = io.StringIO("{not json\n\n" + _request("ping", request_id=2) + "\n")
+    sink = io.StringIO()
+    serve(source, sink)
+    first, second = (json.loads(line) for line in sink.getvalue().splitlines())
+    assert first["error"]["code"] == -32700
+    assert first["id"] is None
+    assert second == {"jsonrpc": "2.0", "id": 2, "result": {}}
+
+
+def test_unknown_tool_is_invalid_params() -> None:
+    response = handle_message(_request("tools/call", {"name": "nope", "arguments": {}}))
+    assert response is not None
+    error = response["error"]
+    assert isinstance(error, dict)
+    assert error["code"] == -32602
+
+
+def test_run_py_speaks_over_stdio() -> None:
+    done = subprocess.run(
+        [sys.executable, str(RUN_PY)],
+        input=_request("ping") + "\n",
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert done.returncode == 0
+    assert json.loads(done.stdout) == {"jsonrpc": "2.0", "id": 1, "result": {}}
