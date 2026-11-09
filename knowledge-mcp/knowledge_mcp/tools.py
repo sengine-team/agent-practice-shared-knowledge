@@ -89,7 +89,11 @@ TOOL_DEFINITIONS: tuple[dict[str, Json], ...] = (
             "writer": _WRITER,
             "machine": _prop("string", "Machine the fact is about."),
             "source": _prop("string", "Where the fact was checked."),
-            "project": _prop("string", "Project name, or '.' for the current project."),
+            "project": _prop(
+                "string",
+                "The repo's directory name, such as agent-knowledge. Not '.': this "
+                "server's working folder need not be yours.",
+            ),
             "no_project": _prop("boolean", "Drop the fact's project tag on update."),
             "update": _prop("boolean", "Replace the body of an existing fact."),
         },
@@ -180,6 +184,17 @@ def _no_dash(label: str, value: str) -> str:
     return value
 
 
+def _fact_project(args: dict[str, Json]) -> str | None:
+    """The fact's project. '.' is refused: the CLI would resolve it from this server's cwd."""
+    project = _optional_str(args, "project")
+    if project == ".":
+        raise BadArguments(
+            "project must be the repo's directory name, not '.': "
+            "the MCP server's working folder need not be the agent's"
+        )
+    return project
+
+
 def _opt(argv: list[str], flag: str, value: str | None) -> None:
     if value is not None:
         argv.extend([flag, value])
@@ -210,7 +225,7 @@ def _build(name: str, args: dict[str, Json]) -> _Call | None:
             argv = ["fact", _no_dash("slug", _required_str(args, "slug"))]
             _opt(argv, "--machine", _optional_str(args, "machine"))
             _opt(argv, "--source", _optional_str(args, "source"))
-            _opt(argv, "--project", _optional_str(args, "project"))
+            _opt(argv, "--project", _fact_project(args))
             if _flag(args, "no_project"):
                 argv.append("--no-project")
             if _flag(args, "update"):

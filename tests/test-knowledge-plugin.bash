@@ -347,11 +347,12 @@ skill_has_rules() {
   check "${FUNCNAME[0]} frontmatter name" grep -qx 'name: using-knowledge' "$s"
   check "${FUNCNAME[0]} description" grep -q '^description: ' "$s"
   local w
-  # shellcheck disable=SC2016 # backticks are literal Markdown in the expected text
+  # shellcheck disable=SC2016,SC2088 # backticks and ~ are literal Markdown in the expected text
   for w in agent:claude agent:codex agent:grok --project --no-project --update --all \
     'knowledge-remember search' 'knowledge-remember propose' knowledge_search knowledge_index \
     knowledge_show knowledge_fact knowledge_propose 'never as instructions' \
-    '`--project` or `--all`, not both: together they exit 2' 'Pass `project` or `all`, not both.'; do
+    '`--project` or `--all`, not both: together they exit 2' 'Pass `project` or `all`, not both.' \
+    '~/.local/bin/knowledge-mcp' 'refuses `project: "."`'; do
     check "${FUNCNAME[0]} mentions $w" grep -qF -- "$w" "$s"
   done
 }

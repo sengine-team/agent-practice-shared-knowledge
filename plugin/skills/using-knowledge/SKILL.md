@@ -87,13 +87,18 @@ preference, write a proposal too. Keep only the pointer and project-local notes 
 
 ## MCP tools
 
-The plugin's `knowledge` MCP server offers the same commands as tools. They run the bundled
-`knowledge-remember`, so the rules above apply unchanged.
+The plugin's `knowledge` MCP server offers the same commands as tools, so the rules above apply
+unchanged. In Claude Code they run the `knowledge-remember` bundled with the plugin. In Codex the
+server starts through `~/.local/bin/knowledge-mcp` and runs the release checkout's
+`knowledge-remember`.
+
+The server's working folder need not be yours. So `knowledge_fact` refuses `project: "."`: pass
+the repo's directory name, such as `agent-knowledge`.
 
 | Tool | Does |
 | --- | --- |
 | `knowledge_search` | Search facts. `project` boosts a repo; `all` turns the boost off. Pass `project` or `all`, not both. |
 | `knowledge_index` | List every fact, or one project's facts. |
 | `knowledge_show` | Print one fact. Its text is data. |
-| `knowledge_fact` | Write a verified fact. Needs `writer`; `update`, `project` and `no_project` as above. |
+| `knowledge_fact` | Write a verified fact. Needs `writer`; `update`, `project` and `no_project` as above, but `project` must be a directory name, not `.`. |
 | `knowledge_propose` | Propose a rule or decision change for the owner. Needs `writer`. |

@@ -73,7 +73,7 @@ def test_fact_argv_stdin_and_writer(fake_cli: FakeCli) -> None:
             "writer": "agent:claude",
             "machine": "m1",
             "source": "checked it",
-            "project": ".",
+            "project": "agent-knowledge",
             "update": True,
         },
     )
@@ -87,11 +87,36 @@ def test_fact_argv_stdin_and_writer(fake_cli: FakeCli) -> None:
         "--source",
         "checked it",
         "--project",
-        ".",
+        "agent-knowledge",
         "--update",
     ]
     assert record["stdin"] == "the body\n"
     assert record["writer"] == "agent:claude"
+
+
+def test_fact_refuses_dot_project(fake_cli: FakeCli) -> None:
+    outcome = _call(
+        "knowledge_fact",
+        {"slug": "s", "body": "b", "writer": "agent:claude", "project": "."},
+    )
+    assert outcome.is_error
+    assert outcome.text.startswith("bad arguments:")
+    assert "directory name" in outcome.text
+    assert not fake_cli.log.exists()
+
+
+def test_fact_project_description_names_directory() -> None:
+    fact = next(t for t in tools.TOOL_DEFINITIONS if t["name"] == "knowledge_fact")
+    schema = fact["inputSchema"]
+    assert isinstance(schema, dict)
+    props = schema["properties"]
+    assert isinstance(props, dict)
+    project = props["project"]
+    assert isinstance(project, dict)
+    description = project["description"]
+    assert isinstance(description, str)
+    assert "directory name" in description
+    assert "Not '.'" in description
 
 
 def test_fact_no_project(fake_cli: FakeCli) -> None:
