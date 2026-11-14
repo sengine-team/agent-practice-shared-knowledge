@@ -6,7 +6,6 @@
 #             1 recovered from a conflict (alert raised); 2 could not run, nothing lost.
 #             Every third exit 2 in a row raises a "sync stuck" alert.
 # Environment: KNOWLEDGE_REPO (default ~/.agents/common), KNOWLEDGE_HOSTNAME (default: git config knowledge.host, else $(hostname)),
-# KNOWLEDGE_ALERT_HOST (default omarchy-main: the host that alerts about inbox proposals),
 # KNOWLEDGE_NET_TIMEOUT (seconds each fetch or push may take, default 120),
 # KNOWLEDGE_SYNC_LOCKED=1 (set by knowledge-review, which already holds the lock).
 # Lock: $(git rev-parse --git-dir)/knowledge.lock, shared with knowledge-review.
@@ -127,19 +126,11 @@ run_installer() {
   return 0
 }
 
-# alert_proposals: on KNOWLEDGE_ALERT_HOST only, tell the owner how many proposals wait in the inbox.
-alert_proposals() {
-  [ "$host" = "${KNOWLEDGE_ALERT_HOST:-omarchy-main}" ] || return 0
-  local n
-  n="$(git ls-tree --name-only HEAD knowledge/inbox/ 2>/dev/null | grep -c '\.md$' || true)"
-  [ "${n:-0}" -gt 0 ] || return 0
-  knowledge_alert "knowledge:proposals" "Agent rule proposals waiting" \
-    "$n proposal(s) in knowledge/inbox — run knowledge-review list"
-}
-
 finish() { # finish CODE
   printf '0\n' >"$fail_count_file" 2>/dev/null || true
-  alert_proposals
+  # No alert for proposals in the inbox: knowledge-auto-approve approves each one within minutes
+  # and alerts on its own when one cannot be applied. A sync runs many times a minute when agents
+  # are busy, so an inbox alert here fired every run and gave the owner nothing to act on.
   run_installer
   exit "$1"
 }

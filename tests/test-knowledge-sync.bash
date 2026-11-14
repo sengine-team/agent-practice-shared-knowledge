@@ -271,35 +271,27 @@ recording_notify() { # notify-send stub that records every argument
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"%s"\nexit 0\n' "$calls" >"$stubs/notify-send"
   chmod +x "$stubs/notify-send"
 }
-alert_when_inbox_nonempty_on_main_only() {
+no_alert_for_inbox_proposals() {
+  # knowledge-auto-approve handles the inbox and alerts when it cannot; a sync stays quiet.
   recording_notify
   echo two >"$A/knowledge/inbox/j.md"; commit "$A" "second proposal"
   KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
   : >"$calls"
-  KNOWLEDGE_ALERT_HOST=omarchy-main KNOWLEDGE_HOSTNAME=omarchy-main sync "$B"
-  check "${FUNCNAME[0]} alerts with count" grep -qF 'Agent rule proposals waiting 2 proposal(s) in knowledge/inbox — run knowledge-review list' "$calls"
-  : >"$calls"
-  KNOWLEDGE_ALERT_HOST=omarchy-main KNOWLEDGE_HOSTNAME=other sync "$B"
-  check "${FUNCNAME[0]} silent elsewhere" test ! -s "$calls"
-}
-no_alert_when_inbox_empty() {
-  recording_notify
-  git -C "$A" rm -q knowledge/inbox/i.md; commit "$A" "clear inbox"
-  KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
-  : >"$calls"
-  KNOWLEDGE_ALERT_HOST=omarchy-main KNOWLEDGE_HOSTNAME=omarchy-main sync "$B"
-  check "${FUNCNAME[0]}" test ! -s "$calls"
+  KNOWLEDGE_HOSTNAME=omarchy-main sync "$B"
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} silent" test ! -s "$calls"
 }
 host_from_repo_config_without_env() {
   # The timer and the SessionStart hook do not pass KNOWLEDGE_HOSTNAME; the install's
-  # knowledge.host in the repo config must win over hostname(1).
-  recording_notify
-  echo two >"$A/knowledge/inbox/j.md"; commit "$A" "second proposal"
+  # knowledge.host in the repo config must win over hostname(1). A change to that host's
+  # machine file runs the installer, which shows which host was used.
+  stub install-agent-instructions
+  echo host >"$A/agents/machines/config-host-x.md"; commit "$A" "config host rules"
   KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
   git -C "$B" config knowledge.host config-host-x
   : >"$calls"
-  (unset KNOWLEDGE_HOSTNAME; KNOWLEDGE_ALERT_HOST=config-host-x sync "$B"; exit "$code")
-  check "${FUNCNAME[0]} host from config" grep -qF 'Agent rule proposals waiting' "$calls"
+  (unset KNOWLEDGE_HOSTNAME; sync "$B"; exit "$code")
+  check "${FUNCNAME[0]} host from config" grep -q '^install-agent-instructions ' "$calls"
 }
 
 symlink_commit_set_aside_once() {
@@ -440,7 +432,7 @@ for fn in push_local_fact pull_remote_fact non_ff_retries_after_rebase \
   long_offline_rebase offline_exit_2_nothing_lost offline_after_fetch_push_fails_exit_2 \
   dirty_tree_exit_2 runs_installer_when_rules_change no_installer_when_only_facts_change \
   no_installer_installed_is_fine alert_falls_back_to_notify_send alert_never_fails \
-  alert_when_inbox_nonempty_on_main_only no_alert_when_inbox_empty host_from_repo_config_without_env \
+  no_alert_for_inbox_proposals host_from_repo_config_without_env \
   symlink_commit_set_aside_once copy_like_commit_kept_as_hook_sees_it \
   fetch_times_out_exit_2 push_times_out_exit_2 held_lock_exits_0_untouched \
   untracked_file_appearing_after_start_check_is_kept untracked_file_outside_knowledge_is_kept \
