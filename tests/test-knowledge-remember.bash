@@ -186,6 +186,107 @@ propose_writes_inbox_and_is_accepted() {
   check "${FUNCNAME[0]} server accepts" agent_push
 }
 
+propose_commits_new_cases_only() {
+  printf 'new case\n' >"$A/agents/cases/new-case.md"
+  printf 'second case\n' >"$A/agents/cases/second-case.md"
+  printf 'other case\n' >"$A/agents/cases/other-case.md"
+  printf 'unrelated\n' >"$A/notes.txt"
+  git -C "$A" add notes.txt
+  run propose with-case --target agents/AGENTS.md --case agents/cases/new-case.md \
+    --case agents/cases/a-case.md --case agents/cases/second-case.md --no-sync < <(proposal_body)
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} exact commit paths" test "$(git -C "$A" show --name-only --format= HEAD)" = \
+    "$(printf 'agents/cases/new-case.md\nagents/cases/second-case.md\nknowledge/inbox/%s-testhost-with-case.md' "$stamp")"
+  check "${FUNCNAME[0]} unrelated staging preserved" test "$(git -C "$A" diff --cached --name-only)" = notes.txt
+  check "${FUNCNAME[0]} unrelated case left untracked" test "$(git -C "$A" ls-files --others --exclude-standard)" = agents/cases/other-case.md
+  check "${FUNCNAME[0]} server accepts" agent_push
+}
+
+propose_refuses_bad_case_paths() {
+  local path
+  for path in agents/AGENTS.md agents/cases/../AGENTS.md; do
+    run propose bad-case --target agents/AGENTS.md --case "$path" --no-sync < <(proposal_body)
+    check "${FUNCNAME[0]} $path exit 2" test "$code" -eq 2
+  done
+  ln -s ../AGENTS.md "$A/agents/cases/link.md"
+  run propose bad-case --target agents/AGENTS.md --case agents/cases/link.md --no-sync < <(proposal_body)
+  check "${FUNCNAME[0]} symlink exit 2" test "$code" -eq 2
+  check "${FUNCNAME[0]} no commit" test "$(commits)" -eq 1
+}
+
+propose_refuses_modified_case() {
+  printf 'edited case\n' >"$A/agents/cases/a-case.md"
+  run propose bad-case --target agents/AGENTS.md --case agents/cases/a-case.md --no-sync < <(proposal_body)
+  check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
+  check "${FUNCNAME[0]} no commit" test "$(commits)" -eq 1
+}
+
+propose_accepts_private_case_permissions() {
+  printf 'private case\n' >"$A/agents/cases/private-case.md"
+  chmod 600 "$A/agents/cases/private-case.md"
+  run propose private-case --target agents/AGENTS.md --case agents/cases/private-case.md --no-sync < <(proposal_body)
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} local permissions preserved" test "$(stat -c %a "$A/agents/cases/private-case.md")" = 600
+  check "${FUNCNAME[0]} server accepts" agent_push
+}
+
+propose_refuses_executable_case() {
+  printf 'executable case\n' >"$A/agents/cases/executable-case.md"
+  chmod 755 "$A/agents/cases/executable-case.md"
+  run propose executable-case --target agents/AGENTS.md --case agents/cases/executable-case.md --no-sync < <(proposal_body)
+  check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
+  check "${FUNCNAME[0]} no commit" test "$(commits)" -eq 1
+  check "${FUNCNAME[0]} proposal removed" test ! -e "$A/knowledge/inbox/$stamp-testhost-executable-case.md"
+  check "${FUNCNAME[0]} case left untracked" test "$(git -C "$A" ls-files --others --exclude-standard)" = agents/cases/executable-case.md
+}
+
+propose_failed_commit_preserves_cases_and_staging() {
+  printf 'new case\n' >"$A/agents/cases/new-case.md"
+  printf 'unrelated\n' >"$A/notes.txt"
+  git -C "$A" add agents/cases/new-case.md notes.txt
+  local before
+  before="$(git -C "$A" status --porcelain)"
+  printf '#!/bin/sh\nexit 1\n' >"$A/.git/hooks/pre-commit"
+  chmod +x "$A/.git/hooks/pre-commit"
+  run propose failed --target agents/AGENTS.md --case agents/cases/new-case.md --no-sync < <(proposal_body)
+  check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
+  check "${FUNCNAME[0]} status preserved" test "$(git -C "$A" status --porcelain)" = "$before"
+  check "${FUNCNAME[0]} case preserved" test "$(cat "$A/agents/cases/new-case.md")" = 'new case'
+  check "${FUNCNAME[0]} no commit" test "$(commits)" -eq 1
+  check "${FUNCNAME[0]} no index debris" test -z "$(compgen -G "$A/.git/knowledge-proposal-index.*" || true)"
+}
+
+propose_refuses_invalid_change() {
+  local body kind
+  for kind in prose stale other multiple empty unclosed; do
+    case "$kind" in
+      prose) body="$(proposal_body | sed '/^```diff$/,/^```$/c\Use better rules.')" ;;
+      stale) body="$(proposal_body | sed 's/^-rules$/-old rules/')" ;;
+      other) body="$(proposal_body | sed 's@agents/AGENTS.md@agents/cases/a-case.md@g; s/^-rules$/-case/')" ;;
+      multiple) body="$(proposal_body | sed '/^```$/i\--- a/agents/cases/a-case.md\n+++ b/agents/cases/a-case.md\n@@ -1 +1 @@\n-case\n+changed')" ;;
+      empty) body="$(proposal_body | sed '/^--- a\//,/^+better rules$/d')" ;;
+      unclosed) body="$(proposal_body | sed '/^```$/d')" ;;
+    esac
+    run propose invalid --target agents/AGENTS.md --onboarding --no-sync <<<"$body"
+    check "${FUNCNAME[0]} $kind exit 2" test "$code" -eq 2
+    check "${FUNCNAME[0]} $kind checkout clean" clean
+  done
+}
+
+propose_skill_allows_prose() {
+  run propose skill-change --target skill:repo:SKILL.md --onboarding --no-sync \
+    < <(proposal_body | sed '/^```diff$/,/^```$/c\Use better rules.'; printf '## Decision\nUse better rules.\n')
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} server accepts" agent_push
+}
+
+propose_skill_refuses_empty_decision() {
+  run propose empty-decision --target skill:repo:SKILL.md --onboarding --no-sync \
+    < <(proposal_body; printf '## Decision\n\n')
+  check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
+  check "${FUNCNAME[0]} checkout clean" clean
+}
+
 propose_needs_sections_and_cases() {
   run propose p1 --target agents/AGENTS.md --onboarding --no-sync <<<"## Change"
   check "${FUNCNAME[0]} missing sections exit 1" test "$code" -eq 1
@@ -817,7 +918,11 @@ for test_fn in \
   fact_update_replaces_and_redates fact_update_of_missing_refused \
   fact_too_long_leaves_checkout_clean fact_leading_blank_lines_trimmed fact_empty_body_refused \
   fact_needs_writer fact_bad_slug_refused fact_commits_only_its_file fact_off_main_refused \
-  propose_writes_inbox_and_is_accepted propose_needs_sections_and_cases search_and_index \
+  propose_writes_inbox_and_is_accepted propose_needs_sections_and_cases \
+  propose_commits_new_cases_only propose_refuses_bad_case_paths propose_refuses_modified_case \
+  propose_accepts_private_case_permissions propose_refuses_executable_case \
+  propose_failed_commit_preserves_cases_and_staging \
+  propose_refuses_invalid_change propose_skill_allows_prose propose_skill_refuses_empty_decision search_and_index \
   fact_with_secret_refused propose_with_secret_refused help_prints_whole_header semantic_merges_results \
   fact_no_flag_has_no_project fact_project_name fact_project_with_source_orders_keys fact_project_dot \
   fact_project_dot_in_worktree fact_project_dot_outside_git fact_project_bad_name \

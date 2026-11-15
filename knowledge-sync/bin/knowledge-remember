@@ -17,6 +17,8 @@
 #          --update keeps the fact's project: unless --project replaces it or --no-project drops it.
 # propose  writes knowledge/inbox/<YYYYMMDD>-<host>-SLUG.md. Stdin holds the sections
 #          ## Change, ## Failure, ## Cause, ## Risk and ## Case results (## Decision for skill:).
+#          Change needs an applicable diff touching only TARGET; skill: targets allow prose.
+#          Named new cases under agents/cases/ are committed with the proposal.
 # search   lists facts matching any TERM, best match first, as "SLUG: first body line". It merges
 #          a local full-text index (in the git directory, rebuilt when the checkout moves) with
 #          the semantic service on basement when that answers within 3 s; --keyword skips the
@@ -31,8 +33,8 @@
 #          checkout's directory name, worktrees included. It prints nothing outside git or when
 #          the name is not a valid project name, and exits 0 either way; 2 only on bad use.
 #
-# fact and propose commit only their own file under the sync lock, then run knowledge-sync to
-# push, unless --no-sync. The knowledge-sync timer pushes the commit later if that sync fails.
+# fact commits its own file; propose also commits its named new cases under the sync lock.
+# Both run knowledge-sync to push, unless --no-sync. The timer pushes later if that sync fails.
 # Exit codes: 0 done; 1 refused (invalid, exists, wrong path, checkout not ready); 2 bad use.
 # Environment: KNOWLEDGE_REPO (default ~/.agents/common); KNOWLEDGE_WRITER, else VAULT_WRITER,
 # names the writer, e.g. agent:claude; KNOWLEDGE_HOSTNAME overrides hostname;
@@ -121,6 +123,8 @@ fi
 . "$(find_lib fact-check.sh)"
 # shellcheck source=/dev/null
 . "$(find_lib secret-scan.sh)"
+# shellcheck source=/dev/null
+. "$(find_lib proposal.sh)"
 
 cd "$repo" 2>/dev/null || die 2 "cannot enter $repo"
 host="${KNOWLEDGE_HOSTNAME:-$(hostname)}"
@@ -258,6 +262,37 @@ cmd_fact() {
   [ "$sync" -eq 0 ] || sync_now
 }
 
+commit_proposal() { # commit_proposal PATH MESSAGE TMPFILE [CASE...]: preserve unrelated staging
+  local path="$1" msg="$2" tmp="$3" index case_path
+  shift 3
+  [ -z "$(git status --porcelain -- "$path")" ] || die 1 "$path has uncommitted changes"
+  index="$(mktemp "$(git rev-parse --git-dir)/knowledge-proposal-index.XXXXXX")"
+  # An isolated index keeps both unrelated staging and caller-staged cases intact on failure.
+  if ! GIT_INDEX_FILE="$index" git read-tree HEAD; then
+    rm -f "$index"
+    die 1 "cannot prepare the proposal commit"
+  fi
+  mv "$tmp" "$path"
+  chmod 0644 "$path"
+  if ! GIT_INDEX_FILE="$index" git add -- "$path" "$@"; then
+    rm -f "$index" "$path"
+    die 1 "git add failed for $path; cases and staging are unchanged"
+  fi
+  for case_path in "$@"; do
+    if [[ "$(GIT_INDEX_FILE="$index" git ls-files --stage -- "$case_path")" != '100644 '* ]]; then
+      rm -f "$index" "$path"
+      die 2 "case $case_path must have Git mode 100644"
+    fi
+  done
+  if ! GIT_INDEX_FILE="$index" git commit -q -m "$msg"; then
+    rm -f "$index" "$path"
+    die 1 "git commit failed for $path; cases and staging are unchanged"
+  fi
+  rm -f "$index"
+  git reset -q -- "$path" "$@"
+  printf '%s\n' "$path"
+}
+
 cmd_propose() {
   local slug="" target="" onboarding=false session="unrecorded" sync=1 id body path tmp h w reason
   local cases=()
@@ -275,16 +310,10 @@ cmd_propose() {
     esac
   done
   valid_slug "$slug" || die 2 "slug must be lowercase letters, digits and dashes: $slug"
-  case "$target" in
-    agents/AGENTS.md | agents/machines/*.md | agents/projects/*.md | knowledge/decisions/*.md | skill:*:*) ;;
-    *) die 2 "target must be agents/AGENTS.md, agents/machines/<host>.md, agents/projects/<file>.md, knowledge/decisions/<slug>.md or skill:<repo-path>:<file>" ;;
-  esac
+  proposal_target_allowed "$target" || die 2 "target must be agents/AGENTS.md, agents/machines/<host>.md, agents/projects/<file>.md, knowledge/decisions/<slug>.md or skill:<repo-path>:<file>"
   if [ "${#cases[@]}" -eq 0 ] && [ "$onboarding" = false ]; then
     die 2 "name at least one --case agents/cases/<slug>.md, or pass --onboarding"
   fi
-  for h in "${cases[@]}"; do
-    [ -f "$h" ] || die 1 "case $h does not exist; add it under agents/cases/ first"
-  done
   w="$(writer)"
   body="$(read_body)"
   for h in Change Failure Cause Risk 'Case results'; do
@@ -297,9 +326,18 @@ cmd_propose() {
   path="knowledge/inbox/$id.md"
   ready
   lock
+  for h in "${cases[@]}"; do
+    [[ "$h" =~ ^agents/cases/[A-Za-z0-9][A-Za-z0-9._-]*\.md$ ]] || die 2 "case $h must be a file under agents/cases/"
+    [ -f "$h" ] || die 1 "case $h does not exist; add it under agents/cases/ first"
+    [ "$(readlink -f -- "$h")" = "$(pwd -P)/$h" ] || die 2 "case $h must not use symlinks"
+    if git cat-file -e "HEAD:$h" 2>/dev/null; then
+      git diff --quiet HEAD -- "$h" || die 2 "case $h has changes; agents may only add cases"
+    fi
+    reason="$(secret_scan "$h" "$h")" || die 1 "refused: $reason. The repo mirrors to GitHub"
+  done
   [ ! -e "$path" ] || die 1 "$path already exists"
   tmp="$(mktemp "knowledge/inbox/.knowledge-remember.XXXXXX")"
-  trap 'rm -f "$tmp"' EXIT
+  trap 'rm -f "$tmp" "$tmp.diff" "$tmp.err"' EXIT
   {
     printf -- '---\nkind: proposal\nid: %s\ntarget: %s\nmachine: %s\ndate: %s\n' "$id" "$target" "$host" "$today"
     printf 'session: %s\nwriter: %s\nonboarding: %s\n' "$session" "$w" "$onboarding"
@@ -313,8 +351,27 @@ cmd_propose() {
     fi
     printf -- '---\n%s\n' "$body"
   } >"$tmp"
+  if [[ "$target" == skill:* ]]; then
+    [ -n "$(proposal_section "$tmp" Decision)" ] || die 2 'a skill: proposal needs text under ## Decision'
+  else
+    # Require a closed fence; proposal_diff reads the same block during approval.
+    proposal_section "$tmp" Change | awk '
+      /^```diff$/ { opened = 1; next }
+      opened && /^```$/ { closed = 1; exit }
+      END { exit !closed }
+    ' || die 2 '## Change needs a closed fenced diff block'
+    proposal_diff "$tmp" >"$tmp.diff"
+    reason="$(proposal_diff_problem "$tmp.diff" "$target")" || die 2 "$reason"
+    if ! git apply --check -p1 "$tmp.diff" 2>"$tmp.err"; then
+      die 2 "## Change diff does not apply to $target; refresh it against the current repo"
+    fi
+    if ! git diff --quiet HEAD -- "$target"; then
+      die 2 "target $target has uncommitted changes; commit or remove them first"
+    fi
+  fi
   reason="$(secret_scan "$tmp" "$path")" || die 1 "refused: $reason. The repo mirrors to GitHub"
-  commit_one "$path" "Proposal: $id" "$tmp"
+  commit_proposal "$path" "Proposal: $id" "$tmp" "${cases[@]}"
+  rm -f "$tmp.diff" "$tmp.err"
   trap - EXIT
   exec 9>&-
   [ "$sync" -eq 0 ] || sync_now

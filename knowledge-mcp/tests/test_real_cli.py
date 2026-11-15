@@ -158,7 +158,9 @@ def test_propose_writes_an_inbox_file(data_repo: Path) -> None:
             "slug": "prefer-x",
             "target": "agents/AGENTS.md",
             "sections": (
-                "## Change\nUse x.\n## Failure\nY broke.\n## Cause\nZ.\n"
+                "## Change\n```diff\n--- /dev/null\n+++ b/agents/AGENTS.md\n"
+                "@@ -0,0 +1 @@\n+Use x.\n```\n"
+                "## Failure\nY broke.\n## Cause\nZ.\n"
                 "## Risk\nLow.\n## Case results\nRe-ran case-one: pass.\n"
             ),
             "writer": "agent:claude",
