@@ -1,3 +1,8 @@
+---
+kind: spec
+status: implemented
+last_verified: 2026-11-27
+---
 # agent-knowledge: shared agent knowledge as its own tool, with project scope and a plugin
 
 Status: approved by the owner in chat on 2026-11-09, and built. Released as v0.1.0 on 2026-11-10.

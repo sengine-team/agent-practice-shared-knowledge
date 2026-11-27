@@ -1,3 +1,8 @@
+---
+kind: reference
+status: active
+last_verified: 2026-11-09
+---
 # Project tags proposed for existing facts
 
 Thirteen of the 39 facts in `knowledge/facts/` on 2026-11-09 are about one project. This list gives

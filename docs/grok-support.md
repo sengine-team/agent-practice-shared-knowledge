@@ -1,3 +1,8 @@
+---
+kind: reference
+status: active
+last_verified: 2026-11-09
+---
 # What Grok can load from the agent-knowledge plugin
 
 Grok can load the plugin's skill and probably its MCP server, but the SessionStart fact list

@@ -1,3 +1,8 @@
+---
+kind: runbook
+status: active
+last_verified: 2026-11-27
+---
 # Roll out agent-knowledge
 
 The rollout moves the four machines from the code in the common repo to the code in this repo, one

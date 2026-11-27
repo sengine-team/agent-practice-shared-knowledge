@@ -1,3 +1,7 @@
+---
+status: active
+last_verified: 2026-11-27
+---
 # agent-knowledge
 
 agent-knowledge is the tooling that lets Claude Code, Codex and Grok share verified facts across the
@@ -5,7 +9,7 @@ owner's four machines. The facts themselves stay in the common repo, `machine-co
 checked out on each machine at `~/.agents/common`. This repo holds the code that reads, writes,
 syncs, checks and searches them.
 
-Run `make test` for the full gate. The design is in
+Agents start at [AGENTS.md](AGENTS.md). Run `make test` for the full gate. The design is in
 [docs/design/2026-11-09-agent-knowledge-design.md](docs/design/2026-11-09-agent-knowledge-design.md).
 To put a release on the machines, follow [docs/rollout.md](docs/rollout.md).
 
@@ -20,7 +24,7 @@ To put a release on the machines, follow [docs/rollout.md](docs/rollout.md).
 | `plugin/` | The Claude and Codex plugin sources: skill, SessionStart hook, manifests. |
 | `scripts/build-plugin` | Builds both plugin marketplaces into `dist/<version>/`. |
 | `tests/` | The Bash tests, `tests/test-knowledge-*.bash`. |
-| `docs/` | The design, the rollout and where it stands, the build plan, the Grok notes, the AGENTS.md proposal and its case, and the proposed project tags (`backfill.md`). |
+| `docs/` | The design, the rollout and where it stands, the [build plan](docs/plans/2026-11-09-agent-knowledge-build.md), the Grok notes, the AGENTS.md proposal and its case, and the proposed project tags (`backfill.md`). |
 
 ## The gate
 

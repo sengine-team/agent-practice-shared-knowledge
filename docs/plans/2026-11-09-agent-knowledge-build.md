@@ -1,3 +1,8 @@
+---
+kind: plan
+status: implemented
+last_verified: 2026-11-27
+---
 # agent-knowledge Implementation Plan
 
 Status: implemented. Released as v0.1.0 on 2026-11-10; the rollout is tracked in `docs/rollout.md`.
