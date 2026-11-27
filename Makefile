@@ -1,7 +1,7 @@
 # agent-knowledge gate. `make test` runs every check.
 SHELL := /bin/bash
 .ONESHELL:
-.PHONY: test test-bash test-semantic test-mcp lint-bash
+.PHONY: test test-bash test-semantic test-mcp lint-bash sprawl
 
 # New test files: shfmt applies to them, so they stay out of MOVED_BASH.
 NEW_TESTS := tests/test-knowledge-plugin.bash tests/test-knowledge-docs.bash tests/test-knowledge-semantic-install.bash \
@@ -16,6 +16,12 @@ MOVED_BASH := knowledge-semantic/deploy/install.sh knowledge-server/git-shell-co
 # Bash files written in this repo: ShellCheck and shfmt -i 2 -ci. Add each new file here.
 NEW_BASH := plugin/hooks/session-start plugin/mcp/knowledge-mcp knowledge-mcp/bin/knowledge-mcp scripts/build-plugin $(NEW_TESTS)
 SHFMT := $(shell command -v shfmt || echo uvx --from shfmt-py shfmt)
+
+# Compare the tree with the sprawl limits and baseline. Observe mode, so it reports and never fails;
+# it is not part of `test` yet. Pass options with ARGS, for example `make sprawl ARGS=--full`.
+SPRAWL := /home/ntw/.claude/plugins/marketplaces/agent-plugins-local/plugins/sprawl/scripts/sprawl
+sprawl:
+	$(SPRAWL) check $(ARGS)
 
 # test-mcp runs before test-bash: uv creates knowledge-mcp/.venv, whose python
 # tests/test-knowledge-project-names.bash uses to run the MCP server.

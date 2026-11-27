@@ -1,0 +1,66 @@
+[growth]
+mode = "observe"
+dup_min_lines = 8
+source = ["**/*.py", "**/*.sh"]
+tests = ["tests/**", "**/tests/**", "**/test_*.py", "**/*_test.py", "**/*.test.*", "**/*.spec.*"]
+generated = []
+vendor = []
+
+[graph]
+# The launcher that puts knowledge_mcp on sys.path; it stays outside the package.
+loose = ["knowledge-mcp/run.py"]
+
+[hygiene]
+require_files = ["AGENTS.md"]
+# Off: there is no root pytest config to read. knowledge-semantic and knowledge-mcp each set
+# timeout = 60 in their own pyproject.toml, with pytest-timeout as a dev dependency.
+pytest_timeout = false
+max_unpushed_commits = 30
+
+[[module]]
+name = "tests"
+paths = ["tests/**", "**/tests/**", "**/test_*.py", "**/*_test.py", "**/*.test.*", "**/*.spec.*"]
+budget_lines = 6178
+reason = "Set by sprawl init 2026-11-27: current size plus 15%. Owner to review."
+
+[[module]]
+name = "knowledge_mcp"
+paths = ["knowledge-mcp/knowledge_mcp/**", "knowledge-mcp/**"]
+budget_lines = 523
+reason = "Set by sprawl init 2026-11-27: current size plus 15%. Owner to review."
+owns = ""
+capabilities = ["subprocess"]
+consumers = []
+
+[[module]]
+name = "knowledge_semantic"
+paths = ["knowledge-semantic/knowledge_semantic/**", "knowledge-semantic/**"]
+budget_lines = 934
+reason = "Set by sprawl init 2026-11-27: current size plus 15%. Owner to review."
+owns = ""
+capabilities = ["database", "network", "subprocess"]
+consumers = []
+
+[[module]]
+name = "knowledge-server"
+paths = ["knowledge-server/**"]
+budget_lines = 412
+reason = "Set by sprawl init 2026-11-27: current size plus 15%. Owner to review."
+owns = ""
+capabilities = []
+consumers = []
+
+[[module]]
+name = "knowledge-sync"
+paths = ["knowledge-sync/**"]
+budget_lines = 240
+reason = "Set by sprawl init 2026-11-27: current size plus 15%. Owner to review."
+owns = ""
+capabilities = []
+consumers = []
+
+[[module]]
+name = "unassigned"
+paths = []
+budget_lines = 0
+reason = "Set by sprawl init 2026-11-27: current size plus 15%. Owner to review."

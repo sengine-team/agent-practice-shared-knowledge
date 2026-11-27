@@ -9,6 +9,7 @@ dependencies = []
 dev = [
     "basedpyright",
     "pytest",
+    "pytest-timeout>=2.4.0",
     "ruff",
 ]
 
@@ -42,4 +43,5 @@ reportUnannotatedClassAttribute = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+timeout = 60
 pythonpath = ["."]

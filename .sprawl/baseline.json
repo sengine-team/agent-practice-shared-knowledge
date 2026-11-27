@@ -1,0 +1,156 @@
+{
+  "graph_rule": 1,
+  "sections": {
+    "arch-api-break": {},
+    "arch-crossing": {},
+    "arch-dead-code": {
+      "knowledge-semantic/knowledge_semantic/server.py::size": {
+        "value": 1
+      }
+    },
+    "arch-dead-shim": {},
+    "arch-divergent": {},
+    "arch-middle-man": {},
+    "arch-passthrough": {},
+    "arch-repeated-literal": {},
+    "arch-shim": {},
+    "arch-single-impl": {},
+    "arch-unstable-interface": {},
+    "arch-unused-dependency": {},
+    "arch-version-pair": {},
+    "boundary-edges": {},
+    "boundary-edges-full": {},
+    "clones": {},
+    "edges": {},
+    "exceptions": {},
+    "fork-or-upstream": {},
+    "functions": {
+      "knowledge-mcp/knowledge_mcp/tools.py::_build": {
+        "value": 18
+      },
+      "knowledge-semantic/knowledge_semantic/index.py::refresh": {
+        "value": 18
+      }
+    },
+    "module-capability": {},
+    "module-cluster": {
+      "knowledge-server::clusters": {
+        "value": 0
+      },
+      "knowledge-sync::clusters": {
+        "value": 0
+      },
+      "knowledge_mcp::clusters": {
+        "value": 1
+      },
+      "knowledge_semantic::clusters": {
+        "value": 1
+      }
+    },
+    "module-cochange": {},
+    "module-consumer": {},
+    "module-prefixes": {},
+    "module-surface": {
+      "knowledge_semantic::cli": {
+        "value": 4
+      }
+    },
+    "reimplementation": {},
+    "smell-async": {},
+    "smell-changelog-comment": {},
+    "smell-cognitive-complexity": {
+      "knowledge-mcp/knowledge_mcp/tools.py::_build": {
+        "value": 1
+      }
+    },
+    "smell-cognitive-complexity-full": {},
+    "smell-commented-out-code": {},
+    "smell-commented-out-code-full": {},
+    "smell-complex-boolean": {
+      "tests/test-knowledge-install-server.bash::<module>": {
+        "value": 1
+      }
+    },
+    "smell-deep-nesting": {},
+    "smell-doc-signature-mismatch": {},
+    "smell-file-complexity": {
+      "knowledge-mcp/knowledge_mcp/tools.py::<module>": {
+        "value": 1
+      },
+      "knowledge-semantic/knowledge_semantic/index.py::<module>": {
+        "value": 1
+      }
+    },
+    "smell-furb": {},
+    "smell-hedging-comment": {},
+    "smell-narrating-comment": {},
+    "smell-numbered-name": {},
+    "smell-or-true": {
+      "knowledge-semantic/deploy/install.sh::<module>": {
+        "value": 1
+      },
+      "knowledge-server/lib/proposal.sh::proposal_diff_problem": {
+        "value": 1
+      },
+      "knowledge-server/lib/secret-scan.sh::secret_scan": {
+        "value": 1
+      },
+      "knowledge-sync/install.sh::<module>": {
+        "value": 2
+      },
+      "knowledge-sync/lib/alert.sh::<module>": {
+        "value": 1
+      },
+      "tests/test-knowledge-install-server.bash::<module>": {
+        "value": 3
+      },
+      "tests/test-knowledge-pre-receive.bash::<module>": {
+        "value": 1
+      },
+      "tests/test-knowledge-remember.bash::<module>": {
+        "value": 3
+      },
+      "tests/test-knowledge-review.bash::<module>": {
+        "value": 4
+      },
+      "tests/test-knowledge-sync-install.bash::<module>": {
+        "value": 1
+      },
+      "tests/test-knowledge-sync.bash::<module>": {
+        "value": 1
+      }
+    },
+    "smell-perf": {},
+    "smell-placeholder": {},
+    "smell-skipped-test": {},
+    "smell-suppression": {
+      "knowledge-semantic/knowledge_semantic/embedder.py::embed": {
+        "value": 1
+      }
+    },
+    "smell-swallowed-exception": {
+      "knowledge-mcp/knowledge_mcp/protocol.py::_safe_handle": {
+        "value": 1
+      },
+      "knowledge-semantic/knowledge_semantic/cli.py::main": {
+        "value": 1
+      }
+    },
+    "smell-swallowed-exception-full": {},
+    "smell-test-without-assertion": {},
+    "smell-todo-without-owner": {},
+    "smell-too-many-parameters": {
+      "knowledge-semantic/knowledge_semantic/server.py::__init__": {
+        "value": 1
+      }
+    },
+    "smell-too-many-returns": {
+      "knowledge-mcp/knowledge_mcp/protocol.py::handle_message": {
+        "value": 1
+      }
+    },
+    "smell-vague-name": {},
+    "vendor-or-clean-room": {}
+  },
+  "version": 1
+}
