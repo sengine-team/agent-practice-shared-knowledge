@@ -20,7 +20,7 @@ To put a release on the machines, follow [docs/rollout.md](docs/rollout.md).
 | `plugin/` | The Claude and Codex plugin sources: skill, SessionStart hook, manifests. |
 | `scripts/build-plugin` | Builds both plugin marketplaces into `dist/<version>/`. |
 | `tests/` | The Bash tests, `tests/test-knowledge-*.bash`. |
-| `docs/` | The design, the rollout, the Grok notes and the plans. |
+| `docs/` | The design, the rollout and where it stands, the build plan, the Grok notes, the AGENTS.md proposal and its case, and the proposed project tags (`backfill.md`). |
 
 ## The gate
 
@@ -45,6 +45,7 @@ expanded when you build, so build as the user who will run it. The Claude tree s
 ## Versions and releases
 
 `VERSION` holds the version. A release is the local git tag `v<VERSION>`, for example `v0.1.0`.
+The live release is 0.1.2; [docs/rollout.md](docs/rollout.md) says where the rollout stands.
 This repo has no remote, so tags stay on omarchy-main. The release worktree keeps its git data in
 `/mnt/work/projects/agent-knowledge`, so that folder must stay where it is. If you move it, run
 `git worktree repair` in the release checkout.

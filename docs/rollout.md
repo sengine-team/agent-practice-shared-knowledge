@@ -7,6 +7,29 @@ Every step below needs the owner's approval before it runs. That includes the st
 install files in the owner's home, because they change the links the shared rules depend on. Each
 step names its machine, its command, its check and its undo.
 
+## Where the rollout stands
+
+Steps 6, 7 and 8 have not run. Release 0.1.2 is live, and the old code is still in the common repo.
+Checked on omarchy-main on 2026-11-27 unless a line says otherwise.
+
+- All four machines link to release 0.1.2 (tag `v0.1.2`, commit 5976ebf). The shared fact
+  `agent-knowledge-four-host-client-links` records this, checked on 2026-11-14.
+- On omarchy-main, the Claude and Codex plugins are at 0.1.2, and the `knowledge-sync`,
+  `knowledge-auto-approve` and `knowledge-nightly-review` timers are listed.
+- Steps 3 and 4 ran on omarchy-basement on 2026-11-10.
+- Not rechecked since 2026-11-10: the Codex `/hooks` approval on omarchy-main and
+  omarchy-legion-laptop, step 5 on omarchy-asus-l203m, and Grok, which does not have the plugin.
+- Step 6: the removal commit is still prepared and uncommitted in
+  `/home/ntw/machine-configuration-common-agent-knowledge`. The common repo still has its own
+  `knowledge-sync/`.
+- Step 7: the proposal is not in `knowledge/inbox/`. Its text is in
+  [proposal/agents-md-knowledge-skill.md](proposal/agents-md-knowledge-skill.md).
+- Step 8: none of the facts listed in [backfill.md](backfill.md) has a `project:` tag yet.
+- Step 9: the release checkouts for 0.1.0, 0.1.1 and 0.1.2 are all kept under
+  `~/.local/share/agent-knowledge/`.
+
+Before step 6, run both checks above Step 6 again on all four machines.
+
 ## Before you start: make a release checkout
 
 Needs owner approval: yes.
