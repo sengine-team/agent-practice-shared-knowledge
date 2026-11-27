@@ -1,5 +1,7 @@
 # agent-knowledge Implementation Plan
 
+Status: implemented. Released as v0.1.0 on 2026-11-10; the rollout is tracked in `docs/rollout.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Move the knowledge tooling into this repo with its history, add an optional `project:` key to facts, and ship it as a Claude/Codex plugin with an MCP server, a skill and a SessionStart hook.
