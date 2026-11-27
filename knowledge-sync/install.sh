@@ -6,6 +6,8 @@
 # Environment: KNOWLEDGE_REPO (the facts repo to configure; default: where ~/.agents/common points;
 #              exit 2 if neither exists),
 #              KNOWLEDGE_HOSTNAME (default: $(hostname)).
+#              KNOWLEDGE_ROLLOUT_DIR (optional: the update-rollout checkout whose alert store
+#              knowledge-sync alerts go to; recorded as git config knowledge.rolloutDir).
 set -euo pipefail
 
 # Every external tool this script or the installed hook runs, checked before any write.
@@ -96,6 +98,11 @@ git -C "$repo" config --local user.email 7564298+ntwest@users.noreply.github.com
 # knowledge-sync reads the host from here: the timer and the SessionStart hook pass no
 # KNOWLEDGE_HOSTNAME, and hostname(1) need not match the key name on the server.
 git -C "$repo" config --local knowledge.host "$host"
+# Alerts go to the update-rollout store when its checkout is known, so they show once and a click
+# starts an agent. Without it they fall back to a notify-send on every run.
+if [ -n "${KNOWLEDGE_ROLLOUT_DIR:-}" ]; then
+  git -C "$repo" config --local knowledge.rolloutDir "$KNOWLEDGE_ROLLOUT_DIR"
+fi
 # A detached gc or maintenance run inherits knowledge-sync's lock fd and holds the lock after
 # the sync exits, so later syncs would skip silently. Keep both in the foreground.
 git -C "$repo" config --local gc.autoDetach false

@@ -109,6 +109,21 @@ When the shared rules, this machine's file or `knowledge/decisions/` changed, it
 The count of exit-2 runs in a row is kept in `knowledge-sync.fail-count` in the git directory.
 The 3rd and every 3rd after raise a `knowledge:sync-stuck` alert. Exit 0 or 1 resets the count to 0.
 
+## Where alerts go
+
+An alert goes to the update-rollout alert store when the rollout checkout is known. The store keeps
+one open alert per id, so a repeated sync does not repeat the notification, and the rollout
+notifier's click starts an agent for it. The checkout is `ROLLOUT_DIR`, else the repo's git config
+`knowledge.rolloutDir`. The timer and the SessionStart hook pass no environment, so set the git
+config: run `install.sh` with `KNOWLEDGE_ROLLOUT_DIR`, or once by hand:
+
+```bash
+git -C ~/.agents/common config --local knowledge.rolloutDir \
+  /mnt/work/projects/machine-configuration-omarchy-main/update-rollout
+```
+
+Without a checkout, each alert is a new `notify-send`, every time the sync runs.
+
 ## The lock
 
 `knowledge-sync` and `knowledge-review` share one lock, `$(git rev-parse --git-dir)/knowledge.lock`.
