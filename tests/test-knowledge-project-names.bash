@@ -169,7 +169,7 @@ argv_is() {
 }
 
 if [ ! -x "$MCP_PY" ]; then
-  bad "knowledge-mcp venv python missing at $MCP_PY: run make -C knowledge-mcp first"
+  bad "knowledge-mcp venv python missing at $MCP_PY: run just -f knowledge-mcp/justfile test first"
 elif ! command -v jq >/dev/null 2>&1; then
   bad "jq missing: the knowledge-mcp check needs it"
 else

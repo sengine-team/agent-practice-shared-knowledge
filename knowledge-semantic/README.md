@@ -141,7 +141,7 @@ they need neither the model nor the network. From the repo root:
 
 ```bash
 cd knowledge-semantic
-make lint typecheck test
+just lint typecheck test
 ```
 
 To try it locally against this machine's checkout, with a model already in the local cache, use a

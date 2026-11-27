@@ -9,7 +9,7 @@ owner's four machines. The facts themselves stay in the common repo, `machine-co
 checked out on each machine at `~/.agents/common`. This repo holds the code that reads, writes,
 syncs, checks and searches them.
 
-Agents start at [AGENTS.md](AGENTS.md). Run `make test` for the full gate. The design is in
+Agents start at [AGENTS.md](AGENTS.md). Run `just ci` for the full gate; `just` alone lists the recipes. The design is in
 [docs/design/2026-11-09-agent-knowledge-design.md](docs/design/2026-11-09-agent-knowledge-design.md).
 To put a release on the machines, follow [docs/rollout.md](docs/rollout.md).
 
@@ -28,10 +28,10 @@ To put a release on the machines, follow [docs/rollout.md](docs/rollout.md).
 
 ## The gate
 
-`make test` runs ShellCheck on every Bash file and `shfmt -i 2 -ci` on the files written here, then
+`just ci` runs ShellCheck on every Bash file and `shfmt -i 2 -ci` on the files written here, then
 every `tests/test-knowledge-*.bash`, then the lint, type check and tests of `knowledge-semantic` and
 `knowledge-mcp`. Files moved from the common repo get ShellCheck only, so their history stays
-readable. Add each new Bash file to `NEW_BASH` in the `Makefile`.
+readable. Add each new Bash file to `new_bash` in the `lint-bash` recipe of the `justfile`.
 
 ## Build the plugin
 
