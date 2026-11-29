@@ -23,11 +23,11 @@ For the original deployment, see the [initial design](docs/design/2026-11-09-age
 
 ### Use a local build scratch disk
 
-To put build and test temporary files on a scratch disk, set an existing writable directory in the Git-ignored `mise.local.toml`. For example:
+Set `BUILD_SCRATCH_ROOT` in the Git-ignored `mise.local.toml` to an existing writable directory on your scratch disk. This example uses the local SSD.
 
 ```toml
 [env]
 BUILD_SCRATCH_ROOT = "/mnt/build-scratch"
 ```
 
-Run `mise exec -- just test`, or `just test` in a mise-activated shell. Each invocation prints its private directory and holds a directory lock until the command exits. Nested recipes share that directory. Pytest creates its fixtures there, and the disk’s cleanup job can reclaim it after the run. The same setting works with `just ci`, `just package`, and `just test-release`. Archives stay in `dist/`. Without the setting, each tool uses its usual temporary directory.
+Run `mise exec -- just test`, or `just test` in a mise-activated shell. Each invocation prints its private directory and holds a directory lock until the command exits. Nested recipes share that directory. Pytest creates its fixtures there, and the disk’s cleanup job can reclaim it after the run. The same setting works with `just ci`, `just package`, and `just test-release`. Archives stay in `dist/`, and virtual environments and persistent caches keep their normal locations. To bypass the local setting for one run, use `mise exec -- env -u BUILD_SCRATCH_ROOT just test`.
