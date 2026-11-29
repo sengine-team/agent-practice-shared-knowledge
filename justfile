@@ -1,3 +1,5 @@
+set dotenv-filename := ".env.just"
+
 # agent-knowledge task runner. `just` lists the recipes; `just ci` is the full gate.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
@@ -10,7 +12,7 @@ default:
 
 # Full gate; run before every commit
 ci:
-    @scripts/with-build-scratch.sh "{{ just_executable() }}" _ci
+    @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv _ci
 
 _ci: _test docgraph (sprawl "--full" "--strict" "--no-update")
 
@@ -22,14 +24,14 @@ package:
 
 # Test the committed archive in a fresh, disposable home
 test-release:
-    @scripts/with-build-scratch.sh "{{ just_executable() }}" _test-release
+    @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv _test-release
 
 _test-release:
     bash tests/release-smoke.bash "$(scripts/package-release)"
 
 # Lint the Bash, then run every test suite
 test:
-    @scripts/with-build-scratch.sh "{{ just_executable() }}" _test
+    @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv _test
 
 _test: lint-bash test-semantic test-mcp _test-bash
 
@@ -69,15 +71,15 @@ lint-bash:
 
 # Lint, type check and test knowledge-semantic
 test-semantic:
-    @scripts/with-build-scratch.sh "{{ just_executable() }}" -f knowledge-semantic/justfile lint typecheck test
+    @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv -f knowledge-semantic/justfile lint typecheck test
 
 # Lint, type check and test knowledge-mcp
 test-mcp:
-    @scripts/with-build-scratch.sh "{{ just_executable() }}" -f knowledge-mcp/justfile lint typecheck test
+    @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv -f knowledge-mcp/justfile lint typecheck test
 
 # Run every tests/test-knowledge-*.bash, even after one fails, then name the failed ones
 test-bash:
-    @scripts/with-build-scratch.sh "{{ just_executable() }}" _test-bash
+    @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv _test-bash
 
 _test-bash:
     #!/usr/bin/env bash
