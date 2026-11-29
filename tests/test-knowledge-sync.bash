@@ -28,11 +28,15 @@ export GIT_CONFIG_SYSTEM=/dev/null
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 \
   GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
 export GIT_TERMINAL_PROMPT=0
-OWNER_EMAIL='7564298+ntwest@users.noreply.github.com'
-export GIT_AUTHOR_NAME=ntwest GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
-export GIT_COMMITTER_NAME=ntwest GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
+OWNER_EMAIL='sync@example.test'
+export GIT_AUTHOR_NAME='Synthetic Sync' GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
+export GIT_COMMITTER_NAME='Synthetic Sync' GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
 export KNOWLEDGE_ROLE=agent KNOWLEDGE_HOST=testhost KNOWLEDGE_HOSTNAME=testhost
-unset ROLLOUT_DIR KNOWLEDGE_REPO
+unset ROLLOUT_DIR KNOWLEDGE_REPO KNOWLEDGE_CONFIG XDG_CONFIG_HOME
+managed_config="$scratch/managed.json"
+hosted_config="$scratch/hosted.json"
+printf '%s\n' '{"version":1,"host":"testhost","sync":{"mode":"manual","transport":"managed"}}' >"$managed_config"
+printf '%s\n' '{"version":1}' >"$hosted_config"
 
 server="$scratch/server.git"
 A="$scratch/A"
@@ -55,6 +59,7 @@ fresh() {
   stub notify-send
   git init -q --bare -b main "$server"
   git -C "$server" config receive.autogc false
+  git -C "$server" config knowledge.ownerEmail "$OWNER_EMAIL"
   mkdir -p "$server/hooks"
   cp "$HOOK_SRC" "$server/hooks/pre-receive"
   cp "$LIB_SRC"/*.sh "$server/hooks/"
@@ -70,6 +75,7 @@ fresh() {
   git -C "$A" commit -q -m seed
   KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
   git clone -q "file://$server" "$B"
+  git -C "$B" config knowledge.regenerateInstructions true
   git -C "$A" branch -q --set-upstream-to=origin/main main 2>/dev/null || true
 }
 
@@ -86,7 +92,7 @@ commit() { # commit DIR MSG
 }
 sync() { # sync DIR
   code=0
-  "$SYNC" --repo "$1" >"$scratch/sync.out" 2>&1 || code=$?
+  "$SYNC" --config "$managed_config" --repo "$1" >"$scratch/sync.out" 2>&1 || code=$?
 }
 server_main() { git -C "$server" rev-parse refs/heads/main; }
 # Capture the log first: under pipefail, `git log | grep -q` fails whenever grep exits on the
@@ -312,20 +318,18 @@ no_alert_for_inbox_proposals() {
   echo two >"$A/knowledge/inbox/j.md"; commit "$A" "second proposal"
   KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
   : >"$calls"
-  KNOWLEDGE_HOSTNAME=omarchy-main sync "$B"
+  KNOWLEDGE_HOSTNAME=testhost sync "$B"
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
   check "${FUNCNAME[0]} silent" test ! -s "$calls"
 }
-host_from_repo_config_without_env() {
-  # The timer and the SessionStart hook do not pass KNOWLEDGE_HOSTNAME; the install's
-  # knowledge.host in the repo config must win over hostname(1). A change to that host's
-  # machine file runs the installer, which shows which host was used.
+host_from_settings_without_env() {
+  # A change to the configured host's machine file triggers the opted-in installer.
   stub install-agent-instructions
   echo host >"$A/agents/machines/config-host-x.md"; commit "$A" "config host rules"
   KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
-  git -C "$B" config knowledge.host config-host-x
+  jq '.host = "config-host-x"' "$managed_config" >"$scratch/selected-host.json"
   : >"$calls"
-  (unset KNOWLEDGE_HOSTNAME; sync "$B"; exit "$code")
+  (unset KNOWLEDGE_HOSTNAME; managed_config="$scratch/selected-host.json" sync "$B"; exit "$code")
   check "${FUNCNAME[0]} host from config" grep -q '^install-agent-instructions ' "$calls"
 }
 
@@ -461,6 +465,147 @@ installer_gets_repo_and_runs_on_decisions() {
   check "${FUNCNAME[0]} repo passed" grep -qxF "install-agent-instructions repo=$B unattended=1" "$calls"
 }
 
+hosted_sync() {
+  code=0
+  "$SYNC" --config "$hosted_config" --repo "$1" --sync manual --branch shared --remote backup >"$scratch/sync.out" 2>&1 || code=$?
+}
+
+hosted_round_trip_and_conflict() {
+  rm -rf "$server" "$A" "$B" "$calls"
+  stub install-agent-instructions
+  git init -q --bare -b shared "$server"
+  git init -q -b shared "$A"
+  git -C "$A" remote add backup "file://$server"
+  mkdir -p "$A/knowledge/facts" "$A/agents"
+  echo initial >"$A/agents/AGENTS.md"
+  touch "$A/knowledge/facts/.gitkeep"
+  commit "$A" seed
+
+  hosted_sync "$A"
+  if [ "$code" -ne 0 ]; then
+    cat "$scratch/sync.out" >&2
+    bad "hosted bootstrap exit 0"
+    return
+  fi
+  check "hosted bootstrap uses selected branch" test "$(git -C "$server" rev-parse shared)" = "$(git -C "$A" rev-parse HEAD)"
+  git clone -q -o backup "file://$server" "$B"
+  echo right >>"$A/agents/AGENTS.md"
+  commit "$A" right
+  fact 2 >"$B/knowledge/facts/left.md"
+  commit "$B" left
+  local left
+  left="$(git -C "$B" rev-parse HEAD)"
+  hosted_sync "$A"
+  hosted_sync "$B"
+  check "hosted concurrent nonoverlapping edits sync" test "$code" -eq 0
+  hosted_sync "$A"
+  check "hosted second clone receives fact" test -f "$A/knowledge/facts/left.md"
+  check "hosted preserves original commit ID" git -C "$A" merge-base --is-ancestor "$left" HEAD
+  check "hosted rule changes skip instruction generation" test ! -e "$calls"
+
+  echo next-right >>"$A/agents/AGENTS.md"
+  commit "$A" next-right
+  hosted_sync "$A"
+  echo next-left >>"$B/agents/AGENTS.md"
+  commit "$B" next-left
+  left="$(git -C "$B" rev-parse HEAD)"
+  hosted_sync "$B"
+  check "hosted conflict exits 2" test "$code" -eq 2
+  check "hosted conflict retains local HEAD" test "$(git -C "$B" rev-parse HEAD)" = "$left"
+  check "hosted conflict leaves clean checkout" test -z "$(git -C "$B" status --porcelain)"
+  check "hosted conflict skips conflict branches and alerts" test ! -e "$calls"
+  check "hosted remote has only its selected branch" test "$(git -C "$server" for-each-ref --format='%(refname)')" = refs/heads/shared
+
+  git -C "$B" reset -q --keep backup/shared
+  git -C "$A" push -q backup HEAD:refs/heads/other
+  git -C "$server" update-ref -d refs/heads/shared
+  hosted_sync "$B"
+  check "hosted refuses remote with a different branch" test "$code" -eq 2
+  check "hosted refuses to seed a nonempty remote" test "$(git -C "$server" for-each-ref --format='%(refname)')" = refs/heads/other
+}
+
+hosted_retries_when_remote_moves_during_push() {
+  rm -rf "$server" "$A" "$B"
+  git init -q --bare -b shared "$server"
+  git init -q -b shared "$A"
+  git -C "$A" remote add backup "file://$server"
+  echo seed >"$A/seed"
+  commit "$A" seed
+  hosted_sync "$A"
+  git clone -q -o backup "file://$server" "$B"
+  echo A >"$A/a"
+  commit "$A" concurrent
+  echo B >"$B/b"
+  commit "$B" local
+  local before
+  before="$(git -C "$B" rev-parse HEAD)"
+  cat >"$B/.git/hooks/pre-push" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+rm -- "$0"
+# The client has already seen the old tip. Simulate the other clone winning the push.
+git -C "$OTHER_CLONE" push -q backup shared
+HOOK
+  chmod +x "$B/.git/hooks/pre-push"
+  OTHER_CLONE="$A" hosted_sync "$B"
+  [ "$code" -eq 0 ] || cat "$scratch/sync.out" >&2
+  check "hosted retries a competing push" test "$code" -eq 0
+  check "hosted competing push preserves original commit" git -C "$server" merge-base --is-ancestor "$before" shared
+  check "hosted competing push preserves other clone" git -C "$server" cat-file -e shared:a
+}
+
+hosted_rejection_keeps_commit_and_reason() {
+  local before
+  # A real receive hook deliberately refuses the push.
+  git -C "$server" update-ref refs/heads/shared refs/heads/other
+  printf '#!/usr/bin/env bash\nprintf "knowledge: fixture push declined\\n" >&2\nexit 1\n' >"$server/hooks/pre-receive"
+  chmod +x "$server/hooks/pre-receive"
+  fact 2 >"$B/knowledge/facts/unpushed.md"
+  commit "$B" unpushed
+  before="$(git -C "$B" rev-parse HEAD)"
+  hosted_sync "$B"
+  hosted_sync "$B"
+  hosted_sync "$B"
+  check "hosted rejects a failed push" test "$code" -eq 2
+  check "hosted reports receiver reason" grep -q 'fixture push declined' "$scratch/sync.out"
+  check "hosted rejected push retains HEAD" test "$(git -C "$B" rev-parse HEAD)" = "$before"
+  check "hosted never runs fleet alerts" test ! -e "$calls"
+}
+
+hosted_refuses_unrelated_history_and_unavailable_remote() {
+  local unrelated="$scratch/unrelated" head
+  git init -q -b shared "$unrelated"
+  git -C "$unrelated" remote add backup "file://$server"
+  echo unrelated >"$unrelated/different"
+  commit "$unrelated" independent
+  head="$(git -C "$unrelated" rev-parse HEAD)"
+  hosted_sync "$unrelated"
+  check "hosted refuses unrelated history on selected branch" test "$code" -eq 2
+  check "hosted explains how to adopt remote history" grep -q 'unrelated history' "$scratch/sync.out"
+  check "hosted unrelated history preserves local commit" test "$(git -C "$unrelated" rev-parse HEAD)" = "$head"
+  git -C "$unrelated" remote set-url backup "file://$scratch/unavailable.git"
+  hosted_sync "$unrelated"
+  check "hosted reports an unavailable remote" test "$code" -eq 2
+  check "hosted unavailable remote preserves local commit" test "$(git -C "$unrelated" rev-parse HEAD)" = "$head"
+}
+
+sync_off_explains_manual_setup() {
+  code=0
+  "$SYNC" --config "$hosted_config" --repo "$scratch/missing-checkout" >"$scratch/sync.out" 2>&1 || code=$?
+  check "off mode exits 0 without a checkout" test "$code" -eq 0
+  check "off mode reports no delivery" grep -q 'sync is off' "$scratch/sync.out"
+  check "off mode explains manual setup" grep -q 'agent-knowledge setup --sync manual' "$scratch/sync.out"
+}
+
+sync_off_explains_manual_setup
+fresh
+hosted_round_trip_and_conflict
+if [ "$failures" -eq 0 ]; then
+  hosted_rejection_keeps_commit_and_reason
+  hosted_retries_when_remote_moves_during_push
+  hosted_refuses_unrelated_history_and_unavailable_remote
+fi
+
 for fn in push_local_fact pull_remote_fact non_ff_retries_after_rebase \
   rebase_conflict_moves_commits_to_conflict_branch hook_reject_keeps_allowed_commits \
   invalid_fact_does_not_block_good_fact untracked_files_exit_2_untouched two_recoveries_two_branches \
@@ -468,7 +613,7 @@ for fn in push_local_fact pull_remote_fact non_ff_retries_after_rebase \
   dirty_tree_exit_2 runs_installer_when_rules_change no_installer_when_only_facts_change \
   no_installer_installed_is_fine alert_falls_back_to_notify_send alert_never_fails \
   alert_uses_rollout_store_from_env alert_uses_rollout_dir_from_git_config \
-  no_alert_for_inbox_proposals host_from_repo_config_without_env \
+  no_alert_for_inbox_proposals host_from_settings_without_env \
   symlink_commit_set_aside_once copy_like_commit_kept_as_hook_sees_it \
   fetch_times_out_exit_2 push_times_out_exit_2 held_lock_exits_0_untouched \
   untracked_file_appearing_after_start_check_is_kept untracked_file_outside_knowledge_is_kept \

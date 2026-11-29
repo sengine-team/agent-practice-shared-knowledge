@@ -1,17 +1,10 @@
 #!/usr/bin/env bash
 # Review agent proposals in knowledge/inbox/ and recent facts.
 #
-# Usage: knowledge-review [--repo DIR] list [--json]
-#        knowledge-review [--repo DIR] facts --since Nd [--json]
-#        knowledge-review [--repo DIR] approve ID
-#        knowledge-review [--repo DIR] reject ID REASON
-# Exit codes: 0 done; 1 the change could not be applied or pushed (nothing changed); 2 bad use.
-# Environment: KNOWLEDGE_REPO (default ~/.agents/common), KNOWLEDGE_OWNER_SSH (ssh command for owner pushes;
-# default: ~/.ssh/id_ed25519_knowledge_approver if present, else the owner's security key),
-# KNOWLEDGE_LOCK_WAIT (seconds approve and reject wait for the sync lock, default 30).
-# approve and reject hold $(git rev-parse --git-dir)/knowledge.lock from their sync to their push.
-# A proposal target must be agents/AGENTS.md, agents/machines/<name>.md,
-# agents/projects/<name>.md, knowledge/decisions/<name>.md or skill:<repo-path>:<file>.
+# Usage: knowledge-review [--config FILE] [--repo DIR] list|facts|approve|reject
+# Approval and rejection require enabled managed sync. Git supplies the commit identity and SSH
+# settings, with optional KNOWLEDGE_OWNER_SSH for the approval/rejection push only.
+# Exit 0: done. Exit 1: review refused or push failed. Exit 2: bad usage or unavailable settings.
 set -euo pipefail
 
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -34,20 +27,36 @@ die() { # die CODE MESSAGE
   exit "$c"
 }
 
-repo="${KNOWLEDGE_REPO:-$HOME/.agents/common}"
-if [ "${1-}" = --repo ]; then
-  [ "$#" -ge 2 ] || die 2 "--repo needs a directory"
-  repo="$2"
+# shellcheck source=knowledge-sync/lib/config.sh
+. "$here/../lib/config.sh"
+options=()
+while [[ "${1-}" == --config || "${1-}" == --repo ]]; do
+  [ -n "${2-}" ] || die 2 "$1 needs a value"
+  options+=("$1" "$2")
   shift 2
-fi
+done
 [ "$#" -ge 1 ] || die 2 "usage: knowledge-review list|facts|approve|reject"
 cmd="$1"
 shift
+
+settings="$(ak_config_resolve "${options[@]}")" || exit 2
+repo="$(jq -r .facts_repo <<<"$settings")"
+config="$(jq -r .config_path <<<"$settings")"
+mode="$(jq -r .sync.mode <<<"$settings")"
+transport="$(jq -r .sync.transport <<<"$settings")"
+remote="$(jq -r .sync.remote <<<"$settings")"
+branch="$(jq -r .branch <<<"$settings")"
+branch_ref="refs/heads/$branch"
+remote_ref="refs/remotes/$remote/$branch"
 
 diff_file=""
 trap '[ -z "$diff_file" ] || rm -f "$diff_file" "$diff_file.err"' EXIT
 
 cd "$repo" 2>/dev/null || die 2 "cannot enter $repo"
+if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" != true ] ||
+  [ -n "$(git rev-parse --show-prefix)" ]; then
+  die 2 "$repo is not a Git checkout root"
+fi
 
 fm() { proposal_fm "$@"; } # fm FILE KEY -> frontmatter value
 
@@ -70,9 +79,24 @@ body_first_line() { # first non-empty line after the frontmatter
 }
 
 sync_first() {
-  local rc=0
-  "$here/knowledge-sync" --repo "$repo" >&2 || rc=$?
-  [ "$rc" -ne 2 ] || die 2 "knowledge-sync could not run; not acting"
+  if [ "$transport" = managed ] && [ "$mode" != off ]; then
+    "$here/knowledge-sync" --config "$config" --repo "$repo" >&2 ||
+      die 2 "knowledge-sync could not complete; retry after reviewing its output"
+  fi
+}
+
+prepare_review() {
+  [ "$transport" = managed ] && [ "$mode" != off ] ||
+    die 2 "approval and rejection require managed sync (manual or on-write)"
+  take_lock
+  sync_first
+  local head upstream
+  head="$(git rev-parse --verify HEAD)" || die 1 "cannot identify the current commit"
+  upstream="$(git rev-parse --verify "$remote_ref")" || die 1 "sync must fetch $remote/$branch first"
+  [ "$head" = "$upstream" ] || die 1 "local commits remain outside $remote/$branch; sync them first"
+  if ! git var GIT_AUTHOR_IDENT >/dev/null || ! git var GIT_COMMITTER_IDENT >/dev/null; then
+    die 1 "configure the Git author and committer before reviewing"
+  fi
 }
 
 # take_lock: hold the sync lock until this process exits, so no timer sync runs between the
@@ -101,65 +125,48 @@ find_proposal() { # find_proposal ID -> prints path
   die 2 "unknown proposal id: $1"
 }
 
-# owner_ssh -> the ssh command for approval pushes. KNOWLEDGE_OWNER_SSH wins. Otherwise this
-# machine's approver key, if it has one, over a connection kept open for 8 hours; the server takes
-# from that key only commits that are exactly an approval or rejection of an inbox proposal.
-# Otherwise the owner's security key, which asks for a touch.
-owner_ssh() {
-  local approver="$HOME/.ssh/id_ed25519_knowledge_approver"
+owner_push() { # owner_push SHA PARENT: require the destination still to be PARENT
+  local -a push=(-c "remote.$remote.mirror=false" push --no-follow-tags
+    "--force-with-lease=$branch_ref:$2" -- "$remote" "$1:$branch_ref")
   if [ -n "${KNOWLEDGE_OWNER_SSH:-}" ]; then
-    printf '%s\n' "$KNOWLEDGE_OWNER_SSH"
-  elif [ -f "$approver" ]; then
-    printf 'ssh -i %q -o IdentitiesOnly=yes -o ControlMaster=auto -o ControlPath=%q -o ControlPersist=8h -o ConnectTimeout=10\n' \
-      "$approver" "$HOME/.ssh/cm-knowledge-approver-%C"
+    GIT_SSH_COMMAND="$KNOWLEDGE_OWNER_SSH" git "${push[@]}"
   else
-    printf 'ssh -i %q -o IdentitiesOnly=yes\n' "$HOME/.ssh/id_ed25519_sk_ntw_0407"
+    git "${push[@]}"
   fi
 }
 
-owner_push() { # owner_push SHA: push exactly SHA to main
-  GIT_SSH_COMMAND="$(owner_ssh)" git push origin "$1:refs/heads/main"
-}
-
-owner_commit() { # owner_commit MESSAGE: commit as ntwest regardless of config or env
-  local email='7564298+ntwest@users.noreply.github.com'
-  GIT_AUTHOR_NAME=ntwest GIT_AUTHOR_EMAIL="$email" GIT_COMMITTER_NAME=ntwest GIT_COMMITTER_EMAIL="$email" \
-    git -c user.name=ntwest -c "user.email=$email" commit -q -m "$1"
+review_commit() { # review_commit MESSAGE PRE_HEAD PATH...
+  local message="$1" pre="$2"
+  shift 2
+  if ! git commit -q --only -m "$message" -- "$@"; then
+    git restore --source="$pre" --staged --worktree -- "$@" ||
+      die 1 "could not restore review files after the commit failed"
+    die 1 "could not commit the review"
+  fi
 }
 
 drop_commit() { # drop_commit PRE: go back to PRE without touching untracked or unrelated files
   git reset -q --keep "$1" ||
-    printf 'knowledge-review: could not reset to %s; run git reset --keep %s by hand\n' "$1" "$1" >&2
+    die 1 "could not restore $1; the review commit is still local"
 }
 
-# push_or_reset ID PRE_HEAD [SHOW_FILE [HEADER]]: show SHOW_FILE under HEADER (default: the diff
-# header) before the touch prompt; on failure drop the local commit.
+# Only push the single new review commit. Its parent must still match the fetched tip.
 push_or_reset() {
-  local id="$1" pre="$2" diff="${3-}" header="${4:-Diff to be pushed under the owner key:}" err head ahead
+  local pre="$1" diff="${2-}" header="${3:-Diff to be pushed with the review credential:}" head
   head="$(git rev-parse HEAD)"
-  # The owner key pushes this one commit and nothing else, such as an agent commit the sync
-  # left behind.
-  ahead="$(git rev-list origin/main..HEAD)"
-  if [ "$ahead" != "$head" ] || [ "$(git rev-parse HEAD^)" != "$(git rev-parse origin/main)" ]; then
+  if [ "$(git rev-parse HEAD^)" != "$pre" ] || [ "$(git rev-parse "$remote_ref")" != "$pre" ]; then
     drop_commit "$pre"
-    die 1 "local main holds commits not only the approval or rejection; not pushing, local commit dropped"
+    die 1 "the review is not based directly on $remote/$branch; sync and retry"
   fi
-  err="$(mktemp)"
   if [ -n "$diff" ]; then
     printf '%s\n' "$header" >&2
     cat "$diff" >&2
   fi
-  case "$(owner_ssh)" in
-    *id_ed25519_sk_*) printf 'Touch your YubiKey to approve %s\n' "$id" >&2 ;;
-  esac
-  if owner_push "$head" 2>"$err"; then
-    rm -f "$err"
+  if owner_push "$head" "$pre" 2>&1 | sed -uE 's|[[:alpha:]][[:alnum:]+.-]*://[^[:space:]]+|[remote URL]|g' >&2; then
     return 0
   fi
   drop_commit "$pre"
-  printf 'knowledge-review: push failed, local commit dropped: %s\n' "$(tr '\n' ' ' <"$err")" >&2
-  rm -f "$err"
-  exit 1
+  die 1 "push failed, local commit dropped; sync to confirm the remote state"
 }
 
 cmd_list() {
@@ -213,6 +220,7 @@ cmd_facts() {
 # knowledge-sync sees nothing new and would not reassemble ~/.agents/AGENTS.md. Do it here when the
 # approval changed a part of it: the shared rules, a machine file or an approved decision.
 reinstall_instructions() {
+  [ "$(git config --local --type=bool --get knowledge.regenerateInstructions || true)" = true ] || return 0
   case "$1" in
     agents/AGENTS.md | agents/machines/*.md | knowledge/decisions/*.md | skill:*) ;;
     *) return 0 ;;
@@ -224,9 +232,8 @@ reinstall_instructions() {
 
 cmd_approve() {
   [ "$#" -eq 1 ] || die 2 "usage: approve ID"
-  local id="$1" f target pre diff="" header=""
-  take_lock
-  sync_first
+  local id="$1" f target pre changed diff="" header=""
+  prepare_review
   f="$(find_proposal "$id")"
   pre="$(git rev-parse HEAD)"
   target="$(fm "$f" target)"
@@ -240,12 +247,13 @@ cmd_approve() {
     if grep -q -e '<!-- >>>' -e '<!-- <<<' <<<"$text"; then
       die 1 "the ## Decision of $id contains a managed-block marker; refusing, nothing changed"
     fi
-    [ ! -e "$dec" ] || die 1 "$dec already exists; refusing, nothing changed"
+    [[ ! -e "$dec" && ! -L "$dec" ]] || die 1 "$dec already exists; refusing, nothing changed"
     mkdir -p knowledge/decisions
     printf -- '---\nkind: decision\nid: %s\ntarget: %s\nmachine: %s\nproposed: %s\napproved: %s\n---\n%s\n' \
       "$id" "$target" "$(fm "$f" machine)" "$(fm "$f" date)" "$(date +%F)" "$text" >"$dec"
     git rm -q "$f"
     git add "$dec"
+    changed="$dec"
     diff="$(mktemp)"
     diff_file="$diff"
     printf '%s\n' "$text" >"$diff"
@@ -262,28 +270,29 @@ cmd_approve() {
       exit 1
     fi
     git apply --index -p1 "$diff"
+    changed="$target"
     git rm -q "$f"
   fi
-  owner_commit "Approve $id"
-  push_or_reset "$id" "$pre" "$diff_file" "$header"
+  review_commit "Approve $id" "$pre" "$f" "$changed"
+  push_or_reset "$pre" "$diff_file" "${header:-Diff to be pushed with the review credential:}"
   printf 'Approved %s\n' "$id"
   reinstall_instructions "$target"
 }
 
 cmd_reject() {
-  [ "$#" -ge 2 ] && [ -n "$2" ] || die 2 "usage: reject ID REASON"
+  [ "$#" -eq 2 ] && [ -n "$2" ] || die 2 "usage: reject ID REASON"
   local id="$1" reason="$2" f dest pre
-  take_lock
-  sync_first
+  prepare_review
   f="$(find_proposal "$id")"
   pre="$(git rev-parse HEAD)"
   dest="knowledge/rejected/$id.md"
+  [[ ! -e "$dest" && ! -L "$dest" ]] || die 1 "$dest already exists"
   mkdir -p knowledge/rejected
   git mv "$f" "$dest"
   printf '\n## Rejected\n\n%s %s\n' "$(date +%F)" "$reason" >>"$dest"
   git add "$dest"
-  owner_commit "Reject $id"
-  push_or_reset "$id" "$pre"
+  review_commit "Reject $id" "$pre" "$f" "$dest"
+  push_or_reset "$pre"
   printf 'Rejected %s\n' "$id"
 }
 

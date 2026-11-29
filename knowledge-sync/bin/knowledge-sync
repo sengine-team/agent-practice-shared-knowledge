@@ -1,17 +1,34 @@
 #!/usr/bin/env bash
-# Sync this machine's checkout with the knowledge repo on the home server.
+# Sync the configured facts branch.
 #
-# Usage: knowledge-sync [--repo DIR]
-# Exit codes: 0 in sync, or skipped because another sync or review holds the lock;
-#             1 recovered from a conflict (alert raised); 2 could not run, nothing lost.
-#             Every third exit 2 in a row raises a "sync stuck" alert.
-# Environment: KNOWLEDGE_REPO (default ~/.agents/common), KNOWLEDGE_HOSTNAME (default: git config knowledge.host, else $(hostname)),
-# KNOWLEDGE_NET_TIMEOUT (seconds each fetch or push may take, default 120),
-# KNOWLEDGE_SYNC_LOCKED=1 (set by knowledge-review, which already holds the lock).
-# Lock: $(git rev-parse --git-dir)/knowledge.lock, shared with knowledge-review.
+# Exit 0: synced, off, or another sync/review holds the lock.
+# Exit 1: managed conflict saved to a conflict branch.
+# Exit 2: sync failed. The local commits are retained.
 set -euo pipefail
 
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+# shellcheck source=knowledge-sync/lib/config.sh
+. "$here/../lib/config.sh"
+for ((i = 1; i <= $#; i += 2)); do
+  case "${!i}" in
+    --config | --repo | --sync | --remote | --branch) ;;
+    *) printf 'knowledge-sync: unknown argument: %s\n' "${!i}" >&2; exit 2 ;;
+  esac
+done
+settings="$(ak_config_resolve "$@")" || exit 2
+mode="$(jq -r .sync.mode <<<"$settings")"
+if [ "$mode" = off ]; then
+  printf 'knowledge-sync: sync is off. To enable manual sync, run agent-knowledge setup --sync manual.\n' >&2
+  exit 0
+fi
+repo="$(jq -r .facts_repo <<<"$settings")"
+branch="$(jq -r .branch <<<"$settings")"
+remote="$(jq -r .sync.remote <<<"$settings")"
+transport="$(jq -r .sync.transport <<<"$settings")"
+host="$(jq -r .host <<<"$settings")"
+branch_ref="refs/heads/$branch"
+remote_ref="refs/remotes/$remote/$branch"
+
 find_lib() { # find_lib NAME -> prints path of the first existing candidate
   local c
   for c in "$here/../../knowledge-server/lib/$1" "$here/../lib/$1" "$here/$1"; do
@@ -23,12 +40,13 @@ find_lib() { # find_lib NAME -> prints path of the first existing candidate
   printf 'knowledge-sync: cannot find %s\n' "$1" >&2
   return 1
 }
-# shellcheck source=/dev/null
-. "$(find_lib agent-paths.sh)"
-# shellcheck source=/dev/null
-. "$(find_lib alert.sh)"
-# shellcheck source=/dev/null
-. "$(find_lib fact-check.sh)"
+if [ "$transport" = managed ]; then
+  for lib in agent-paths.sh alert.sh fact-check.sh; do
+    path="$(find_lib "$lib")" || exit 2
+    # shellcheck source=/dev/null
+    . "$path"
+  done
+fi
 
 # net COMMAND...: run a fetch or push with a time limit, so a hung server cannot hold the timer
 # (or the review that called it). A timeout exits 124, which callers treat as offline.
@@ -58,26 +76,13 @@ count_failure() {
   fi
 }
 
-repo="${KNOWLEDGE_REPO:-$HOME/.agents/common}"
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    --repo)
-      [ "$#" -ge 2 ] || die "--repo needs a directory"
-      repo="$2"
-      shift 2
-      ;;
-    *) die "unknown argument: $1" ;;
-  esac
-done
-
 max_attempts=3
 
 cd "$repo" || die "cannot enter $repo"
 git_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || die "$repo is not a git repository"
-# The install records the host in the repo config, because the timer and the SessionStart hook do
-# not pass KNOWLEDGE_HOSTNAME, and hostname(1) need not match the host's key name.
-host="${KNOWLEDGE_HOSTNAME:-$(git config --get knowledge.host || hostname)}"
-
+if [ "$(git rev-parse --is-inside-work-tree)" != true ] || [ -n "$(git rev-parse --show-prefix)" ]; then
+  die "$repo is not a Git checkout root"
+fi
 # One sync or review at a time. A run that finds the lock taken skips quietly: the other run is
 # doing the same work. knowledge-review holds the lock itself and sets KNOWLEDGE_SYNC_LOCKED=1.
 if [ "${KNOWLEDGE_SYNC_LOCKED:-0}" != 1 ]; then
@@ -87,28 +92,31 @@ if [ "${KNOWLEDGE_SYNC_LOCKED:-0}" != 1 ]; then
     exit 0
   fi
 fi
-fail_count_file="$git_dir/knowledge-sync.fail-count"
+if [ "$transport" = managed ]; then
+  fail_count_file="$git_dir/knowledge-sync.fail-count"
+fi
 
 # tree_clean -> 0 if nothing local could be lost: no tracked changes, no untracked files under
 # knowledge/ or agents/.
 tree_clean() {
-  [ -z "$(git status --porcelain --untracked-files=no)" ] &&
-    [ -z "$(git status --porcelain --untracked-files=all -- knowledge agents)" ]
+  local changes
+  changes="$(git status --porcelain --untracked-files=no)" && [ -z "$changes" ] &&
+    changes="$(git status --porcelain --untracked-files=all -- knowledge agents)" && [ -z "$changes" ]
 }
 
-[ "$(git symbolic-ref --short -q HEAD || true)" = main ] || die "$repo is not on branch main"
-if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
-  die "uncommitted changes in $repo; not syncing"
-fi
-if [ -n "$(git status --porcelain --untracked-files=all -- knowledge agents)" ]; then
-  die "untracked files under knowledge/ or agents/ in $repo; not syncing"
-fi
+[ "$(git symbolic-ref --quiet HEAD || true)" = "$branch_ref" ] || die "$repo is not on branch $branch"
+for state in rebase-merge rebase-apply sequencer MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
+  [ ! -e "$(git rev-parse --git-path "$state")" ] || die "a Git operation is already in progress in $repo"
+done
+tree_clean || die "uncommitted changes or untracked knowledge files in $repo; not syncing"
+push_urls="$(git remote get-url --push --all "$remote" 2>/dev/null)" || die "configure the Git remote $remote first"
+[[ -n "$push_urls" && "$push_urls" != *$'\n'* ]] || die "$remote must have exactly one push URL"
+fetch_url="$(git remote get-url "$remote")" || die "configure the Git remote $remote first"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-start_head="$(git rev-parse HEAD)"
+start_head="$(git rev-parse --verify HEAD 2>/dev/null)" || die "$repo has no commits"
 recovered=0
-alerts=0
 conflict_n=0
 conflict_branch=
 
@@ -116,6 +124,7 @@ conflict_branch=
 # machine's file or an approved decision.
 run_installer() {
   local changed
+  [ "$(git config --local --type=bool --get knowledge.regenerateInstructions || true)" = true ] || return 0
   changed="$(git diff --name-only "$start_head" HEAD -- agents/AGENTS.md "agents/machines/$host.md" \
     knowledge/decisions/ 2>/dev/null || true)"
   [ -n "$changed" ] || return 0
@@ -127,11 +136,10 @@ run_installer() {
 }
 
 finish() { # finish CODE
-  printf '0\n' >"$fail_count_file" 2>/dev/null || true
-  # No alert for proposals in the inbox: knowledge-auto-approve approves each one within minutes
-  # and alerts on its own when one cannot be applied. A sync runs many times a minute when agents
-  # are busy, so an inbox alert here fired every run and gave the owner nothing to act on.
-  run_installer
+  if [ "$transport" = managed ]; then
+    printf '0\n' >"$fail_count_file" 2>/dev/null || true
+    run_installer
+  fi
   exit "$1"
 }
 
@@ -141,11 +149,10 @@ push_conflict_branch() {
   conflict_n=$((conflict_n + 1))
   conflict_branch="conflict/$host/$(date +%Y%m%d-%H%M%S)"
   [ "$conflict_n" -eq 1 ] || conflict_branch="$conflict_branch-$conflict_n"
-  net git push -q origin "HEAD:refs/heads/$conflict_branch" >/dev/null 2>&1
+  net git -c "remote.$remote.mirror=false" push -q --no-follow-tags -- "$remote" "HEAD:refs/heads/$conflict_branch" >/dev/null 2>&1
 }
 
 raise() { # raise TITLE BODY
-  alerts=$((alerts + 1))
   knowledge_alert "knowledge-sync-conflict-$host" "$1" "$2"
 }
 
@@ -174,34 +181,42 @@ commit_allowed() {
   [ "$any" -eq 1 ]
 }
 
-# untracked_overwritten_by REV -> prints the first untracked (not ignored) file that REV tracks.
+# Check ignored files too. Git's rebase and reset can otherwise replace them.
 untracked_overwritten_by() {
-  local f
+  local f parent
+  git ls-files -z --others >"$tmp/untracked" || return 1
   while IFS= read -r -d '' f; do
     if git cat-file -e "$1:$f" 2>/dev/null; then
       printf '%s\n' "$f"
       return 0
     fi
-  done < <(git ls-files -z --others --exclude-standard)
-  return 0
+    parent="$f"
+    while [[ "$parent" == */* ]]; do
+      parent="${parent%/*}"
+      if [ "$(git cat-file -t "$1:$parent" 2>/dev/null || true)" = blob ]; then
+        printf '%s\n' "$f"
+        return 0
+      fi
+    done
+  done <"$tmp/untracked"
 }
 
-# Move local commits to a conflict branch, reset to origin/main, then (first time only)
+# Move local commits to a conflict branch, reset to $remote_ref, then (first time only)
 # cherry-pick the commits an agent may push. Called after a failed rebase or a hook rejection.
 recover() { # recover MODE(rebase|hook) REASON
   local mode="$1" reason="$2" orig branch c picked=0 skipped=0 blocker
   orig="$(git rev-parse HEAD)"
-  # Check before pushing anything: an untracked file that origin/main would overwrite means the
+  # Check before pushing anything: an untracked file that $remote_ref would overwrite means the
   # reset cannot run, so there is no conflict to set aside yet.
-  blocker="$(untracked_overwritten_by origin/main)"
-  [ -z "$blocker" ] || die "untracked file $blocker would be overwritten by origin/main; not syncing"
+  blocker="$(untracked_overwritten_by "$remote_ref")" || die "could not inspect the untracked files"
+  [ -z "$blocker" ] || die "untracked file $blocker would be overwritten by $remote_ref; not syncing"
   local commits
-  commits="$(git rev-list --reverse --no-merges "origin/main..$orig")"
+  commits="$(git rev-list --reverse --no-merges "$remote_ref..$orig")"
   push_conflict_branch || die "could not push a conflict branch; local commits kept"
   branch="$conflict_branch"
   # --keep, never --hard: it refuses rather than overwrite local changes or untracked files.
-  git reset -q --keep origin/main ||
-    die "local commits saved to $branch, but resetting to origin/main failed; local commits kept"
+  git reset -q --keep "$remote_ref" ||
+    die "local commits saved to $branch, but resetting to $remote_ref failed; local commits kept"
   if [ "$mode" = hook ] && [ "$recovered" -eq 0 ]; then
     while IFS= read -r c; do
       [ -n "$c" ] || continue
@@ -218,45 +233,95 @@ recover() { # recover MODE(rebase|hook) REASON
     "Local commits were saved to $branch on the server. Kept $picked, set aside $skipped. Review the branch and merge by hand."
 }
 
+# Keep Git's reason, including a receive hook's message. Hide transport URLs in diagnostics.
+git_reason() {
+  sed -E 's|[[:alpha:]][[:alnum:]+.-]*://[^[:space:]]+|[remote URL]|g' >&2
+}
+
+push_branch() {
+  LC_ALL=C net git -c "remote.$remote.mirror=false" push --porcelain --no-follow-tags -- "$remote" "HEAD:$branch_ref"
+}
+
+retryable_push() {
+  grep -Eiq '^!.*(\[rejected\].*\((non-fast-forward|fetch first)\)|\[remote rejected\].*\((failed to update ref|incorrect old value provided)\))' <<<"$1"
+}
+
 attempt=0
 while :; do
   attempt=$((attempt + 1))
-  [ "$attempt" -le "$((max_attempts + recovered))" ] || die "main kept moving; gave up after $max_attempts tries"
+  if [ "$attempt" -gt "$((max_attempts + recovered))" ]; then
+    git_reason <<<"$out"
+    die "$branch kept moving; retry knowledge-sync"
+  fi
 
   attempt_head="$(git rev-parse HEAD)"
-  net git fetch -q origin >/dev/null 2>&1 || die "cannot reach origin"
-  git rev-parse -q --verify origin/main >/dev/null || die "origin has no main"
-
-  if ! git rebase -q origin/main >/dev/null 2>&1; then
-    if [ -d "$git_dir/rebase-merge" ] || [ -d "$git_dir/rebase-apply" ]; then
-      git rebase --abort >/dev/null 2>&1 || true
+  if ! fetch_out="$(net git fetch -q --no-tags --refmap= -- "$remote" "+$branch_ref:$remote_ref" 2>&1)"; then
+    if ! refs="$(net git ls-remote --refs -- "$remote" 2>&1)"; then
+      git_reason <<<"$refs"
+      die "cannot reach $remote"
     fi
-    # A file that appeared after the start check can make the rebase fail; that is not a
-    # conflict, and recovering would reset over it.
-    if [ "$(git rev-parse HEAD)" != "$attempt_head" ] || ! tree_clean; then
-      die "the working tree changed during the sync; nothing changed"
+    if grep -Fqx -- "$branch_ref" <<<"$(cut -f2 <<<"$refs")"; then
+      git_reason <<<"$fetch_out"
+      die "could not fetch $branch from $remote"
     fi
-    recover rebase "rebase conflict"
-    finish 1
+    if [ "$transport" = managed ]; then
+      die "$remote has no $branch; the server operator must seed it"
+    fi
+    [ -z "$refs" ] || die "$remote has other refs but no $branch; select its branch or adopt its checkout"
+    if [ "$fetch_url" != "$push_urls" ]; then
+      if ! push_refs="$(net git ls-remote --refs -- "$push_urls" 2>&1)"; then
+        git_reason <<<"$push_refs"
+        die "could not confirm that the push destination is empty"
+      fi
+      [ -z "$push_refs" ] || die "the push destination has refs; select or adopt its checkout"
+    fi
+    tree_clean || die "the working tree changed during the sync"
+    [ "$(git rev-parse HEAD)" = "$attempt_head" ] || die "HEAD changed during the sync"
+    if out="$(push_branch 2>&1)"; then finish 0; fi
+    if retryable_push "$out"; then continue; fi
+    git_reason <<<"$out"
+    die "could not publish $branch to $remote"
   fi
 
-  if [ -z "$(git rev-list "origin/main..HEAD")" ]; then
-    finish "$((recovered))"
+  tree_clean || die "the working tree changed during the sync"
+  [ "$(git rev-parse HEAD)" = "$attempt_head" ] || die "HEAD changed during the sync"
+  git merge-base HEAD "$remote_ref" >/dev/null ||
+    die "$remote/$branch has unrelated history; adopt its checkout or select a different remote"
+
+  if [ "$transport" = hosted ]; then
+    if ! merge_out="$(GIT_MERGE_AUTOEDIT=no git -c merge.autostash=false merge -q --ff --no-edit --no-overwrite-ignore "$remote_ref" 2>&1)"; then
+      if [ -e "$(git rev-parse --git-path MERGE_HEAD)" ]; then
+        git merge --abort || die "could not abort merge; the original commits are still in the checkout"
+      fi
+      git_reason <<<"$merge_out"
+      die "could not merge $remote/$branch; local commits kept"
+    fi
+  else
+    blocker="$(untracked_overwritten_by "$remote_ref")" || die "could not inspect the untracked files"
+    [ -z "$blocker" ] || die "untracked file $blocker would be overwritten by $remote/$branch"
+    if ! rebase_out="$(git rebase -q --no-autostash "$remote_ref" 2>&1)"; then
+      unmerged="$(git diff --name-only --diff-filter=U)" || die "could not inspect the failed rebase"
+      if [ -d "$git_dir/rebase-merge" ] || [ -d "$git_dir/rebase-apply" ]; then
+        git rebase --abort >/dev/null 2>&1 || die "could not abort rebase"
+      fi
+      # A concurrent worktree change or other Git error is not a conflict to recover.
+      if [ -n "$unmerged" ] && [ "$(git rev-parse HEAD)" = "$attempt_head" ] && tree_clean; then
+        recover rebase "rebase conflict"
+        finish 1
+      fi
+      git_reason <<<"$rebase_out"
+      die "could not rebase onto $remote/$branch; local commits kept"
+    fi
   fi
 
-  push_out=0
-  out="$(net git push origin HEAD:main 2>&1)" || push_out=$?
-  if [ "$push_out" -eq 0 ]; then
-    if [ "$recovered" -eq 1 ]; then finish 1; fi
-    finish 0
-  fi
-  if grep -q '^remote: knowledge: ' <<<"$out"; then
+  if git merge-base --is-ancestor HEAD "$remote_ref"; then finish "$recovered"; fi
+
+  if out="$(push_branch 2>&1)"; then finish "$recovered"; fi
+  if [ "$transport" = managed ] && grep -q '^remote: knowledge: ' <<<"$out"; then
     recover hook "server rejected a push"
-    # Try once more with whatever was cherry-picked.
     continue
   fi
-  if grep -qiE 'non-fast-forward|fetch first|\(.*stale info\)|! \[rejected\]' <<<"$out"; then
-    continue
-  fi
-  die "push failed: $(tail -n 1 <<<"$out")"
+  if retryable_push "$out"; then continue; fi
+  git_reason <<<"$out"
+  die "push failed for $remote/$branch"
 done

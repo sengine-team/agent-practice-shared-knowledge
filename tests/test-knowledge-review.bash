@@ -27,11 +27,13 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROM
 # these variables for the server side of a local push, so server repos set receive.autogc=false.
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 \
   GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
-OWNER_EMAIL='7564298+ntwest@users.noreply.github.com'
-export GIT_AUTHOR_NAME=ntwest GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
-export GIT_COMMITTER_NAME=ntwest GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
+OWNER_EMAIL='review@example.test'
+export GIT_AUTHOR_NAME='Synthetic Reviewer' GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
+export GIT_COMMITTER_NAME='Synthetic Reviewer' GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
 export KNOWLEDGE_ROLE=owner KNOWLEDGE_HOST=testhost KNOWLEDGE_HOSTNAME=testhost
-unset ROLLOUT_DIR KNOWLEDGE_REPO
+unset ROLLOUT_DIR KNOWLEDGE_REPO KNOWLEDGE_OWNER_SSH XDG_CONFIG_HOME
+export KNOWLEDGE_CONFIG="$scratch/managed.json"
+printf '%s\n' '{"version":1,"sync":{"mode":"manual","transport":"managed"}}' >"$KNOWLEDGE_CONFIG"
 
 server="$scratch/server.git"
 A="$scratch/A"
@@ -52,11 +54,13 @@ fresh() {
   rm -rf "$server" "$A"
   git init -q --bare -b main "$server"
   git -C "$server" config receive.autogc false
+  git -C "$server" config knowledge.ownerEmail "$OWNER_EMAIL"
   mkdir -p "$server/hooks"
   cp "$HOOK_SRC" "$server/hooks/pre-receive"
   cp "$LIB_SRC"/*.sh "$server/hooks/"
   chmod +x "$server/hooks/pre-receive"
   git init -q -b main "$A"
+  git -C "$A" config knowledge.regenerateInstructions true
   git -C "$A" remote add origin "file://$server"
   mkdir -p "$A/knowledge/facts" "$A/knowledge/inbox" "$A/agents/machines"
   echo "old line" >"$A/agents/AGENTS.md"
@@ -101,7 +105,7 @@ approve_applies_diff_and_removes_inbox() {
   check "${FUNCNAME[0]} inbox gone locally" test ! -e "$A/knowledge/inbox/20261029-m1-good.md"
   check "${FUNCNAME[0]} server has commit" bash -c "git -C '$server' log main --format=%s | grep -qx 'Approve 20261029-m1-good'"
   check "${FUNCNAME[0]} server inbox gone" bash -c "! git -C '$server' cat-file -e main:knowledge/inbox/20261029-m1-good.md 2>/dev/null"
-  check "${FUNCNAME[0]} yubikey prompt" grep -q 'Touch your YubiKey to approve 20261029-m1-good' "$scratch/err"
+  check "${FUNCNAME[0]} displays selected diff" grep -q '^+new line' "$scratch/err"
 }
 
 skill_proposal() { # skill_proposal ID DECISION_SECTION -> a skill: proposal with that ## Decision
@@ -130,10 +134,10 @@ approve_skill_target_records_decision_only() {
     "$(awk 'NR == 1 && /^---$/ { f = 1; next } f && /^---$/ { f = 0; next } !f' "$dec")" = \
     $'Use yazi as the file picker everywhere.\nNever Thunar for picking.'
   check "${FUNCNAME[0]} frontmatter" bash -c "grep -qx 'kind: decision' '$dec' && grep -qx 'target: skill:some/repo:SKILL.md' '$dec' && grep -qx 'machine: m1' '$dec' && grep -qx \"approved: \$(date +%F)\" '$dec'"
-  check "${FUNCNAME[0]} decision shown before touch prompt" bash -c '
+  check "${FUNCNAME[0]} decision shown before push" bash -c '
     h=$(grep -n "^Decision to be loaded into every agent session:" "$1" | head -1 | cut -d: -f1)
     d=$(grep -n "^Never Thunar for picking.$" "$1" | head -1 | cut -d: -f1)
-    t=$(grep -n "Touch your YubiKey" "$1" | cut -d: -f1)
+    t=$(grep -n "^To " "$1" | cut -d: -f1)
     [ -n "$h" ] && [ -n "$d" ] && [ -n "$t" ] && [ "$h" -lt "$d" ] && [ "$d" -lt "$t" ]' _ "$scratch/err"
 }
 
@@ -210,14 +214,14 @@ approve_requires_owner_role() {
   check "${FUNCNAME[0]} AGENTS reset" grep -qx "old line" "$A/agents/AGENTS.md"
 }
 
-commit_identity_is_ntwest() {
+commit_identity_uses_git_settings() {
   git -C "$A" config user.name Other
-  git -C "$A" config user.email other@example.com
+  git -C "$A" config user.email "$OWNER_EMAIL"
   code=0
   env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL \
     "$REVIEW" --repo "$A" approve 20261029-m1-good >/dev/null 2>&1 || code=$?
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
-  check "${FUNCNAME[0]} author+committer" test "$(git -C "$server" log -1 main --format='%an <%ae> %cn <%ce>')" = "ntwest <$OWNER_EMAIL> ntwest <$OWNER_EMAIL>"
+  check "${FUNCNAME[0]} author+committer" test "$(git -C "$server" log -1 main --format='%an <%ae> %cn <%ce>')" = "Other <$OWNER_EMAIL> Other <$OWNER_EMAIL>"
 }
 
 approve_refuses_diff_outside_target() {
@@ -269,10 +273,10 @@ approve_refuses_bypasses() {
   bypass_case binary $'diff --git a/blob.bin b/blob.bin\nindex 1111111..2222222 100644\nGIT binary patch\nliteral 0\nHcmV?d00001\n'
 }
 
-diff_shown_before_touch_prompt() {
+diff_shown_before_push() {
   run approve 20261029-m1-good
-  check "${FUNCNAME[0]} diff then prompt" bash -c '
-    d=$(grep -n "^+new line" "$1" | head -1 | cut -d: -f1); t=$(grep -n "Touch your YubiKey" "$1" | cut -d: -f1)
+  check "${FUNCNAME[0]} diff then push" bash -c '
+    d=$(grep -n "^+new line" "$1" | head -1 | cut -d: -f1); t=$(grep -n "^To " "$1" | cut -d: -f1)
     [ -n "$d" ] && [ -n "$t" ] && [ "$d" -lt "$t" ]' _ "$scratch/err"
 }
 
@@ -319,6 +323,8 @@ approve_refuses_extra_local_commit() {
   mkdir -p "$bin"
   cp "$REVIEW" "$bin/knowledge-review"
   cp "$LIB_SRC/proposal.sh" "$bin/proposal.sh"
+  mkdir -p "$scratch/lib"
+  cp "$ROOT"/knowledge-sync/lib/config.{sh,jq} "$scratch/lib/"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$bin/knowledge-sync"
   chmod +x "$bin/knowledge-review" "$bin/knowledge-sync"
   printf -- '---\nkind: fact\nmachine: m1\nchecked: 2026-10-29\n---\nlocal\n' >"$A/knowledge/facts/local.md"
@@ -328,7 +334,7 @@ approve_refuses_extra_local_commit() {
   code=0
   "$bin/knowledge-review" --repo "$A" approve 20261029-m1-good >/dev/null 2>"$scratch/err" || code=$?
   check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
-  check "${FUNCNAME[0]} says why" grep -q 'not only the approval' "$scratch/err"
+  check "${FUNCNAME[0]} says why" grep -q 'local commits remain' "$scratch/err"
   check "${FUNCNAME[0]} nothing pushed" test "$(git -C "$server" rev-parse main)" = "$before"
   check "${FUNCNAME[0]} back to pre" test "$(git -C "$A" rev-parse HEAD)" = "$pre"
   check "${FUNCNAME[0]} inbox stays" test -f "$A/knowledge/inbox/20261029-m1-good.md"
@@ -382,9 +388,23 @@ approve_allows_decision_target() {
   check "${FUNCNAME[0]} decision on server" bash -c "git -C '$server' cat-file -e main:knowledge/decisions/use-yazi.md"
 }
 
-for fn in list_json_fields facts_since_filters_by_date approve_applies_diff_and_removes_inbox \
+hosted_review_lists_without_sync_and_refuses_approval() {
+  local pre
+  pre="$(git -C "$A" rev-parse HEAD)"
+  printf '%s\n' '{"version":1,"sync":{"mode":"manual","transport":"hosted"}}' >"$KNOWLEDGE_CONFIG"
+  git -C "$A" remote set-url origin "file://$scratch/missing.git"
+  run list --json
+  check "hosted list reads local proposals offline" test "$code" -eq 0
+  run approve 20261029-m1-good
+  check "hosted approval requires managed transport" test "$code" -eq 2
+  check "hosted approval explains managed mode" grep -q managed "$scratch/err"
+  check "hosted approval preserves local HEAD" test "$(git -C "$A" rev-parse HEAD)" = "$pre"
+  printf '%s\n' '{"version":1,"sync":{"mode":"manual","transport":"managed"}}' >"$KNOWLEDGE_CONFIG"
+}
+
+for fn in hosted_review_lists_without_sync_and_refuses_approval list_json_fields facts_since_filters_by_date approve_applies_diff_and_removes_inbox \
   approve_skill_target_records_decision_only approve_stale_diff_fails_clean reject_moves_with_reason \
-  approve_requires_owner_role unknown_id_exit_2 commit_identity_is_ntwest approve_refuses_diff_outside_target diff_shown_before_touch_prompt; do
+  approve_requires_owner_role unknown_id_exit_2 commit_identity_uses_git_settings approve_refuses_diff_outside_target diff_shown_before_push; do
   t "$fn"
 done
 approve_refuses_bypasses
@@ -409,7 +429,7 @@ approver_role_pushes_approvals() {
 }
 
 approver_push() { # approver_push -> status of pushing local main with the approver role
-  KNOWLEDGE_ROLE=approver KNOWLEDGE_HOST=omarchy-main git -C "$A" push -q origin main >"$scratch/push" 2>&1
+  KNOWLEDGE_ROLE=approver KNOWLEDGE_HOST=testhost git -C "$A" push -q origin main >"$scratch/push" 2>&1
 }
 approver_refused() { ! approver_push; }
 approver_refuses_tampered_commits() {
@@ -450,20 +470,19 @@ approver_refuses_tampered_commits() {
   git -C "$A" reset -q --hard "$before"
   # The approver key may not push a conflict branch.
   code=0
-  KNOWLEDGE_ROLE=approver KNOWLEDGE_HOST=omarchy-main git -C "$A" push -q origin \
-    HEAD:refs/heads/conflict/omarchy-main/20261107-1200 >/dev/null 2>&1 || code=$?
+  KNOWLEDGE_ROLE=approver KNOWLEDGE_HOST=testhost git -C "$A" push -q origin \
+    HEAD:refs/heads/conflict/testhost/20261107-1200 >/dev/null 2>&1 || code=$?
   check "${FUNCNAME[0]} conflict branch refused" test "$code" -ne 0
   check "${FUNCNAME[0]} server unchanged" test "$(git -C "$server" rev-parse main)" = "$before"
 }
 
-approver_key_skips_touch_prompt() {
-  mkdir -p "$HOME/.ssh"
-  : >"$HOME/.ssh/id_ed25519_knowledge_approver"
-  run approve 20261029-m1-good
-  rm -f "$HOME/.ssh/id_ed25519_knowledge_approver"
-  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
-  # shellcheck disable=SC2016 # $1 expands in the child shell
-  check "${FUNCNAME[0]} no touch prompt" bash -c '! grep -q "Touch your YubiKey" "$1"' _ "$scratch/err"
+review_rejects_unauthorized_committer() {
+  local pre
+  pre="$(git -C "$A" rev-parse HEAD)"
+  KNOWLEDGE_ROLE=approver GIT_COMMITTER_EMAIL=unexpected@example.test run approve 20261029-m1-good
+  check "review commit uses Git committer" test "$code" -eq 1
+  check "server rejects unconfigured committer" grep -q 'unauthorized committer' "$scratch/err"
+  check "rejected review restores original head" test "$(git -C "$A" rev-parse HEAD)" = "$pre"
 }
 
 approve_allows_project_index() {
@@ -496,11 +515,40 @@ approve_reinstalls_instructions() {
   check "${FUNCNAME[0]} not for a project note" test ! -s "$scratch/iai.log"
 }
 
-for fn in approve_syncs_under_its_own_lock approve_refuses_while_locked approve_refuses_extra_local_commit \
+review_uses_configured_remote_and_branch() {
+  local original
+  original="$(git -C "$server" rev-parse main)"
+  git -C "$server" config knowledge.branch team/facts
+  git -C "$A" branch -m team/facts
+  git -C "$A" remote rename origin upstream
+  git -C "$A" push -qu upstream team/facts
+  printf '%s\n' '{"version":1,"branch":"team/facts","sync":{"mode":"manual","remote":"upstream","transport":"managed"}}' >"$KNOWLEDGE_CONFIG"
+  KNOWLEDGE_ROLE=approver run approve 20261029-m1-good
+  printf '%s\n' '{"version":1,"sync":{"mode":"manual","transport":"managed"}}' >"$KNOWLEDGE_CONFIG"
+  check "review accepts configured branch and remote" test "$code" -eq 0
+  check "review approves on configured branch" test "$(git -C "$server" log -1 team/facts --format=%s)" = "Approve 20261029-m1-good"
+  check "review leaves previous branch untouched" test "$(git -C "$server" rev-parse main)" = "$original"
+}
+
+review_refuses_push_to_stale_destination() {
+  local stale="$scratch/stale.git" before
+  rm -rf "$stale"
+  git clone -q --bare "$server" "$stale"
+  printf 'Another file.\n' >"$A/other"
+  commit_inbox
+  before="$(git -C "$A" rev-parse HEAD)"
+  git -C "$A" remote set-url --push origin "file://$stale"
+  run approve 20261029-m1-good
+  check "review push requires the exact parent at destination" test "$code" -eq 1
+  check "review does not publish intervening commits" test "$(git -C "$stale" rev-parse main)" = "$(git -C "$A" rev-parse "$before^")"
+  check "review restores the pre-approval commit" test "$(git -C "$A" rev-parse HEAD)" = "$before"
+}
+
+for fn in review_uses_configured_remote_and_branch review_refuses_push_to_stale_destination approve_syncs_under_its_own_lock approve_refuses_while_locked approve_refuses_extra_local_commit \
   reset_after_failed_push_keeps_untracked_files approve_allows_decision_target \
   approve_skill_without_decision_refused approve_skill_decision_with_block_marker_refused \
   approve_skill_existing_decision_refused approver_role_pushes_approvals approver_refuses_tampered_commits \
-  approver_key_skips_touch_prompt approve_allows_project_index approve_reinstalls_instructions; do
+  review_rejects_unauthorized_committer approve_allows_project_index approve_reinstalls_instructions; do
   t "$fn"
 done
 

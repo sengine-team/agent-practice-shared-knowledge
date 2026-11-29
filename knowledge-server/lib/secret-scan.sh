@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Refuse text that looks like a credential. Sourced by the pre-receive hook and knowledge-remember.
-# The repo mirrors to GitHub, so a secret pushed here is published.
+# Keep recognized credentials out of managed repositories and their optional mirrors.
 
 # Each entry is NAME<TAB>ERE. Matching is case-sensitive except where the ERE says otherwise.
 # Keep the patterns specific: a false positive blocks a push.

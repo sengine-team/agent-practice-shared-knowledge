@@ -27,9 +27,9 @@ export GIT_CONFIG_SYSTEM=/dev/null
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 \
   GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
 export GIT_TERMINAL_PROMPT=0
-OWNER_EMAIL='7564298+ntwest@users.noreply.github.com'
-export GIT_AUTHOR_NAME=ntwest GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
-export GIT_COMMITTER_NAME=ntwest GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
+OWNER_EMAIL='pre-receive@example.test'
+export GIT_AUTHOR_NAME='Synthetic Reviewer' GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
+export GIT_COMMITTER_NAME='Synthetic Reviewer' GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
 
 server="$scratch/server.git"
 work="$scratch/work"
@@ -50,6 +50,7 @@ fresh() {
   rm -rf "$server" "$work"
   git init -q --bare -b main "$server"
   git -C "$server" config receive.autogc false
+  git -C "$server" config knowledge.ownerEmail "$OWNER_EMAIL"
   mkdir -p "$server/hooks"
   cp "$HOOK_SRC" "$server/hooks/pre-receive"
   cp "$LIB_SRC"/*.sh "$server/hooks/"
@@ -65,7 +66,7 @@ fresh() {
   echo seed >"$work/MACHINES.md"
   git -C "$work" add -A
   git -C "$work" commit -q -m seed
-  KNOWLEDGE_ROLE=owner KNOWLEDGE_HOST=omarchy-main git -C "$work" push -q origin main >/dev/null 2>&1
+  KNOWLEDGE_ROLE=owner KNOWLEDGE_HOST=testhost git -C "$work" push -q origin main >/dev/null 2>&1
 }
 
 commit() { git -C "$work" add -A && git -C "$work" commit -q -m "$1"; }
@@ -89,42 +90,42 @@ t() { # t NAME  (runs function NAME in a fresh repo)
 
 agent_fact_add_accepted() {
   fact m2 2026-10-29 5 >"$work/knowledge/facts/b.md"; commit add
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" accepted
 }
 agent_inbox_change_accepted() {
   echo more >>"$work/knowledge/inbox/i.md"; commit mod
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" accepted
 }
 agent_case_add_accepted() {
   echo new >"$work/agents/cases/c2.md"; commit add
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" accepted
 }
 agent_case_modify_rejected() {
   echo more >>"$work/agents/cases/c1.md"; commit mod
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
 }
 agent_case_delete_rejected() {
   git -C "$work" rm -q agents/cases/c1.md; commit del
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
 }
 agent_agents_md_rejected() {
   echo x >>"$work/agents/AGENTS.md"; commit mod
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
 }
 agent_decisions_rejected() {
   echo x >>"$work/DECISIONS.md"; commit mod
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
 }
 agent_machines_rejected() {
   echo x >>"$work/MACHINES.md"; commit mod
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
 }
 mixed_commit_rejected() {
@@ -132,59 +133,59 @@ mixed_commit_rejected() {
   before="$(server_main)"
   fact m2 2026-10-29 2 >"$work/knowledge/facts/b.md"
   echo x >>"$work/agents/AGENTS.md"; commit mixed
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
   check "${FUNCNAME[0]} leaves main unchanged" test "$(server_main)" = "$before"
 }
 rename_out_of_facts_rejected() {
   git -C "$work" mv knowledge/facts/a.md agents/AGENTS.md -f; commit mv
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
 }
 rename_to_cases_rejected() {
   git -C "$work" mv knowledge/facts/a.md agents/cases/new.md; commit mv
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
   check "${FUNCNAME[0]} names rename" grep -q 'rename or copy' "$out"
 }
 rename_within_facts_rejected() {
   git -C "$work" mv knowledge/facts/a.md knowledge/facts/b.md; commit mv
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
   check "${FUNCNAME[0]} names rename" grep -q 'rename or copy' "$out"
 }
 owner_bad_fact_rejected() {
   fact '' 2026-10-29 2 >"$work/knowledge/facts/b.md"; commit add
-  push owner omarchy-main main
+  push owner testhost main
   check "${FUNCNAME[0]}" rejected
 }
 owner_conflict_branch_update_accepted() {
   git -C "$work" checkout -q -b c
-  local ref=refs/heads/conflict/omarchy-legion-laptop/20261029-1200
+  local ref=refs/heads/conflict/otherhost/20261029-1200
   echo x >>"$work/agents/AGENTS.md"; commit edit
-  push owner omarchy-main "c:$ref"
+  push owner testhost "c:$ref"
   echo y >>"$work/agents/AGENTS.md"; commit edit2
-  push owner omarchy-main "c:$ref"
+  push owner testhost "c:$ref"
   check "${FUNCNAME[0]}" accepted
 }
 fact_missing_machine_rejected() {
   fact '' 2026-10-29 2 >"$work/knowledge/facts/b.md"; commit add
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
 }
 fact_missing_checked_rejected() {
   fact m2 '' 2 >"$work/knowledge/facts/b.md"; commit add
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
 }
 fact_21_body_lines_rejected() {
   fact m2 2026-10-29 21 >"$work/knowledge/facts/b.md"; commit add
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
 }
 fact_20_body_lines_accepted() {
   { fact m2 2026-10-29 20; printf '\n\n'; } >"$work/knowledge/facts/b.md"; commit add
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" accepted
 }
 # project_fact LINE  -> a valid fact with LINE added to the frontmatter
@@ -239,73 +240,73 @@ new_check_rejects_two_project_lines() {
 }
 push_with_two_project_lines_rejected() {
   project_fact $'project: a\nproject: a' >"$work/knowledge/facts/b.md"; commit add
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
   check "${FUNCNAME[0]} says why" grep -q 'more than one project line' "$out"
 }
 push_with_project_accepted() {
   project_fact 'project: se-llm' >"$work/knowledge/facts/b.md"; commit add
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" accepted
 }
 force_push_rejected_agent() {
   git -C "$work" commit -q --amend -m rewritten --allow-empty
-  push agent omarchy-main +main
+  push agent testhost +main
   check "${FUNCNAME[0]}" rejected
 }
 force_push_rejected_owner() {
   git -C "$work" commit -q --amend -m rewritten --allow-empty
-  push owner omarchy-main +main
+  push owner testhost +main
   check "${FUNCNAME[0]}" rejected
 }
 delete_branch_rejected() {
-  push owner omarchy-main :main
+  push owner testhost :main
   check "${FUNCNAME[0]}" rejected
 }
 other_branch_rejected() {
   git -C "$work" push -q origin main:refs/heads/side >/dev/null 2>&1 || true # no role: denied, ignore
   echo y >"$work/knowledge/inbox/j.md"; commit add
-  push owner omarchy-main main:refs/heads/side
+  push owner testhost main:refs/heads/side
   check "${FUNCNAME[0]}" rejected
 }
 conflict_branch_create_accepted_any_content() {
   git -C "$work" checkout -q -b c
   echo x >>"$work/agents/AGENTS.md"; commit edit
-  push agent omarchy-legion-laptop c:refs/heads/conflict/omarchy-legion-laptop/20261029-1200
+  push agent otherhost c:refs/heads/conflict/otherhost/20261029-1200
   check "${FUNCNAME[0]}" accepted
 }
 conflict_branch_wrong_host_rejected() {
   git -C "$work" checkout -q -b c
   echo x >>"$work/agents/AGENTS.md"; commit edit
-  push agent omarchy-main c:refs/heads/conflict/omarchy-legion-laptop/20261029-1200
+  push agent testhost c:refs/heads/conflict/otherhost/20261029-1200
   check "${FUNCNAME[0]}" rejected
 }
 conflict_branch_update_rejected() {
   git -C "$work" checkout -q -b c
   echo x >>"$work/agents/AGENTS.md"; commit edit
-  local ref=refs/heads/conflict/omarchy-legion-laptop/20261029-1200
-  push agent omarchy-legion-laptop "c:$ref"
+  local ref=refs/heads/conflict/otherhost/20261029-1200
+  push agent otherhost "c:$ref"
   echo y >>"$work/agents/AGENTS.md"; commit edit2
-  push agent omarchy-legion-laptop "c:$ref"
+  push agent otherhost "c:$ref"
   check "${FUNCNAME[0]}" rejected
 }
 owner_any_path_accepted() {
   echo x >>"$work/agents/AGENTS.md"
   echo x >>"$work/DECISIONS.md"
   git -C "$work" rm -q agents/cases/c1.md; commit many
-  push owner omarchy-main main
+  push owner testhost main
   check "${FUNCNAME[0]}" accepted
 }
 wrong_author_rejected() {
   echo x >>"$work/knowledge/inbox/i.md"; git -C "$work" add -A
   GIT_AUTHOR_EMAIL=other@example.com git -C "$work" commit -q -m mod
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
 }
 wrong_committer_rejected() {
   echo x >>"$work/knowledge/inbox/i.md"; git -C "$work" add -A
   GIT_COMMITTER_EMAIL=other@example.com git -C "$work" commit -q -m mod
-  push owner omarchy-main main
+  push owner testhost main
   check "${FUNCNAME[0]}" rejected
 }
 missing_role_rejected() {
@@ -320,7 +321,7 @@ agent_merge_commit_rejected() {
   git -C "$work" checkout -q main
   echo y >>"$work/knowledge/inbox/i.md"; commit main
   git -C "$work" merge -q --no-ff side -m merge
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
 }
 
@@ -329,6 +330,7 @@ empty_server() {
   rm -rf "$server" "$work"
   git init -q --bare -b main "$server"
   git -C "$server" config receive.autogc false
+  git -C "$server" config knowledge.ownerEmail "$OWNER_EMAIL"
   cp "$HOOK_SRC" "$server/hooks/pre-receive"
   cp "$LIB_SRC"/*.sh "$server/hooks/"
   chmod +x "$server/hooks/pre-receive"
@@ -340,32 +342,32 @@ empty_server() {
 }
 agent_create_main_rejected() {
   empty_server
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
   check "${FUNCNAME[0]} names it" grep -q 'may not create main' "$out"
   check "${FUNCNAME[0]} no main" bash -c "! git -C '$server' rev-parse -q --verify refs/heads/main"
 }
 owner_create_main_accepted() {
   empty_server
-  push owner omarchy-main main
+  push owner testhost main
   check "${FUNCNAME[0]}" accepted
 }
 owner_first_push_with_gitkeep_accepted() {
   # The real repo keeps an empty knowledge/facts/ with a .gitkeep; it is not a fact.
   empty_server
   : >"$work/knowledge/facts/.gitkeep"; commit gitkeep
-  push owner omarchy-main main
+  push owner testhost main
   check "${FUNCNAME[0]}" accepted
 }
 agent_non_md_fact_rejected() {
   # Only knowledge/facts/*.md is checked as a fact, so an agent may not add anything else there.
   echo 'not a fact' >"$work/knowledge/facts/notes.txt"; commit txt
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
 }
 agent_symlink_in_inbox_rejected() {
   ln -s ../../agents/AGENTS.md "$work/knowledge/inbox/link.md"; commit link
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
   check "${FUNCNAME[0]} names mode" grep -q 'mode 120000' "$out"
 }
@@ -374,24 +376,24 @@ agent_gitlink_in_cases_rejected() {
   sha="$(git -C "$work" rev-parse HEAD)"
   git -C "$work" update-index --add --cacheinfo "160000,$sha,agents/cases/sub"
   git -C "$work" commit -q -m gitlink
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
   check "${FUNCNAME[0]} names mode" grep -q 'mode 160000' "$out"
 }
 agent_executable_fact_rejected() {
   fact m2 2026-10-29 2 >"$work/knowledge/facts/b.md"
   chmod +x "$work/knowledge/facts/b.md"; commit exec
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
 }
 agent_mode_change_only_rejected() {
   chmod +x "$work/knowledge/inbox/i.md"; commit chmod
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
 }
 owner_symlink_accepted() {
   ln -s AGENTS.md "$work/agents/link.md"; commit link
-  push owner omarchy-main main
+  push owner testhost main
   check "${FUNCNAME[0]}" accepted
 }
 
@@ -400,7 +402,7 @@ fake_gh="gh""p_$(printf 'A%.0s' {1..36})"
 fake_key_header="-----BEGIN OPENSSH ""PRIVATE KEY-----"
 agent_fact_with_token_rejected() {
   { fact m2 2026-10-29 1; printf 'token is %s\n' "$fake_gh"; } >"$work/knowledge/facts/b.md"; commit add
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" rejected
   check "${FUNCNAME[0]} names the kind" grep -q 'looks like a GitHub token' "$out"
   # shellcheck disable=SC2016 # $1 and $2 expand in the child shell
@@ -408,23 +410,37 @@ agent_fact_with_token_rejected() {
 }
 owner_private_key_rejected() {
   printf '%s\nabc\n' "$fake_key_header" >"$work/agents/AGENTS.md"; commit key
-  push owner omarchy-main main
+  push owner testhost main
   check "${FUNCNAME[0]}" rejected
 }
 conflict_branch_with_token_rejected() {
   git -C "$work" checkout -q -b c
   printf 'password = %s\n' "hunter2hunter2hunter2" >"$work/knowledge/inbox/i.md"; commit pw
-  push agent omarchy-legion-laptop c:refs/heads/conflict/omarchy-legion-laptop/20261029-1300
+  push agent otherhost c:refs/heads/conflict/otherhost/20261029-1300
   check "${FUNCNAME[0]}" rejected
 }
 redacted_mentions_accepted() {
   printf 'The token is in ~/.config/x/token. password: <redacted>. sk-short. ghp_ is GitHub.\n' \
     >>"$work/knowledge/inbox/i.md"; commit doc
-  push agent omarchy-main main
+  push agent testhost main
   check "${FUNCNAME[0]}" accepted
 }
 
-for name in agent_fact_add_accepted agent_inbox_change_accepted agent_case_add_accepted \
+configured_branch_and_role_identity() {
+  git -C "$server" config knowledge.branch team/facts
+  git -C "$server" config knowledge.agentEmail agent@example.test
+  push owner testhost HEAD:refs/heads/team/facts
+  check "owner seeds configured branch" accepted
+  echo update >>"$work/knowledge/inbox/i.md"
+  git -C "$work" add -A
+  GIT_AUTHOR_EMAIL=agent@example.test GIT_COMMITTER_EMAIL=agent@example.test git -C "$work" commit -qm update
+  push agent testhost HEAD:refs/heads/team/facts
+  check "agent identity allowed on configured branch" accepted
+  push owner testhost HEAD:refs/heads/main
+  check "legacy branch is refused" rejected
+}
+
+for name in configured_branch_and_role_identity agent_fact_add_accepted agent_inbox_change_accepted agent_case_add_accepted \
   agent_fact_with_token_rejected owner_private_key_rejected conflict_branch_with_token_rejected \
   redacted_mentions_accepted \
   agent_non_md_fact_rejected \

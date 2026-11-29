@@ -17,9 +17,6 @@ for lib in agent-paths.sh fact-check.sh secret-scan.sh proposal.sh; do
   fi
 done
 
-OWNER_EMAIL='7564298+ntwest@users.noreply.github.com'
-ZERO='0000000000000000000000000000000000000000'
-
 reject() {
   printf 'knowledge: %s\n' "$*" >&2
   exit 1
@@ -32,6 +29,22 @@ case "$role" in
   *) reject "KNOWLEDGE_ROLE must be agent, approver or owner" ;;
 esac
 
+branch="$(git config --local --get knowledge.branch || printf '%s' main)"
+branch_ref="refs/heads/$branch"
+case "$branch" in conflict/*) reject "the managed branch cannot be under conflict/" ;; esac
+git check-ref-format "$branch_ref" || reject "invalid managed branch"
+owner_email="$(git config --local --get knowledge.ownerEmail)" ||
+  reject "the operator must set knowledge.ownerEmail"
+[ -n "$owner_email" ] || reject "the operator must set knowledge.ownerEmail"
+identity="$owner_email"
+case "$role" in
+  agent) identity="$(git config --local --get knowledge.agentEmail || printf '%s' "$owner_email")" ;;
+  approver) identity="$(git config --local --get knowledge.approverEmail || printf '%s' "$owner_email")" ;;
+esac
+[ -n "$identity" ] || reject "no commit email configured for the $role role"
+empty_oid="$(git hash-object --stdin </dev/null)"
+printf -v ZERO '%0*d' "${#empty_oid}" 0
+
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -39,8 +52,8 @@ check_identity() { # commit
   local c="$1" ae ce
   ae="$(git log -1 --format=%ae "$c")"
   ce="$(git log -1 --format=%ce "$c")"
-  [ "$ae" = "$OWNER_EMAIL" ] || reject "commit ${c:0:12} has author $ae, expected $OWNER_EMAIL"
-  [ "$ce" = "$OWNER_EMAIL" ] || reject "commit ${c:0:12} has committer $ce, expected $OWNER_EMAIL"
+  [ "$ae" = "$identity" ] || reject "commit ${c:0:12} has an unauthorized author email for $role"
+  [ "$ce" = "$identity" ] || reject "commit ${c:0:12} has an unauthorized committer email for $role"
 }
 
 check_agent_commit() { # commit
@@ -49,7 +62,7 @@ check_agent_commit() { # commit
 }
 
 changed_paths() { # commit: NUL-delimited paths, using the destination of renames and copies
-  git diff-tree --root -r -z --no-commit-id --name-only --diff-filter=d -M "$1"
+  git diff-tree --root -r -z --no-commit-id --name-only --diff-filter=d --diff-merges=first-parent -M "$1"
 }
 
 check_facts() { # newrev commit
@@ -74,7 +87,7 @@ check_secrets() { # commit: refuse a credential in any file the commit adds or c
     git cat-file blob "$c:$p" >"$tmp/secret.$n" 2>/dev/null || continue
     grep -Iq . "$tmp/secret.$n" || continue # binary or empty
     msg="$(secret_scan "$tmp/secret.$n" "$p")" ||
-      reject "commit ${c:0:12}: $msg. The repo mirrors to GitHub; remove it and push again"
+      reject "commit ${c:0:12}: $msg. Remove it and push again"
   done < <(changed_paths "$c")
 }
 
@@ -146,17 +159,17 @@ while read -r old new ref; do
   [ "$new" != "$ZERO" ] || reject "deleting $ref is not allowed"
 
   case "$ref" in
-    refs/heads/main)
+    "$branch_ref")
       if [ "$old" != "$ZERO" ]; then
-        git merge-base --is-ancestor "$old" "$new" || reject "non-fast-forward update of main is not allowed"
+        git merge-base --is-ancestor "$old" "$new" || reject "non-fast-forward update of $branch is not allowed"
       elif [ "$role" = agent ]; then
-        reject "agents may not create main"
+        reject "agents may not create $branch"
       elif [ "$role" = approver ]; then
-        reject "the approver key may not create main"
+        reject "the approver key may not create $branch"
       fi
       ;;
     refs/heads/conflict/*/*)
-      [ "$role" != approver ] || reject "the approver key may push only to main"
+      [ "$role" != approver ] || reject "the approver key may push only to $branch"
       if [ "$role" = agent ]; then
         rest="${ref#refs/heads/conflict/}"
         [ "$old" = "$ZERO" ] || reject "conflict branches can only be created, not updated: $ref"
@@ -167,7 +180,10 @@ while read -r old new ref; do
   esac
 
   if [ "$old" = "$ZERO" ]; then
-    range=("$new" --not --all)
+    range=("$new")
+    # Existing refs may contain commits set aside under conflict policy. For the initial
+    # managed branch validate every newly published path, including those commits.
+    if [ "$ref" != "$branch_ref" ]; then range+=(--not --all); fi
   else
     range=("$old..$new")
   fi
@@ -178,7 +194,7 @@ while read -r old new ref; do
     check_secrets "$c"
   done
 
-  if [ "$ref" = refs/heads/main ]; then
+  if [ "$ref" = "$branch_ref" ]; then
     for c in $commits; do
       [ "$role" != agent ] || check_agent_commit "$c"
       [ "$role" != approver ] || check_approver_commit "$c"

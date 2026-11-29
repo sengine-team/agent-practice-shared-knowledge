@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Raise an alert for the owner. Sourced by knowledge-sync.
+# Raise an alert for the operator after a managed sync failure.
 
 # knowledge_alert ID TITLE BODY
 # Uses the update-rollout alert store when a rollout checkout is known, else notify-send, else
@@ -10,7 +10,7 @@
 # Rollout runs as plain python3 -I, like its own bin/rollout, so neither uv nor a venv is needed.
 knowledge_alert() {
   local id="${1-}" title="${2-}" body="${3-}" dir="${ROLLOUT_DIR:-}"
-  [ -n "$dir" ] || dir="$(git config --get knowledge.rolloutDir 2>/dev/null || true)"
+  [ -n "$dir" ] || dir="$(git config --local --get knowledge.rolloutDir 2>/dev/null || true)"
   if [ -n "$dir" ] && [ -f "$dir/rollout/cli.py" ] && command -v python3 >/dev/null 2>&1; then
     if python3 -I -c '
 import sys

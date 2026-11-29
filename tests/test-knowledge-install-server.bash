@@ -26,20 +26,23 @@ export GIT_CONFIG_SYSTEM=/dev/null
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 \
   GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
 export GIT_TERMINAL_PROMPT=0
-OWNER_EMAIL='7564298+ntwest@users.noreply.github.com'
-export GIT_AUTHOR_NAME=ntwest GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
-export GIT_COMMITTER_NAME=ntwest GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
+OWNER_EMAIL='installer@example.test'
+export GIT_AUTHOR_NAME='Synthetic Installer' GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
+export GIT_COMMITTER_NAME='Synthetic Installer' GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
 export KNOWLEDGE_ROLE=owner KNOWLEDGE_HOST=owner
 
 fakeroot="$scratch/root"
-repo="$fakeroot/var/lib/knowledge-git/machine-configuration-common.git"
+repo="$fakeroot/var/lib/knowledge-git/knowledge.git"
 akeys="$fakeroot/var/lib/knowledge-git/.ssh/authorized_keys"
 keys="$scratch/keys"
 mkdir -p "$keys"
-echo 'ssh-ed25519 AAAAagentkey agent@omarchy-main' >"$keys/omarchy-main.pub"
+echo 'ssh-ed25519 AAAAagentkey agent@demo-client' >"$keys/demo-client.pub"
 echo 'ssh-ed25519 AAAAownerkey owner@x' >"$keys/owner.pub"
 
 conf="$scratch/server.conf"
+base_conf="$scratch/base.conf"
+printf 'owner_email=%s\n' "$OWNER_EMAIL" >"$base_conf"
+cp "$base_conf" "$conf"
 
 run_install() {
   bash "$INSTALL" --root "$fakeroot" --no-account --keys "$keys" --config "$conf" \
@@ -59,8 +62,8 @@ creates_bare_repo_with_hooks() {
 
 authorized_keys_agent_line() {
   run_install || return 1
-  local want='restrict,command="knowledge-shell agent omarchy-main"'
-  [ "$(grep -c 'knowledge-shell agent omarchy-main' "$akeys")" = 1 ] || return 1
+  local want='restrict,command="knowledge-shell agent demo-client knowledge.git"'
+  [ "$(grep -c 'knowledge-shell agent demo-client' "$akeys")" = 1 ] || return 1
   local line
   line="$(grep -F -- "$want " "$akeys")" && grep -qF 'AAAAagentkey' <<<"$line"
 }
@@ -74,7 +77,7 @@ authorized_keys_owner_line() {
 }
 
 owner_touch_only_by_default() {
-  rm -f "$conf"
+  cp "$base_conf" "$conf"
   run_install || return 1
   ! grep -q verify-required "$akeys"
 }
@@ -84,16 +87,16 @@ with_owner() {
   local key="$1" setting="$2" rc=0
   cp "$keys/owner.pub" "$scratch/owner.pub.saved"
   echo "$key" >"$keys/owner.pub"
-  printf '# comment\n\nowner_requires_pin=%s\n' "$setting" >"$conf"
+  printf '# comment\n\nowner_requires_pin=%s\n' "$setting" >>"$conf"
   run_install || rc=$?
   mv "$scratch/owner.pub.saved" "$keys/owner.pub"
-  rm -f "$conf"
+  cp "$base_conf" "$conf"
   return "$rc"
 }
 
 owner_pin_adds_verify_required() {
   with_owner 'sk-ssh-ed25519@openssh.com AAAAskownerkey owner@x' true || return 1
-  grep -qxF 'restrict,verify-required,command="knowledge-shell owner owner" sk-ssh-ed25519@openssh.com AAAAskownerkey owner@x' "$akeys" || return 1
+  grep -qxF 'restrict,verify-required,command="knowledge-shell owner owner knowledge.git" sk-ssh-ed25519@openssh.com AAAAskownerkey' "$akeys" || return 1
   # Agents never get it: their keys are plain files on unattended machines.
   ! grep 'knowledge-shell agent' "$akeys" | grep -q verify-required
 }
@@ -114,18 +117,22 @@ bad_pin_setting_rejected() {
 }
 
 unknown_setting_rejected() {
-  echo 'owner_require_pin=true' >"$conf"
-  ! run_install || { rm -f "$conf"; return 1; }
-  rm -f "$conf"
+  echo 'owner_require_pin=true' >>"$conf"
+  ! run_install || { cp "$base_conf" "$conf"; return 1; }
+  cp "$base_conf" "$conf"
   grep -q 'unknown setting' "$scratch/install.out"
 }
 
-mirror_instruction_works_as_root() {
-  # The repo config is root-owned and the repo is not, so git -C as root refuses the repo
-  # ("dubious ownership"); git config --file does not look at ownership.
-  run_install || return 1
-  grep -qF "git config --file /var/lib/knowledge-git/machine-configuration-common.git/config core.sshCommand 'ssh -i /var/lib/knowledge-git/mirror-key/id_ed25519" "$scratch/install.out" &&
-    ! grep -q 'git -C ' "$scratch/install.out"
+operator_selects_account_repo_and_branch() {
+  cat "$base_conf" >"$conf"
+  printf 'user=demo-git\nhome=/srv/demo-git\nrepo=sample.git\nbranch=team/main\nallowed_from=192.0.2.10/32\n' >>"$conf"
+  local rc=0 installed="$fakeroot/srv/demo-git/sample.git"
+  bash "$INSTALL" --root "$fakeroot" --no-account --keys "$keys" --config "$conf" >"$scratch/install.out" 2>&1 || rc=$?
+  cp "$base_conf" "$conf"
+  [ "$rc" = 0 ] &&
+    [ "$(git -C "$installed" symbolic-ref HEAD)" = refs/heads/team/main ] &&
+    [ "$(git -C "$installed" config knowledge.ownerEmail)" = "$OWNER_EMAIL" ] &&
+    grep -qF 'restrict,from="192.0.2.10/32",command="knowledge-shell agent demo-client sample.git"'       "$fakeroot/srv/demo-git/.ssh/authorized_keys"
 }
 
 # account_stubs EXISTS: id, useradd, usermod and chown stubs that log to $scratch/account.log.
@@ -255,9 +262,9 @@ git_shell_reaches_repo() {
   git -C "$w" add f
   git -C "$w" commit -q -m c
   git -C "$w" push -q "$repo" main
-  via_shell "ssh://knowledge-git@host/machine-configuration-common.git" || return 1
+  via_shell "ssh://knowledge-git@host/knowledge.git" || return 1
   grep -q 'refs/heads/main' "$scratch/ls.out" || return 1
-  via_shell "knowledge-git@host:machine-configuration-common.git" &&
+  via_shell "knowledge-git@host:knowledge.git" &&
     grep -q 'refs/heads/main' "$scratch/ls.out"
 }
 
@@ -281,7 +288,7 @@ install_fails_keeping_akeys() { # install_fails_keeping_akeys NAME CONTENT
   rm -rf "$bad"
   mkdir -p "$bad"
   if [ -n "$2" ]; then printf '%s\n' "$2" >"$bad/$1"; fi
-  ! bash "$INSTALL" --root "$fakeroot" --no-account --keys "$bad" >/dev/null 2>&1 &&
+  ! bash "$INSTALL" --root "$fakeroot" --no-account --keys "$bad" --config "$conf" >/dev/null 2>&1 &&
     [ "$(cat "$akeys")" = "$before" ]
 }
 bad_key_file_name_rejected() { install_fails_keeping_akeys 'Bad_Name.pub' 'ssh-ed25519 AAAA x'; }
@@ -290,7 +297,7 @@ no_keys_fails() { install_fails_keeping_akeys 'unused' ''; }
 
 # The ownership plan, one "OWNER:GROUP MODE PATH [-R]" line per entry; nothing is changed.
 plan_out="$scratch/plan.out"
-print_plan() { bash "$INSTALL" --root "$fakeroot" --keys "$keys" --print-plan >"$plan_out" 2>&1; }
+print_plan() { bash "$INSTALL" --root "$fakeroot" --keys "$keys" --config "$conf" --print-plan >"$plan_out" 2>&1; }
 plan_line() { # plan_line PATH -> the plan line for exactly PATH
   awk -v p="$1" '$3 == p' "$plan_out"
 }
@@ -350,17 +357,17 @@ install_never_chowns_home_recursively() {
 }
 
 authorized_keys_approver_line() {
-  echo 'ssh-ed25519 AAAAapproverkey approver@omarchy-main' >"$keys/approver-omarchy-main.pub"
+  echo 'ssh-ed25519 AAAAapproverkey approver@demo-client' >"$keys/approver-demo-client.pub"
   cp "$conf" "$scratch/conf.saved" 2>/dev/null || : >"$scratch/conf.saved"
-  echo 'approver_from=100.78.6.55' >>"$conf"
+  echo 'approver_from=192.0.2.42' >>"$conf"
   local rc=0
   run_install || rc=1
-  grep -qxF 'restrict,from="100.78.6.55",command="knowledge-shell approver omarchy-main" ssh-ed25519 AAAAapproverkey approver@omarchy-main' "$akeys" || rc=1
+  grep -qxF 'restrict,from="192.0.2.42",command="knowledge-shell approver demo-client knowledge.git" ssh-ed25519 AAAAapproverkey' "$akeys" || rc=1
   # Without an address the installer refuses an approver key.
   cp "$scratch/conf.saved" "$conf"
   ! run_install || rc=1
   grep -q 'needs approver_from' "$scratch/install.out" || rc=1
-  rm -f "$keys/approver-omarchy-main.pub"
+  rm -f "$keys/approver-demo-client.pub"
   return "$rc"
 }
 
@@ -374,7 +381,7 @@ for name in creates_bare_repo_with_hooks authorized_keys_agent_line authorized_k
   install_never_chowns_home_recursively post_receive_mirror_push_times_out \
   post_receive_default_timeout_is_60 owner_touch_only_by_default owner_pin_adds_verify_required \
   owner_pin_false_is_touch_only owner_pin_needs_security_key bad_pin_setting_rejected \
-  unknown_setting_rejected mirror_instruction_works_as_root rerun_corrects_existing_account \
+  unknown_setting_rejected operator_selects_account_repo_and_branch rerun_corrects_existing_account \
   new_account_is_created; do
   rm -rf "$fakeroot"
   check "$name" "$name"
