@@ -13,7 +13,6 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
     from sentence_transformers import SentenceTransformer
 
-DEFAULT_MODEL = "BAAI/bge-m3"
 MAX_SEQ_LENGTH = 512
 BATCH_SIZE = 16
 
@@ -31,7 +30,7 @@ class Embedder(Protocol):
 class BgeM3Embedder:
     """sentence-transformers wrapper, loaded on first use, CPU only."""
 
-    def __init__(self, model: str = DEFAULT_MODEL) -> None:
+    def __init__(self, model: str) -> None:
         self._model_name: str = model
         self._model: SentenceTransformer | None = None
         self._lock: threading.Lock = threading.Lock()
@@ -44,7 +43,9 @@ class BgeM3Embedder:
         if self._model is None:
             from sentence_transformers import SentenceTransformer
 
-            model = SentenceTransformer(self._model_name, device="cpu")
+            model = SentenceTransformer(
+                self._model_name, device="cpu", local_files_only=True
+            )
             model.max_seq_length = MAX_SEQ_LENGTH
             self._model = model
         return self._model

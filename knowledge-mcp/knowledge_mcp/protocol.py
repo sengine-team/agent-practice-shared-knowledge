@@ -59,10 +59,13 @@ def _tools_call(request_id: Json, params: dict[str, Json]) -> dict[str, Json]:
     outcome = call_tool(name, arguments)
     if outcome is None:
         return _error(request_id, INVALID_PARAMS, f"unknown tool: {name}")
+    content: list[Json] = [{"type": "text", "text": outcome.text}]
+    if outcome.diagnostics:
+        content.append({"type": "text", "text": outcome.diagnostics})
     return _result(
         request_id,
         {
-            "content": [{"type": "text", "text": outcome.text}],
+            "content": content,
             "isError": outcome.is_error,
         },
     )

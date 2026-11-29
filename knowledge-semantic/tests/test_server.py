@@ -2,14 +2,17 @@ from __future__ import annotations
 
 import json
 import socket
+import subprocess
 import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import TYPE_CHECKING, final
 
 import pytest
 
+from knowledge_semantic.cli import main
 from knowledge_semantic.index import Index
 from knowledge_semantic.server import Handler, KnowledgeHTTPServer, Service, make_server
 from tests.fakes import (
@@ -23,7 +26,17 @@ from tests.fakes import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
+
+
+def test_service_requires_an_explicit_model(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = tmp_path / "missing.sqlite"
+    with pytest.raises(SystemExit) as error:
+        main(["serve", "--repo", str(repo), "--db", str(db), "--port", "-1"])
+    assert error.value.code == 2
+    assert "--model" in capsys.readouterr().err
+    assert not db.exists()
 
 
 @final
@@ -87,6 +100,52 @@ def test_search_happy_path(running: Running) -> None:
     results = body["results"]
     assert is_obj_list(results)
     assert len(results) == 2
+
+
+def test_cli_queries_only_the_enabled_service(
+    running: Running, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli = Path(__file__).resolve().parents[2] / "knowledge-sync/bin/knowledge-remember"
+    config = tmp_path / "config.json"
+    embedder = running.service.embedder
+    assert isinstance(embedder, FakeEmbedder)
+    for key in ("KNOWLEDGE_HOSTNAME", "KNOWLEDGE_REPO", "KNOWLEDGE_SEMANTIC_URL"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("KNOWLEDGE_CONFIG", str(config))
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+
+    def search(enabled: bool, url: str, *options: str) -> str:
+        config.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "facts_repo": str(repo),
+                    "host": "test-host",
+                    "semantic": {"enabled": enabled, "url": url},
+                }
+            )
+        )
+        return subprocess.run(
+            [str(cli), "search", *options, "gpu", "vram"],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=15,
+        ).stdout
+
+    query = "gpu vram"
+    assert "gpu-vram" in search(False, running.base)
+    assert query not in embedder.texts_embedded
+    assert "gpu-vram" in search(True, running.base)
+    assert embedder.texts_embedded.count(query) == 1
+    assert "gpu-vram" in search(True, running.base, "--keyword")
+    assert embedder.texts_embedded.count(query) == 1
+    with socket.socket() as endpoint:
+        endpoint.bind(("127.0.0.1", 0))
+        _host, port = endpoint.getsockname()
+        assert "gpu-vram" in search(True, f"http://127.0.0.1:{port}")
 
 
 def test_health(running: Running) -> None:

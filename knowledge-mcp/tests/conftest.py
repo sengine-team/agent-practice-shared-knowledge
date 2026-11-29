@@ -37,6 +37,7 @@ elif os.environ.get("FAKE_BADBYTES"):
     sys.stdout.buffer.write(b"bad \\xff byte\\n")
 else:
     sys.stdout.write("fake output\\n")
+    sys.stderr.write(os.environ.get("FAKE_WARNING", ""))
 sys.exit(code)
 """
 
@@ -62,5 +63,6 @@ def fake_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeCli:
     monkeypatch.delenv("FAKE_SLEEP", raising=False)
     monkeypatch.delenv("FAKE_GRANDCHILD", raising=False)
     monkeypatch.delenv("FAKE_BADBYTES", raising=False)
+    monkeypatch.delenv("FAKE_WARNING", raising=False)
     monkeypatch.delenv("FAKE_DETACHED", raising=False)
     return FakeCli(log)

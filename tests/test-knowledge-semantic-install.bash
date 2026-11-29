@@ -1,86 +1,91 @@
 #!/usr/bin/env bash
-# Tests for knowledge-semantic/deploy/install.sh against a scratch HOME with fake systemctl,
-# loginctl and uv. Nothing touches the real user units or environment.
+# Exercise the installer with a disposable checkout and substitute uv and systemctl.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INSTALLER="$ROOT/knowledge-semantic/deploy/install.sh"
-
-failures=0
-ok() { printf 'ok   - %s\n' "$1"; }
-bad() {
-  printf 'FAIL - %s\n' "$1"
-  failures=$((failures + 1))
-}
-check() {
-  local description="$1"
-  shift
-  if "$@"; then ok "$description"; else bad "$description"; fi
-}
-
-lacks() {
-  [ "$1" != -- ] || shift
-  ! grep -qE -- "$1" "$2"
-}
-
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 
-export HOME="$scratch/home"
-export XDG_CONFIG_HOME="$HOME/.config"
-export USER=tester
-mkdir -p "$HOME" "$scratch/bin" "$scratch/model"
-for fake in systemctl uv; do
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$scratch/bin/$fake"
+export HOME="$scratch/home" XDG_CONFIG_HOME="$scratch/config"
+export XDG_DATA_HOME="$scratch/data %n" XDG_STATE_HOME="$scratch/state"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0
+export GIT_AUTHOR_NAME=Tester GIT_AUTHOR_EMAIL=tester@example.invalid
+export GIT_COMMITTER_NAME=Tester GIT_COMMITTER_EMAIL=tester@example.invalid
+export CALLS="$scratch/calls"
+unset KNOWLEDGE_CONFIG KNOWLEDGE_REPO KNOWLEDGE_HOSTNAME KNOWLEDGE_BRANCH KNOWLEDGE_REMOTE
+model="$scratch/model \"cpu\""
+facts="$XDG_DATA_HOME/facts checkout"
+mkdir -p "$HOME" "$XDG_CONFIG_HOME/agent-knowledge" "$scratch/bin" "$model" "$facts/knowledge/facts"
+printf '[]\n' >"$model/modules.json"
+git init -q -b main "$facts"
+git -C "$facts" commit -q --allow-empty -m seed
+for command in systemctl uv; do
+  cat >"$scratch/bin/$command" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s %s\n' "${0##*/}" "$*" >>"$CALLS"
+if [[ ${0##*/} == systemctl && ${MANAGER_DOWN:-0} == 1 ]]; then
+  exit 1
+fi
+if [[ ${0##*/} == uv ]]; then
+  printf 'environment %s\n' "$UV_PROJECT_ENVIRONMENT" >>"$CALLS"
+  mkdir -p "$UV_PROJECT_ENVIRONMENT/bin"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$UV_PROJECT_ENVIRONMENT/bin/knowledge-semantic"
+  chmod +x "$UV_PROJECT_ENVIRONMENT/bin/knowledge-semantic"
+fi
+SH
 done
-printf '#!/usr/bin/env bash\necho yes\n' >"$scratch/bin/loginctl"
+for command in loginctl tailscale knowledge-sync; do
+  printf '#!/usr/bin/env bash\ntouch %q\nexit 99\n' "$scratch/forbidden" >"$scratch/bin/$command"
+done
 chmod +x "$scratch/bin/"*
 export PATH="$scratch/bin:$PATH"
 
-facts="$scratch/facts"
-git init -q "$facts"
 unit="$XDG_CONFIG_HOME/systemd/user/knowledge-semantic.service"
-args=(--host 127.0.0.1 --model "$scratch/model")
+config="$XDG_CONFIG_HOME/agent-knowledge/config.json"
 
-run() { bash "$INSTALLER" "${args[@]}" "$@" >"$scratch/out" 2>&1; }
-
-no_repo_stops_with_a_message() {
-  local c=0
-  run || c=$?
-  check "${FUNCNAME[0]} exit 1" test "$c" -eq 1
-  check "${FUNCNAME[0]} message" grep -q 'no facts repo' "$scratch/out"
-  check "${FUNCNAME[0]} no unit written" test ! -e "$unit"
+reject() {
+  local message="$1"
+  shift
+  if bash "$INSTALLER" "$@" >"$scratch/out" 2>&1; then
+    printf 'expected installer to fail: %s\n' "$message" >&2
+    exit 1
+  fi
+  grep -qF -- "$message" "$scratch/out"
+  test ! -e "$unit"
+  test ! -e "$CALLS"
 }
 
-non_git_repo_is_refused() {
-  local c=0
-  mkdir -p "$scratch/plain"
-  run --repo "$scratch/plain" || c=$?
-  check "${FUNCNAME[0]} exit 1" test "$c" -eq 1
-  check "${FUNCNAME[0]} message" grep -q 'not a git checkout' "$scratch/out"
-  check "${FUNCNAME[0]} no unit written" test ! -e "$unit"
-}
+reject '--model' --repo "$facts"
+reject 'facts checkout' --model "$model"
+reject 'facts checkout' --model "$model" --repo "$scratch/missing"
+reject 'modules.json' --repo "$facts" --model "$scratch/model-missing"
+reject 'port' --repo "$facts" --model "$model" --port 65536
+printf '{"version":2}\n' >"$config"
+reject 'version' --repo "$facts" --model "$model"
 
-repo_defaults_to_agents_common() {
-  mkdir -p "$HOME/.agents"
-  ln -s "$facts" "$HOME/.agents/common"
-  check "${FUNCNAME[0]} installer exits 0" run
-  check "${FUNCNAME[0]} serves the facts repo" grep -q -- "--repo $facts " "$unit"
-  check "${FUNCNAME[0]} not the code checkout" lacks -- "--repo $ROOT " "$unit"
-  check "${FUNCNAME[0]} documentation points at the code" \
-    grep -Fxq "Documentation=file://$ROOT/knowledge-semantic/README.md" "$unit"
-  # The virtual environment is built outside the checkout, under the installing user's HOME.
-  check "${FUNCNAME[0]} ExecStart runs the installed venv" \
-    grep -Fq "ExecStart=$HOME/.local/share/knowledge-semantic/venv/bin/knowledge-semantic serve " "$unit"
-  check "${FUNCNAME[0]} no placeholder left anywhere" lacks '@[A-Za-z_]+@' "$unit"
-}
-
-no_repo_stops_with_a_message
-non_git_repo_is_refused
-repo_defaults_to_agents_common
-
-if [ "$failures" -gt 0 ]; then
-  printf '%d check(s) failed\n' "$failures"
+printf '{"version":1,"facts_repo":"facts checkout"}\n' >"$config"
+if MANAGER_DOWN=1 bash "$INSTALLER" --model "$model" >"$scratch/out" 2>&1; then
+  printf 'expected installer to report an unavailable user manager\n' >&2
   exit 1
 fi
-printf 'all passed\n'
+grep -Fq 'systemd user manager' "$scratch/out"
+test ! -e "$unit"
+test ! -d "$XDG_DATA_HOME/knowledge-semantic/venv"
+rm -- "$CALLS"
+
+bash "$INSTALLER" --model "$model" >"$scratch/out"
+grep -Fxq 'systemctl --user restart knowledge-semantic.service' "$CALLS"
+grep -Fxq "environment $XDG_DATA_HOME/knowledge-semantic/venv" "$CALLS"
+grep -Fq -- '"--host" "127.0.0.1" "--port" "8765"' "$unit"
+grep -Fq -- '"--repo" "'"${XDG_DATA_HOME//%/%%}"'/facts checkout"' "$unit"
+grep -Fq -- '"--model" "'"$scratch"'/model \"cpu\""' "$unit"
+grep -Fq -- "\"--db\" \"$XDG_STATE_HOME/knowledge-semantic/index.sqlite\"" "$unit"
+grep -Fxq 'Environment=HF_HUB_OFFLINE=1' "$unit"
+grep -Fq 'http://127.0.0.1:8765' "$scratch/out"
+test ! -e "$scratch/forbidden"
+if command -v systemd-analyze >/dev/null; then
+  systemd-analyze verify --man=no "$unit"
+fi
+printf 'semantic installer passed\n'

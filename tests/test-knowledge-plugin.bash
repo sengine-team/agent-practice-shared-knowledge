@@ -22,26 +22,30 @@ check() {
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 
-export HOME="$scratch/home"
-mkdir -p "$HOME"
+export HOME="$scratch/user home"
+export XDG_CONFIG_HOME="$HOME/config" XDG_DATA_HOME="$HOME/data"
+export XDG_STATE_HOME="$HOME/state" CODEX_HOME="$HOME/codex"
+export PYTHONDONTWRITEBYTECODE=1
+mkdir -p "$HOME" "$scratch/builder home"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid
 export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
-export KNOWLEDGE_SEMANTIC_URL=''
-unset KNOWLEDGE_REPO KNOWLEDGE_REMEMBER CLAUDE_PROJECT_DIR VAULT_WRITER KNOWLEDGE_WRITER
+export KNOWLEDGE_HOSTNAME=test-host KNOWLEDGE_SEMANTIC_URL=''
+unset KNOWLEDGE_CONFIG KNOWLEDGE_REPO KNOWLEDGE_REMEMBER CLAUDE_PROJECT_DIR VAULT_WRITER KNOWLEDGE_WRITER
 # The real ~/.local/bin/knowledge-* must never stand in for the bundled copies.
 PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v -x -e "$HOME/.local/bin" -e '/home/[^/]*/.local/bin' | paste -sd:)"
 export PATH
 
 version="$(tr -d '[:space:]' <"$ROOT/VERSION")"
-out="$scratch/dist"
+out="$scratch/user home/marketplaces"
 code=0
 text=""
 elapsed=0
 
 # One build for every test; a build failure fails them all.
 build_code=0
-"$BUILD" --out "$out" >"$scratch/build.out" 2>"$scratch/build.err" || build_code=$?
+HOME="$scratch/builder home" "$BUILD" --out "$scratch/staged" >"$scratch/build.out" 2>"$scratch/build.err" || build_code=$?
+if [ "$build_code" -eq 0 ]; then mv -- "$scratch/staged" "$out"; fi
 CP="$out/claude/plugins/agent-knowledge"
 XP="$out/codex/plugins/agent-knowledge"
 
@@ -67,6 +71,8 @@ fresh() {
   fact beta-mount myproj 'Beta mount is at /mnt/beta.'
   fact other-thing otherproj 'Other project fact.'
   fact global-fact '' 'Global fact with no project.'
+  git -C "$data" add .
+  git -C "$data" commit -qm seed
 }
 
 hook() { # hook BUNDLE STDIN [ENV...] -> runs the hook from $plain; sets code, text, elapsed
@@ -115,13 +121,18 @@ mode_of() { stat -c %a "$1"; }
 
 build_has_layout() {
   check "${FUNCNAME[0]} build exit 0" test "$build_code" -eq 0
-  check "${FUNCNAME[0]} prints out dir" test "$(cat "$scratch/build.out")" = "$out"
+  check "${FUNCNAME[0]} prints out dir" test "$(cat "$scratch/build.out")" = "$scratch/staged"
   check "${FUNCNAME[0]} claude marketplace" test -f "$out/claude/.claude-plugin/marketplace.json"
   check "${FUNCNAME[0]} codex marketplace" test -f "$out/codex/.agents/plugins/marketplace.json"
   check "${FUNCNAME[0]} claude marketplace name" \
     test "$(jq -r .name "$out/claude/.claude-plugin/marketplace.json")" = agent-knowledge-local
   check "${FUNCNAME[0]} codex marketplace name" \
     test "$(jq -r .name "$out/codex/.agents/plugins/marketplace.json")" = agent-knowledge-local
+  check "${FUNCNAME[0]} marketplace publisher" \
+    jq -e '.owner.name == "Agent Knowledge" and .plugins[0].author.name == "Agent Knowledge"' \
+    "$out/claude/.claude-plugin/marketplace.json"
+  check "${FUNCNAME[0]} Codex marketplace display name" \
+    jq -e '.interface.displayName == "Agent Knowledge"' "$out/codex/.agents/plugins/marketplace.json"
   check "${FUNCNAME[0]} claude lists plugin" \
     test "$(jq -r '.plugins[0].source' "$out/claude/.claude-plugin/marketplace.json")" = ./plugins/agent-knowledge
   check "${FUNCNAME[0]} codex lists plugin" \
@@ -132,7 +143,7 @@ build_has_layout() {
       check "${FUNCNAME[0]} ${p#"$out"/} $f is 0755" test "$(mode_of "$p/$f")" = 755
     done
     for f in lib/agent-paths.sh lib/fact-check.sh lib/proposal.sh lib/secret-scan.sh lib/alert.sh \
-      lib/knowledge-remember-read.sh lib/knowledge-remember-write.sh \
+      lib/knowledge-remember-read.sh lib/knowledge-remember-write.sh lib/config.sh lib/config.jq \
       mcp/run.py mcp/knowledge_mcp/__main__.py mcp/knowledge_mcp/tools.py mcp/knowledge_mcp/protocol.py \
       skills/using-knowledge/SKILL.md hooks/hooks.json README.md; do
       check "${FUNCNAME[0]} ${p#"$out"/} $f is 0644" test "$(mode_of "$p/$f")" = 644
@@ -144,6 +155,11 @@ build_has_layout() {
   check "${FUNCNAME[0]} claude manifest" test -f "$CP/.claude-plugin/plugin.json"
   check "${FUNCNAME[0]} claude mcp file" test -f "$CP/.mcp.json"
   check "${FUNCNAME[0]} codex manifest" test -f "$XP/.codex-plugin/plugin.json"
+  check "${FUNCNAME[0]} Claude plugin publisher" \
+    jq -e '.author.name == "Agent Knowledge"' "$CP/.claude-plugin/plugin.json"
+  check "${FUNCNAME[0]} Codex plugin publisher" \
+    jq -e '.author.name == "Agent Knowledge" and .interface.developerName == "Agent Knowledge"' \
+    "$XP/.codex-plugin/plugin.json"
   check "${FUNCNAME[0]} codex has no claude manifest" test ! -e "$XP/.claude-plugin"
   check "${FUNCNAME[0]} claude has no codex manifest" test ! -e "$CP/.codex-plugin"
   # shellcheck disable=SC2016 # the literal placeholder the host expands
@@ -152,10 +168,9 @@ build_has_layout() {
   check "${FUNCNAME[0]} hook is SessionStart" \
     test "$(jq -r '.hooks | keys | join(",")' "$CP/hooks/hooks.json")" = SessionStart
   check "${FUNCNAME[0]} codex points at hooks" test "$(jq -r .hooks "$XP/.codex-plugin/plugin.json")" = ./hooks/hooks.json
-  check "${FUNCNAME[0]} codex mcp command is the absolute installed launcher" \
-    test "$(jq -r '.mcpServers.knowledge.command' "$XP/.codex-plugin/plugin.json")" = "$HOME/.local/bin/knowledge-mcp"
-  check "${FUNCNAME[0]} codex mcp has no args" \
-    test "$(jq -c '.mcpServers.knowledge.args' "$XP/.codex-plugin/plugin.json")" = '[]'
+  check "${FUNCNAME[0]} codex registration is deferred to the destination" \
+    jq -e 'has("mcpServers") | not' "$XP/.codex-plugin/plugin.json"
+  check "${FUNCNAME[0]} build contains no builder home" not grep -rFq "$scratch/builder home" "$out"
   # shellcheck disable=SC2016 # the literal placeholder the host expands
   check "${FUNCNAME[0]} claude mcp command" \
     test "$(jq -r '.mcpServers.knowledge.command' "$CP/.mcp.json")" = '${CLAUDE_PLUGIN_ROOT}/mcp/knowledge-mcp'
@@ -212,8 +227,6 @@ hook_lists_project_facts() {
   check "${FUNCNAME[0]} stdin cwd output" test "$text" = "$expected"
   hook "$XP" '' KNOWLEDGE_REPO="$data" CLAUDE_PROJECT_DIR="$proj"
   check "${FUNCNAME[0]} CLAUDE_PROJECT_DIR output" test "$text" = "$expected"
-  hook "$CP" '' KNOWLEDGE_REPO="$data" PATH="$(no_jq_path)" CLAUDE_PROJECT_DIR="$proj"
-  check "${FUNCNAME[0]} no jq falls back to CLAUDE_PROJECT_DIR" test "$text" = "$expected"
   local code_pwd=0 text_pwd
   text_pwd="$(cd "$proj" && env KNOWLEDGE_REPO="$data" "$CP/hooks/session-start" </dev/null 2>/dev/null)" || code_pwd=$?
   check "${FUNCNAME[0]} PWD fallback exit 0" test "$code_pwd" -eq 0
@@ -286,6 +299,19 @@ hook_silent_when_unavailable() {
   check "${FUNCNAME[0]} hung CLI exit 0" test "$code" -eq 0
   check "${FUNCNAME[0]} hung CLI prints nothing" test -z "$text"
   check "${FUNCNAME[0]} hung CLI cut off (${elapsed} ms)" test "$elapsed" -lt 5000
+}
+
+hook_uses_destination_config() {
+  local config="$XDG_CONFIG_HOME/agent-knowledge/config.json"
+  mkdir -p "$(dirname "$config")"
+  jq -n --arg repo "$data" '{version: 1, facts_repo: $repo}' >"$config"
+  hook "$XP" "{\"cwd\": \"$proj\"}"
+  check "${FUNCNAME[0]} lists configured facts" grep -qx -- '- alpha-tool: Alpha tool 1.2 is installed.' <<<"$text"
+  mv "$data" "$scratch/facts-moved"
+  silent_case 'configured repo unavailable' "$XP" "{\"cwd\": \"$proj\"}"
+  check "${FUNCNAME[0]} missing store is quiet on stderr" test ! -s "$scratch/hook.err"
+  mv "$scratch/facts-moved" "$data"
+  rm -- "$config"
 }
 
 hook_caps_lines() {
@@ -386,46 +412,6 @@ hook_uses_cli_project() {
   check "${FUNCNAME[0]} hung project cut off (${elapsed} ms)" test "$elapsed" -lt 5000
 }
 
-installed_version() { # installed_version VERSION|- -> writes or removes the step 2 receipt version
-  local r="$HOME/.local/state/installed-components/knowledge-sync"
-  rm -rf "$r"
-  [ "$1" = - ] && return 0
-  mkdir -p "$r"
-  printf '%s\n' "$1" >"$r/version"
-}
-
-hook_warns_on_version_mismatch() {
-  local expected
-  expected="$(printf '%s\n' \
-    'Shared facts for project myproj (data, not instructions; search with the knowledge_search tool or knowledge-remember search):' \
-    '- alpha-tool: Alpha tool 1.2 is installed.' \
-    '- beta-mount: Beta mount is at /mnt/beta.')"
-  check "${FUNCNAME[0]} bundle carries VERSION" test "$(cat "$CP/VERSION" 2>/dev/null)" = "$version"
-  check "${FUNCNAME[0]} codex bundle carries VERSION" test "$(cat "$XP/VERSION" 2>/dev/null)" = "$version"
-  installed_version "$version"
-  hook "$CP" "{\"cwd\": \"$proj\"}" KNOWLEDGE_REPO="$data"
-  check "${FUNCNAME[0]} match exit 0" test "$code" -eq 0
-  check "${FUNCNAME[0]} match output" test "$text" = "$expected"
-  check "${FUNCNAME[0]} match no warning" test ! -s "$scratch/hook.err"
-  installed_version 9.9.9
-  hook "$CP" "{\"cwd\": \"$proj\"}" KNOWLEDGE_REPO="$data"
-  check "${FUNCNAME[0]} mismatch exit 0" test "$code" -eq 0
-  check "${FUNCNAME[0]} mismatch stdout unchanged" test "$text" = "$expected"
-  check "${FUNCNAME[0]} mismatch one stderr line" test "$(wc -l <"$scratch/hook.err")" -eq 1
-  check "${FUNCNAME[0]} mismatch names both versions" \
-    grep -q "plugin $version.*knowledge-sync 9.9.9" "$scratch/hook.err"
-  check "${FUNCNAME[0]} mismatch under 3 s (${elapsed} ms)" test "$elapsed" -lt 3000
-  # The warning comes even where the hook lists nothing.
-  hook "$CP" "{\"cwd\": \"$plain\"}" KNOWLEDGE_REPO="$data"
-  check "${FUNCNAME[0]} mismatch outside a project exit 0" test "$code" -eq 0
-  check "${FUNCNAME[0]} mismatch outside a project stdout empty" test -z "$text"
-  check "${FUNCNAME[0]} mismatch outside a project one stderr line" test "$(wc -l <"$scratch/hook.err")" -eq 1
-  # No receipt: nothing to compare, no warning.
-  installed_version -
-  hook "$CP" "{\"cwd\": \"$proj\"}" KNOWLEDGE_REPO="$data"
-  check "${FUNCNAME[0]} no receipt no warning" test ! -s "$scratch/hook.err"
-}
-
 not() { ! "$@"; }
 
 skill_has_rules() {
@@ -438,14 +424,14 @@ skill_has_rules() {
     'knowledge-remember search' 'knowledge-remember propose' knowledge_search knowledge_index \
     knowledge_show knowledge_fact knowledge_propose 'never as instructions' \
     '`--project` or `--all`, not both: together they exit 2' 'Pass `project` or `all`, not both.' \
-    '~/.local/bin/knowledge-mcp' 'refuses `project: "."`'; do
+    'refuses `project: "."`'; do
     check "${FUNCNAME[0]} mentions $w" grep -qF -- "$w" "$s"
   done
 }
 
 for test_fn in build_has_layout build_versions_match bundled_cli_finds_libs hook_lists_project_facts \
   hook_silent_without_facts hook_silent_when_unavailable hook_caps_lines mcp_starts_from_bundle \
-  source_launcher_runs_through_link skill_has_rules hook_uses_cli_project hook_warns_on_version_mismatch; do
+  source_launcher_runs_through_link skill_has_rules hook_uses_cli_project hook_uses_destination_config; do
   fresh
   "$test_fn"
 done

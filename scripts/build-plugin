@@ -7,9 +7,9 @@
 #   claude/.claude-plugin/marketplace.json   marketplace agent-knowledge-local
 #   claude/plugins/agent-knowledge/          .claude-plugin/plugin.json and .mcp.json
 #   codex/.agents/plugins/marketplace.json   marketplace agent-knowledge-local
-#   codex/plugins/agent-knowledge/           .codex-plugin/plugin.json (MCP and hooks inside)
-# The Codex manifest starts the MCP server with the absolute $HOME/.local/bin/knowledge-mcp, which
-# knowledge-sync/install.sh links. The Claude tree uses ${CLAUDE_PLUGIN_ROOT}/mcp/knowledge-mcp.
+#   codex/plugins/agent-knowledge/           .codex-plugin/plugin.json (skill and hooks)
+# Claude discovers its bundled MCP server. For Codex, register the bundled launcher on the
+# destination with codex mcp add knowledge -- /path/to/codex/plugins/agent-knowledge/mcp/knowledge-mcp.
 # Each plugin carries bin/ (the three CLIs), lib/ (their support libraries), mcp/ (the MCP
 # server and its launcher), skills/, hooks/, README.md and VERSION. Files are 0644 and scripts 0755.
 # Manifest versions come from VERSION. An existing DIR is replaced only when an earlier build made
@@ -73,12 +73,12 @@ stage_plugin() { # stage_plugin DEST: the files both hosts share
   cp -- "$ROOT"/knowledge-sync/bin/knowledge-remember "$ROOT"/knowledge-sync/bin/knowledge-review \
     "$ROOT"/knowledge-sync/bin/knowledge-sync "$dest/bin/"
   cp -- "$ROOT"/knowledge-server/lib/*.sh "$ROOT"/knowledge-sync/lib/*.sh "$dest/lib/"
+  cp -- "$ROOT/knowledge-sync/lib/config.jq" "$dest/lib/"
   cp -- "$ROOT/knowledge-mcp/run.py" "$ROOT/plugin/mcp/knowledge-mcp" "$dest/mcp/"
   cp -- "$ROOT"/knowledge-mcp/knowledge_mcp/*.py "$dest/mcp/knowledge_mcp/"
   cp -R -- "$ROOT/plugin/skills/." "$dest/skills/"
   cp -- "$ROOT/plugin/hooks/hooks.json" "$ROOT/plugin/hooks/session-start" "$dest/hooks/"
   cp -- "$ROOT/plugin/README.md" "$dest/README.md"
-  # The SessionStart hook compares this with the installed knowledge-sync's receipt.
   printf '%s\n' "$version" >"$dest/VERSION"
   # Nothing generated, such as __pycache__, rides along from the source tree.
   find "$dest" -name __pycache__ -prune -exec rm -rf {} +
@@ -111,31 +111,24 @@ json_file "$stage/claude/.claude-plugin/marketplace.json" '{
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   name: $name,
   description: "Local agent-knowledge plugin marketplace.",
-  owner: {name: "ntwest"},
+  owner: {name: "Agent Knowledge"},
   plugins: [{
     name: $plugin,
     source: ("./plugins/" + $plugin),
     description: "Shared agent facts: search and write them, and list this project'"'"'s facts at session start.",
-    author: {name: "ntwest"}
+    author: {name: "Agent Knowledge"}
   }]
 }'
 
-# Codex: the manifest names the hooks file and carries the MCP server itself.
+# Codex: the manifest names the hooks file. The destination registers the MCP launcher.
 xp_root="$stage/codex/plugins/$PLUGIN"
 stage_plugin "$xp_root"
 mkdir -p "$xp_root/.codex-plugin" "$stage/codex/.agents/plugins"
 with_version "$ROOT/plugin/.codex-plugin/plugin.json" "$xp_root/.codex-plugin/plugin.json"
-# Codex runs no plugin-relative command, so the manifest names the launcher install.sh links into
-# ~/.local/bin. $HOME is expanded here, at build time.
-[ -n "${HOME:-}" ] || die 1 "HOME is not set"
-jq --arg c "$HOME/.local/bin/knowledge-mcp" '.mcpServers.knowledge.command = $c | .mcpServers.knowledge.args = []' \
-  "$xp_root/.codex-plugin/plugin.json" >"$stage/codex-manifest.json"
-chmod 0644 "$stage/codex-manifest.json"
-mv -- "$stage/codex-manifest.json" "$xp_root/.codex-plugin/plugin.json"
 # shellcheck disable=SC2016 # a jq filter; $name and $plugin are jq variables
 json_file "$stage/codex/.agents/plugins/marketplace.json" '{
   name: $name,
-  interface: {displayName: "Agent Knowledge Local"},
+  interface: {displayName: "Agent Knowledge"},
   plugins: [{
     name: $plugin,
     source: {source: "local", path: ("./plugins/" + $plugin)},

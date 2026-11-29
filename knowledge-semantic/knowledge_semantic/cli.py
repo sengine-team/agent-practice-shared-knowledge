@@ -11,7 +11,7 @@ import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from knowledge_semantic.embedder import DEFAULT_MODEL, BgeM3Embedder
+from knowledge_semantic.embedder import BgeM3Embedder
 from knowledge_semantic.index import Index
 from knowledge_semantic.server import (
     DEFAULT_BACKGROUND_INTERVAL,
@@ -34,7 +34,7 @@ def _parser() -> argparse.ArgumentParser:
         p.add_argument("--repo", type=Path, required=True)
         p.add_argument("--db", type=Path, default=None)
         p.add_argument(
-            "--model", default=DEFAULT_MODEL, help="model name or local snapshot path"
+            "--model", required=True, help="local snapshot path or cached model name"
         )
 
     serve = sub.add_parser("serve", help="run the HTTP service")
@@ -92,7 +92,7 @@ class Args(argparse.Namespace):
     command: str = ""
     repo: Path = Path()
     db: Path | None = None
-    model: str = DEFAULT_MODEL
+    model: str = ""
     host: str = "127.0.0.1"
     port: int = DEFAULT_PORT
     k: int = 10

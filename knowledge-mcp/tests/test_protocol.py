@@ -131,6 +131,28 @@ def test_tools_call_success_shape_and_id_echo(request_id: int | str) -> None:
     }
 
 
+@pytest.mark.usefixtures("fake_cli")
+def test_successful_tool_preserves_cli_diagnostics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "FAKE_WARNING", "committed locally; run knowledge-sync to retry\n"
+    )
+    result = _result(
+        _request("tools/call", {"name": "knowledge_index", "arguments": {}})
+    )
+    assert result == {
+        "content": [
+            {"type": "text", "text": LINES_PREFIX + "fake output\n"},
+            {
+                "type": "text",
+                "text": "committed locally; run knowledge-sync to retry\n",
+            },
+        ],
+        "isError": False,
+    }
+
+
 @pytest.mark.parametrize(
     "params",
     [{"arguments": {}}, {"name": "knowledge_index", "arguments": "no"}],

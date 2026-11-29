@@ -1,14 +1,9 @@
-"""Smoke tests: each tool against the real knowledge-remember and a temporary data repo.
-
-The MCP tools cannot pass --no-sync, so the CLI runs from a copy with no knowledge-sync
-beside it, and the PATH holds a stub that records the call instead of pushing anything.
-The copy includes the CLI's libraries from knowledge-sync/lib and knowledge-server/lib.
-"""
+"""Exercise MCP against the real CLI in a disposable home and Git checkout."""
 
 from __future__ import annotations
 
+import json
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -18,10 +13,8 @@ from knowledge_mcp.tools import LINES_PREFIX, SHOW_PREFIX, Json, ToolOutcome, ca
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REAL_CLI = REPO_ROOT / "knowledge-sync" / "bin" / "knowledge-remember"
-SYNC_LIB = REPO_ROOT / "knowledge-sync" / "lib"
-SERVER_LIB = REPO_ROOT / "knowledge-server" / "lib"
 FACT = (
-    "---\nmachine: omarchy-main\nverified: 2026-11-01\nsource: smoke\n"
+    "---\nmachine: test-host\nverified: 2026-11-01\nsource: smoke\n"
     "project: demo\n---\nSunshine listens on port 47989.\n"
 )
 
@@ -32,22 +25,28 @@ def _git(repo: Path, *args: str) -> None:
 
 @pytest.fixture
 def data_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    tree = tmp_path / "tree"
-    bin_dir = tree / "knowledge-sync" / "bin"
-    bin_dir.mkdir(parents=True)
-    cli = bin_dir / "knowledge-remember"
-    shutil.copy2(REAL_CLI, cli)
-    shutil.copytree(SYNC_LIB, tree / "knowledge-sync" / "lib")
-    shutil.copytree(SERVER_LIB, tree / "knowledge-server" / "lib")
+    home = tmp_path / "home"
+    config = home / "config" / "agent-knowledge"
+    config.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config.parent))
+    monkeypatch.setenv("XDG_DATA_HOME", str(home / "data"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(home / "state"))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    monkeypatch.setenv("GIT_TERMINAL_PROMPT", "0")
+    for key in (
+        "KNOWLEDGE_CONFIG",
+        "KNOWLEDGE_HOSTNAME",
+        "KNOWLEDGE_REPO",
+        "KNOWLEDGE_SEMANTIC_URL",
+    ):
+        monkeypatch.delenv(key, raising=False)
 
-    stub_dir = tmp_path / "stubbin"
-    stub_dir.mkdir()
-    sync_log = tmp_path / "sync.log"
-    stub = stub_dir / "knowledge-sync"
-    stub.write_text(f'#!/bin/sh\necho called >>"{sync_log}"\n')
-    stub.chmod(0o755)
-
-    repo = tmp_path / "data"
+    repo = home / "data" / "facts checkout"
+    (config / "config.json").write_text(
+        json.dumps({"version": 1, "facts_repo": repo.name, "host": "test-host"})
+    )
     for sub in ("knowledge/facts", "knowledge/inbox", "agents/cases"):
         (repo / sub).mkdir(parents=True)
     (repo / "knowledge" / "facts" / "sunshine-port.md").write_text(FACT)
@@ -64,14 +63,7 @@ def data_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         monkeypatch.setenv(key, value)
     _git(repo, "commit", "-q", "-m", "seed")
 
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("KNOWLEDGE_REMEMBER", str(cli))
-    monkeypatch.setenv("KNOWLEDGE_REPO", str(repo))
-    monkeypatch.setenv("KNOWLEDGE_SEMANTIC_URL", "")
-    monkeypatch.setenv("KNOWLEDGE_HOSTNAME", "test-host")
-    monkeypatch.setenv("PATH", f"{stub_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("KNOWLEDGE_REMEMBER", str(REAL_CLI))
     monkeypatch.chdir(tmp_path)
     return repo
 
@@ -86,8 +78,14 @@ def _call(name: str, args: dict[str, Json]) -> ToolOutcome:
 def test_search_finds_the_fact() -> None:
     outcome = _call("knowledge_search", {"terms": "sunshine", "keyword": True})
     assert not outcome.is_error, outcome.text
-    assert outcome.text.startswith(LINES_PREFIX)
-    assert "sunshine-port" in outcome.text
+    direct = subprocess.run(
+        [str(REAL_CLI), "search", "--keyword", "sunshine"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "sunshine-port [demo]" in direct.stdout
+    assert outcome.text == LINES_PREFIX + direct.stdout
 
 
 def test_search_later_dash_term_is_a_word_not_an_option(data_repo: Path) -> None:
@@ -148,8 +146,10 @@ def test_fact_writes_the_file_with_its_project(data_repo: Path) -> None:
     assert not outcome.is_error, outcome.text
     text = (data_repo / "knowledge" / "facts" / "new-fact.md").read_text()
     assert "\nproject: demo\n" in text
+    assert "\nwriter: agent:claude\n" in text
+    assert "\nmachine: test-host\n" in text
     assert "The router is at 192.168.1.1." in text
-    assert (data_repo.parent / "sync.log").read_text() == "called\n"
+    assert outcome.diagnostics == ""
 
 
 def test_propose_writes_an_inbox_file(data_repo: Path) -> None:
@@ -173,4 +173,4 @@ def test_propose_writes_an_inbox_file(data_repo: Path) -> None:
     assert len(written) == 1
     assert "prefer-x" in written[0].name
     assert "agents/AGENTS.md" in written[0].read_text()
-    assert (data_repo.parent / "sync.log").read_text() == "called\n"
+    assert outcome.diagnostics == ""

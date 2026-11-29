@@ -5,16 +5,70 @@ last_verified: 2026-11-29
 ---
 # agent-knowledge plugin
 
-This plugin lets Claude Code and Codex search and write the owner's shared agent facts. It
-bundles the `knowledge-remember`, `knowledge-review` and `knowledge-sync` commands, a `knowledge`
-MCP server with the tools `knowledge_search`, `knowledge_index`, `knowledge_show`,
-`knowledge_fact` and `knowledge_propose`, and the `using-knowledge` skill.
+Claude Code and Codex can search and write facts in the same checkout as the CLI. The
+plugin bundles the `using-knowledge` skill, `knowledge-remember`, `knowledge-review`,
+`knowledge-sync`, and an MCP server with `knowledge_search`, `knowledge_index`,
+`knowledge_show`, `knowledge_fact`, and `knowledge_propose`.
 
-A SessionStart hook lists the facts tagged with the current project, slug and first line only.
-It prints nothing when there are none, never touches the network and never fails the session.
-The bundled `knowledge-remember project` names the project. When the plugin's version differs
-from the installed knowledge-sync's receipt, the hook writes one warning line to stderr.
+## Register one host
 
-The facts live in the common repo: `KNOWLEDGE_REPO`, else `~/.agents/common`. Build the plugin
-with `scripts/build-plugin` in the agent-knowledge repo; it writes both marketplaces to
-`dist/<version>/`.
+Set up your local fact store first. Run `scripts/build-plugin` from the release to
+build both marketplaces under `dist/<version>/`. Keep that directory at a stable path on the destination
+machine. You can build the marketplaces on another machine and copy them over.
+Set `markets` to the absolute path of that directory on the destination.
+The launcher and CLI need Python 3.13 or later, Bash, Git, and jq on the destination.
+
+Add the Claude Code marketplace, install the plugin, and check its MCP connection.
+
+```sh
+claude plugin marketplace add "$markets/claude"
+claude plugin install agent-knowledge@agent-knowledge-local
+claude mcp list
+```
+
+Claude loads the bundled MCP launcher from the plugin root. In Codex, the plugin
+provides the skill and hook. Register the MCP launcher by its destination path.
+
+```sh
+codex plugin marketplace add "$markets/codex"
+codex plugin add agent-knowledge@agent-knowledge-local
+codex mcp add knowledge -- "$markets/codex/plugins/agent-knowledge/mcp/knowledge-mcp"
+codex mcp get knowledge
+```
+
+In a new Codex session, use `/hooks` to approve the SessionStart hook. If you move the
+marketplace directory, update the marketplace and the MCP registration to point to
+the new paths. To remove the Codex MCP registration, run `codex mcp remove knowledge`.
+
+Grok uses the Claude-format plugin. Install and trust it with one command.
+
+```sh
+grok plugin install "$markets/claude/plugins/agent-knowledge" --trust
+```
+
+If a new Grok session lacks the tools, register the launcher directly and check
+its connection.
+
+```sh
+grok mcp add knowledge -- "$markets/claude/plugins/agent-knowledge/mcp/knowledge-mcp"
+grok mcp doctor knowledge
+```
+
+Grok's SessionStart delivery to the model remains unverified. Pass the current
+project's name as `project` to `knowledge_index` to list its facts.
+
+## Use the configured facts
+
+The bundled commands use the same user config and environment overrides as the
+installed CLI. The standard config path is `$XDG_CONFIG_HOME/agent-knowledge/config.json`
+and the default config directory is `~/.config`. The MCP server runs the bundled
+`knowledge-remember`, so project filtering, writer attribution, and sync behavior
+follow the CLI. The `KNOWLEDGE_REPO` override selects a different facts checkout.
+
+The SessionStart hook uses `knowledge-remember project` to name the calling project.
+It lists each matching fact's slug and first line, up to 15 lines including the heading
+and any count of additional facts. It exits quietly if the checkout is unavailable or
+the project has no facts. SessionStart uses local reads only.
+
+To verify the adapter, compare the project's MCP `knowledge_index` results with
+`knowledge-remember index --project NAME` from the same machine.
