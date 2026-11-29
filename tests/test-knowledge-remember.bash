@@ -47,8 +47,7 @@ fresh() {
   git init -q --bare -b main "$server"
   git -C "$server" config receive.autogc false
   git -C "$server" config knowledge.ownerEmail "$OWNER_EMAIL"
-  # Support the older hook while the local CLI and transport are on separate branches.
-  sed "s/^OWNER_EMAIL=.*/OWNER_EMAIL='$OWNER_EMAIL'/" "$HOOK_SRC" >"$server/hooks/pre-receive"
+  cp "$HOOK_SRC" "$server/hooks/pre-receive"
   cp "$LIB_SRC"/*.sh "$server/hooks/"
   chmod +x "$server/hooks/pre-receive"
   git init -q -b main "$A"
