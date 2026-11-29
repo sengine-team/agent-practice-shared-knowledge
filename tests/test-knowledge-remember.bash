@@ -26,11 +26,12 @@ mkdir -p "$HOME"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 \
   GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
-OWNER_EMAIL='7564298+ntwest@users.noreply.github.com'
-export GIT_AUTHOR_NAME=ntwest GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
-export GIT_COMMITTER_NAME=ntwest GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
+OWNER_EMAIL='owner@example.invalid'
+export GIT_AUTHOR_NAME="Fixture Author" GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
+export GIT_COMMITTER_NAME="Fixture Committer" GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
 export KNOWLEDGE_HOSTNAME=testhost KNOWLEDGE_HOST=testhost KNOWLEDGE_WRITER=agent:claude
-unset KNOWLEDGE_REPO VAULT_WRITER
+unset KNOWLEDGE_CONFIG KNOWLEDGE_REPO VAULT_WRITER
+export XDG_CONFIG_HOME="$HOME/.config" GIT_ALLOW_PROTOCOL=file
 # No test reaches the real semantic service; semantic_merges_results uses a fake curl.
 export KNOWLEDGE_SEMANTIC_URL=''
 
@@ -45,7 +46,8 @@ fresh() {
   rm -rf "$server" "$A"
   git init -q --bare -b main "$server"
   git -C "$server" config receive.autogc false
-  cp "$HOOK_SRC" "$server/hooks/pre-receive"
+  # The legacy managed hook uses a fixed owner email. Adapt only the disposable fixture.
+  sed "s/^OWNER_EMAIL=.*/OWNER_EMAIL='$OWNER_EMAIL'/" "$HOOK_SRC" >"$server/hooks/pre-receive"
   cp "$LIB_SRC"/*.sh "$server/hooks/"
   chmod +x "$server/hooks/pre-receive"
   git init -q -b main "$A"
@@ -830,7 +832,7 @@ reads_need_no_write_libs() {
   local bundle="$scratch/read-only" command expected
   mkdir -p "$bundle/bin" "$bundle/lib"
   cp "$REMEMBER" "$bundle/bin/knowledge-remember"
-  cp "$ROOT/knowledge-sync/lib/knowledge-remember-read.sh" "$bundle/lib/"
+  cp "$ROOT/knowledge-sync/lib/"{config.sh,config.jq,knowledge-remember-read.sh} "$bundle/lib/"
   for command in index search show; do
     local args=("$command")
     case "$command" in
@@ -915,22 +917,14 @@ semantic_failures_fall_back_to_keywords() {
   # A fractional limit is honoured: a 0.5 s limit stops the hung curl well under the 3 s default.
   MAX_MS=2500 KNOWLEDGE_SEMANTIC_TIMEOUT_OVERRIDE=0.5 semantic_failure_case "${FUNCNAME[0]} hung curl, fractional limit" 'exec sleep 30'
   semantic_failure_case "${FUNCNAME[0]} non-JSON reply" 'echo "<html>502 Bad Gateway</html>"'
-  # PATH without jq: a directory of links to every command except jq, with the fake curl first.
-  local nojq="$scratch/nojq-path" d f
-  rm -rf "$nojq"
+  # jq is now a required dependency for resolving the config.
+  local nojq="$scratch/nojq-path"
   mkdir -p "$nojq"
-  while IFS= read -r d; do
-    [ -d "$d" ] || continue
-    for f in "$d"/*; do
-      [ -x "$f" ] && [ "${f##*/}" != jq ] && [ ! -e "$nojq/${f##*/}" ] && ln -s "$f" "$nojq/${f##*/}"
-    done
-  done < <(tr ':' '\n' <<<"$PATH")
-  mkdir -p "$scratch/failcurl-nojq"
-  printf '#!/usr/bin/env bash\necho "{\\"results\\":[]}"\n' >"$scratch/failcurl-nojq/curl"
-  chmod +x "$scratch/failcurl-nojq/curl"
-  rm -f "$nojq/curl"
-  ln -s "$scratch/failcurl-nojq/curl" "$nojq/curl"
-  semantic_failure_case "${FUNCNAME[0]} no jq" 'true' "$nojq"
+  for tool in awk bash dirname readlink uname; do ln -s "$(command -v "$tool")" "$nojq/$tool"; done
+  code=0
+  PATH="$nojq" "$REMEMBER" --repo "$A" search zebra > /dev/null 2>"$scratch/err" || code=$?
+  check "${FUNCNAME[0]} missing jq reports configuration error" test "$code" -eq 2
+  check "${FUNCNAME[0]} missing jq names dependency" grep -q 'install jq' "$scratch/err"
 }
 
 for test_fn in \

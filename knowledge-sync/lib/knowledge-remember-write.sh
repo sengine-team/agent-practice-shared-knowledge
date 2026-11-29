@@ -21,12 +21,14 @@ find_lib() { # find_lib NAME -> prints path of the first existing candidate
 # shellcheck source=/dev/null
 . "$(find_lib proposal.sh)"
 
-host="${KNOWLEDGE_HOSTNAME:-$(hostname)}"
+host="$(jq -r '.host' <<<"$settings")"
+branch="$(jq -r '.branch' <<<"$settings")"
+sync_mode="$(jq -r '.sync.mode' <<<"$settings")"
 today="$(date +%F)"
 
-writer() { # writer -> the writer name, or die
-  local w="${KNOWLEDGE_WRITER:-${VAULT_WRITER:-}}"
-  [ -n "$w" ] || die 2 "set KNOWLEDGE_WRITER (agent:claude, agent:codex or agent:grok)"
+writer() { # writer [NAME] -> the writer name, or die
+  local w="${1:-${KNOWLEDGE_WRITER:-${VAULT_WRITER:-}}}"
+  [ -n "$w" ] || die 2 "use --writer or set KNOWLEDGE_WRITER (agent:claude, agent:codex or agent:grok)"
   [[ "$w" =~ ^[a-z]+:[a-z0-9-]+$ ]] || die 2 "writer must look like agent:claude, got: $w"
   [ "$w" != me ] || die 2 "agents never write as me"
   printf '%s\n' "$w"
@@ -46,7 +48,8 @@ read_body() { # read_body -> stdin with outer blank lines trimmed; dies on empty
 }
 
 ready() { # ready: the checkout can take a commit
-  [ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" = main ] || die 1 "$repo is not on main"
+  [ "$(git symbolic-ref -q --short HEAD)" = "$branch" ] || die 1 "$repo is not on $branch"
+  git rev-parse --verify -q HEAD >/dev/null || die 1 "$repo has no initial commit. Run agent-knowledge setup."
 }
 
 lock() { # lock: hold the sync lock on fd 9
@@ -65,7 +68,7 @@ commit_one() { # commit_one PATH MESSAGE TMPFILE: move TMPFILE to PATH and commi
   fi
   mv "$tmp" "$path"
   chmod 0644 "$path"
-  if ! { git add -- "$path" && git commit -q -m "$msg" -- "$path"; }; then
+  if ! { git add -- "$path" && git -c user.useConfigOnly=true commit -q -m "$msg" -- "$path"; }; then
     git reset -q -- "$path" 2>/dev/null || true
     if [ "$status" = A ]; then rm -f "$path"; else git checkout -q -- "$path" || true; fi
     die 1 "git commit failed for $path; the checkout is as it was"
@@ -73,21 +76,36 @@ commit_one() { # commit_one PATH MESSAGE TMPFILE: move TMPFILE to PATH and commi
   printf '%s\n' "$path"
 }
 
-sync_now() { # sync_now: push now; a failure leaves the commit for the timer
-  local sync="$here/knowledge-sync" rc=0
+maybe_sync() { # maybe_sync ENABLED: release the write lock before the optional push
+  local sync="$here/knowledge-sync" rc=0 commit config_file remote
+  local args=(--repo "$repo" --branch "$branch")
+  commit="$(git rev-parse HEAD)"
+  exec 9>&-
+  [[ $1 == 1 && $sync_mode == on-write ]] || return 0
+  remote="$(jq -r '.sync.remote' <<<"$settings")"
+  args+=(--remote "$remote")
+  if jq -e '.config_exists' <<<"$settings" >/dev/null; then
+    config_file="$(jq -r '.config_path' <<<"$settings")"
+    args+=(--config "$config_file")
+  fi
   [ -x "$sync" ] || sync="$(command -v knowledge-sync || true)"
   if [ -z "$sync" ]; then
-    printf 'knowledge-remember: committed; knowledge-sync not found, the timer will push it\n' >&2
-    return 0
+    printf 'knowledge-remember: knowledge-sync was not found.\n' >&2
+    rc=127
+  else
+    "$sync" "${args[@]}" >/dev/null 2>&1 || rc=$?
   fi
-  KNOWLEDGE_REPO="$repo" "$sync" >/dev/null 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
-    printf 'knowledge-remember: committed; knowledge-sync exited %d, the timer will retry\n' "$rc" >&2
+    {
+      printf 'knowledge-remember: local commit %s saved. Sync exited %d. Retry with:' "$commit" "$rc"
+      printf ' %q' knowledge-sync "${args[@]}"
+      printf '\n'
+    } >&2
   fi
 }
 
 cmd_fact() {
-  local slug="" machine="$host" source="" update=0 sync=1 w body path tmp msg reason
+  local slug="" machine="$host" source="" update=0 sync=1 writer_arg="" w body path tmp msg reason
   local project="" project_set=0 no_project=0
   [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember fact SLUG [--machine HOST] [--source TEXT] [--project NAME | --no-project] [--update] <BODY"
   slug="$1"
@@ -118,6 +136,11 @@ cmd_fact() {
         update=1
         shift
         ;;
+      --writer)
+        [ -n "${2-}" ] || die 2 "--writer needs a name"
+        writer_arg="$2"
+        shift 2
+        ;;
       --no-sync)
         sync=0
         shift
@@ -137,11 +160,12 @@ cmd_fact() {
     valid_project "$project" || die 2 "bad project name: $project"
   fi
   [[ "$machine" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || die 2 "bad machine name: $machine"
-  w="$(writer)"
+  w="$(writer "$writer_arg")"
   body="$(read_body)"
   path="knowledge/facts/$slug.md"
-  ready
   lock
+  ready
+  [[ ! -L $path ]] || die 1 "$path must not be a symlink"
   if [ -e "$path" ] && [ "$update" -eq 0 ]; then
     die 1 "$path exists: $(first_body_line "$path"). Check it, then rerun with --update"
   fi
@@ -162,12 +186,11 @@ cmd_fact() {
     printf -- '---\n%s\n' "$body"
   } >"$tmp"
   reason="$(fact_check "$tmp")" || die 1 "invalid fact: $reason"
-  reason="$(secret_scan "$tmp" "$path")" || die 1 "refused: $reason. The repo mirrors to GitHub"
+  reason="$(secret_scan "$tmp" "$path")" || die 1 "refused: $reason"
   msg="Fact: $(first_body_line "$tmp" | cut -c1-72)"
   commit_one "$path" "$msg" "$tmp"
   trap - EXIT
-  exec 9>&-
-  [ "$sync" -eq 0 ] || sync_now
+  maybe_sync "$sync"
 }
 
 commit_proposal() { # commit_proposal PATH MESSAGE TMPFILE [CASE...]: preserve unrelated staging
@@ -192,7 +215,7 @@ commit_proposal() { # commit_proposal PATH MESSAGE TMPFILE [CASE...]: preserve u
       die 2 "case $case_path must have Git mode 100644"
     fi
   done
-  if ! GIT_INDEX_FILE="$index" git commit -q -m "$msg"; then
+  if ! GIT_INDEX_FILE="$index" git -c user.useConfigOnly=true commit -q -m "$msg"; then
     rm -f "$index" "$path"
     die 1 "git commit failed for $path; cases and staging are unchanged"
   fi
@@ -202,7 +225,7 @@ commit_proposal() { # commit_proposal PATH MESSAGE TMPFILE [CASE...]: preserve u
 }
 
 cmd_propose() {
-  local slug="" target="" onboarding=false session="unrecorded" sync=1 id body path tmp h w reason
+  local slug="" target="" onboarding=false session="unrecorded" sync=1 writer_arg="" id body path tmp h w reason
   local cases=()
   [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember propose SLUG --target TARGET [--case PATH]... <SECTIONS"
   slug="$1"
@@ -228,6 +251,11 @@ cmd_propose() {
         session="$(one_line "$2")"
         shift 2
         ;;
+      --writer)
+        [ -n "${2-}" ] || die 2 "--writer needs a name"
+        writer_arg="$2"
+        shift 2
+        ;;
       --no-sync)
         sync=0
         shift
@@ -240,7 +268,7 @@ cmd_propose() {
   if [ "${#cases[@]}" -eq 0 ] && [ "$onboarding" = false ]; then
     die 2 "name at least one --case agents/cases/<slug>.md, or pass --onboarding"
   fi
-  w="$(writer)"
+  w="$(writer "$writer_arg")"
   body="$(read_body)"
   for h in Change Failure Cause Risk 'Case results'; do
     grep -qx "## $h" <<<"$body" || die 1 "the proposal needs a ## $h section"
@@ -250,8 +278,8 @@ cmd_propose() {
   fi
   id="$(date +%Y%m%d)-$host-$slug"
   path="knowledge/inbox/$id.md"
-  ready
   lock
+  ready
   for h in "${cases[@]}"; do
     [[ "$h" =~ ^agents/cases/[A-Za-z0-9][A-Za-z0-9._-]*\.md$ ]] || die 2 "case $h must be a file under agents/cases/"
     [ -f "$h" ] || die 1 "case $h does not exist; add it under agents/cases/ first"
@@ -259,9 +287,11 @@ cmd_propose() {
     if git cat-file -e "HEAD:$h" 2>/dev/null; then
       git diff --quiet HEAD -- "$h" || die 2 "case $h has changes; agents may only add cases"
     fi
-    reason="$(secret_scan "$h" "$h")" || die 1 "refused: $reason. The repo mirrors to GitHub"
+    reason="$(secret_scan "$h" "$h")" || die 1 "refused: $reason"
   done
-  [ ! -e "$path" ] || die 1 "$path already exists"
+  [[ ! -e $path && ! -L $path ]] || die 1 "$path already exists"
+  [[ ! -L knowledge/inbox ]] || die 1 'knowledge/inbox must be a local directory'
+  mkdir -p -- knowledge/inbox
   tmp="$(mktemp "knowledge/inbox/.knowledge-remember.XXXXXX")"
   trap 'rm -f "$tmp" "$tmp.diff" "$tmp.err"' EXIT
   {
@@ -295,10 +325,9 @@ cmd_propose() {
       die 2 "target $target has uncommitted changes; commit or remove them first"
     fi
   fi
-  reason="$(secret_scan "$tmp" "$path")" || die 1 "refused: $reason. The repo mirrors to GitHub"
+  reason="$(secret_scan "$tmp" "$path")" || die 1 "refused: $reason"
   commit_proposal "$path" "Proposal: $id" "$tmp" "${cases[@]}"
   rm -f "$tmp.diff" "$tmp.err"
   trap - EXIT
-  exec 9>&-
-  [ "$sync" -eq 0 ] || sync_now
+  maybe_sync "$sync"
 }

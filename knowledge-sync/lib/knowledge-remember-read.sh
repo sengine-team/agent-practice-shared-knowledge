@@ -22,7 +22,8 @@ fact_body() { # fact_body FILE -> the lines after the frontmatter
 search_index() { # search_index -> path of a current full-text index of the facts, or fail
   command -v sqlite3 >/dev/null 2>&1 || return 1
   local db head built f tmpdb
-  db="$(git rev-parse --git-dir)/knowledge-search.sqlite"
+  db="$(git rev-parse --git-dir)" || return 1
+  db="$db/knowledge-search.sqlite"
   head="$(git rev-parse HEAD 2>/dev/null)" || return 1
   if [ -s "$db" ]; then
     built="$(sqlite3 "$db" "select value from meta where key = 'commit'" 2>/dev/null || true)"
@@ -31,7 +32,7 @@ search_index() { # search_index -> path of a current full-text index of the fact
       return 0
     fi
   fi
-  tmpdb="$(mktemp "$db.XXXXXX")"
+  tmpdb="$(mktemp "$db.XXXXXX")" || return 1
   {
     printf 'begin;\n'
     printf "create virtual table facts using fts5(slug, body, first unindexed, tokenize='porter unicode61');\n"
@@ -49,7 +50,10 @@ search_index() { # search_index -> path of a current full-text index of the fact
     rm -f "$tmpdb"
     return 1
   }
-  mv -f "$tmpdb" "$db"
+  if ! mv -fT "$tmpdb" "$db"; then
+    rm -f "$tmpdb"
+    return 1
+  fi
   printf '%s\n' "$db"
 }
 
@@ -91,8 +95,8 @@ keyword_search() { # keyword_search TERM... -> "slug: first" lines, best first
 # Never sends project=: the service's boosted list is longer and reordered, and fusing it
 # would push untagged facts out of the top 20. cmd_search boosts after fusion instead.
 semantic_search() {
-  local url="${KNOWLEDGE_SEMANTIC_URL-http://100.91.221.97:8765}" min="${KNOWLEDGE_SEMANTIC_MIN:-0.45}"
-  [ -n "$url" ] || return 1
+  local url min="${KNOWLEDGE_SEMANTIC_MIN:-0.45}"
+  url="$(jq -r '.semantic.url' <<<"$settings")" || return 1
   command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 || return 1
   local limit="${KNOWLEDGE_SEMANTIC_TIMEOUT:-3}" outer
   # A positive number, whole or fractional; anything else (or 0) means the default.
@@ -101,7 +105,10 @@ semantic_search() {
   # curl -m bounds the transfer; timeout also bounds a curl that hangs elsewhere.
   timeout -k 1 "$outer" curl -fsS -m "$limit" --get --data-urlencode "q=$*" --data k=10 \
     "$url/search" 2>/dev/null |
-    jq -r --argjson min "$min" '.results[] | select(.score >= $min) | "\(.slug): \(.first)"' 2>/dev/null
+    jq -r --argjson min "$min" '
+      .results[] | select(.score >= $min and (.slug | test("^[a-z0-9][a-z0-9-]{0,79}$")))
+      | "\(.slug): \(.first)"
+    ' 2>/dev/null
 }
 
 # fuse LIST_A LIST_B -> the two ranked "slug: first" lists merged by reciprocal rank (k = 60):
@@ -111,7 +118,7 @@ fuse() {
     FNR == 1 { list++ }
     NF { slug = $1; rank[list, slug] = FNR; score[slug] += 1 / (60 + FNR); if (!(slug in line)) line[slug] = $0 }
     END { for (s in score) printf "%.8f\t%s\n", score[s], line[s] }
-  ' "$1" "$2" | sort -t "$(printf '\t')" -k1,1gr -k2,2 | head -n 40 | cut -f2-
+  ' "$1" "$2" | sort -t "$(printf '\t')" -k1,1gr -k2,2 | sed -n '1,40p' | cut -f2-
 }
 
 print_tagged() { # print_tagged "slug: first" -> the line, with " [project]" after the slug when tagged
@@ -159,7 +166,13 @@ cmd_search() {
   sem="$(mktemp)"
   trap 'rm -f "$kw" "$sem"' EXIT
   keyword_search "$@" >"$kw"
-  if [ "$keyword_only" -eq 0 ] && semantic_search "$@" >"$sem" && [ -s "$sem" ]; then
+  if [ "$keyword_only" -eq 0 ] && jq -e '.semantic.enabled' <<<"$settings" >/dev/null; then
+    if ! semantic_search "$@" >"$sem"; then
+      printf 'knowledge-remember: semantic search unavailable; using keyword results\n' >&2
+      : >"$sem"
+    fi
+  fi
+  if [ -s "$sem" ]; then
     out="$(fuse "$kw" "$sem")"
   else
     out="$(cat "$kw")"

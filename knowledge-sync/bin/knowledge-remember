@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Write shared agent knowledge: one fact, or one proposal for the owner, committed and pushed.
+# Read and write local agent knowledge. Sync is optional.
 #
-# Usage: knowledge-remember [--repo DIR] fact SLUG [--machine HOST] [--source TEXT] [--project NAME | --no-project]
+# Usage: knowledge-remember [--config FILE] [--repo DIR] fact SLUG [--writer NAME] [--machine HOST] [--source TEXT] [--project NAME | --no-project]
 #                 [--update] [--no-sync] <BODY
 #        knowledge-remember [--repo DIR] propose SLUG --target TARGET [--case PATH]... [--onboarding]
-#                 [--session TEXT] [--no-sync] <SECTIONS
+#                 [--writer NAME] [--session TEXT] [--no-sync] <SECTIONS
 #        knowledge-remember [--repo DIR] search [--keyword] [--project NAME | --all] TERM...
 #        knowledge-remember [--repo DIR] index [--project NAME]
 #        knowledge-remember [--repo DIR] show SLUG
@@ -21,7 +21,7 @@
 #          Named new cases under agents/cases/ are committed with the proposal.
 # search   lists facts matching any TERM, best match first, as "SLUG: first body line". It merges
 #          a local full-text index (in the git directory, rebuilt when the checkout moves) with
-#          the semantic service on basement when that answers within 3 s; --keyword skips the
+#          the configured semantic service when that answers within 3 s; --keyword skips the
 #          service. Without sqlite3 it lists the facts that contain every TERM. A fact with a
 #          project prints as "SLUG [project]: ...". The project defaults to the main checkout's
 #          directory name for the folder you run it from; --project NAME sets it, --all turns it
@@ -34,12 +34,12 @@
 #          the name is not a valid project name, and exits 0 either way; 2 only on bad use.
 #
 # fact commits its own file; propose also commits its named new cases under the sync lock.
-# Both run knowledge-sync to push, unless --no-sync. The timer pushes later if that sync fails.
+# Both request a push only in on-write mode, unless --no-sync. A failed push leaves the commit.
 # Exit codes: 0 done; 1 refused (invalid, exists, wrong path, checkout not ready); 2 bad use.
-# Environment: KNOWLEDGE_REPO (default ~/.agents/common); KNOWLEDGE_WRITER, else VAULT_WRITER,
+# Environment: see agent-knowledge doctor for settings. KNOWLEDGE_WRITER, else VAULT_WRITER,
 # names the writer, e.g. agent:claude; KNOWLEDGE_HOSTNAME overrides hostname;
 # KNOWLEDGE_LOCK_WAIT (seconds to wait for the sync lock, default 30);
-# KNOWLEDGE_SEMANTIC_URL (default http://100.91.221.97:8765; empty turns semantic search off),
+# KNOWLEDGE_SEMANTIC_URL (empty turns semantic search off),
 # KNOWLEDGE_SEMANTIC_MIN (lowest similarity kept, default 0.45), KNOWLEDGE_SEMANTIC_TIMEOUT (s, 3).
 set -euo pipefail
 
@@ -52,12 +52,12 @@ die() { # die CODE MESSAGE
   exit "$c"
 }
 
-repo="${KNOWLEDGE_REPO:-$HOME/.agents/common}"
-if [ "${1-}" = --repo ]; then
-  [ "$#" -ge 2 ] || die 2 "--repo needs a directory"
-  repo="$2"
+options=()
+while [[ ${1-} == --repo || ${1-} == --config ]]; do
+  [[ -n ${2-} && $2 != --* ]] || die 2 "$1 needs a value"
+  options+=("$1" "$2")
   shift 2
-fi
+done
 [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember fact|propose|search|index|show|project (knowledge-remember --help)"
 cmd="$1"
 shift
@@ -68,6 +68,8 @@ case "$cmd" in
     ;;
 esac
 caller_dir="$PWD"
+# The selected checkout owns its index and Git directory, including when called from a Git hook.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 
 valid_project() { [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$ ]]; }
 
@@ -123,6 +125,16 @@ fact_project() {
        NR > 1 && /^project:/ { v = $0; sub(/^project:/, "", v); print trim(v); exit }' "$1"
 }
 
+[[ -r "$here/../lib/config.sh" ]] || die 1 "cannot find config.sh"
+# shellcheck source=knowledge-sync/lib/config.sh
+. "$here/../lib/config.sh"
+settings="$(ak_config_resolve "${options[@]}")" || exit 2
+repo="$(realpath -m -- "$(jq -r '.facts_repo' <<<"$settings")")"
+top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" || top=
+if [[ $top != "$repo" || ! -d "$repo/knowledge/facts" || -L "$repo/knowledge" || -L "$repo/knowledge/facts" ]]; then
+  die 2 "$repo (selected by $(jq -r '.sources.facts_repo' <<<"$settings")) is missing or is not an initialized facts checkout. Check --repo or run agent-knowledge setup."
+fi
+
 case "$cmd" in
   fact | propose)
     # shellcheck source=knowledge-sync/lib/knowledge-remember-write.sh
@@ -132,6 +144,7 @@ case "$cmd" in
     # shellcheck source=knowledge-sync/lib/knowledge-remember-read.sh
     . "$here/../lib/knowledge-remember-read.sh"
     ;;
+  *) die 2 "unknown command: $cmd" ;;
 esac
 
 cd "$repo" 2>/dev/null || die 2 "cannot enter $repo"
@@ -142,5 +155,4 @@ case "$cmd" in
   search) cmd_search "$@" ;;
   index) cmd_index "$@" ;;
   show) cmd_show "$@" ;;
-  *) die 2 "unknown command: $cmd" ;;
 esac
