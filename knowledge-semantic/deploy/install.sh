@@ -66,23 +66,19 @@ unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 command -v uv >/dev/null || die "uv is required"
 command -v systemctl >/dev/null || die "systemctl is required"
 
-unit_word() {
-  local value="$1"
-  [[ "$value" != *[[:cntrl:]]* ]] || die "control characters are unsupported in service paths"
-  value="${value//\\/\\\\}"
-  value="${value//\"/\\\"}"
-  value="${value//%/%%}"
-  printf '"%s" ' "$value"
+unit_words() {
+  local value
+  for value in "$@"; do
+    [[ "$value" != *[[:cntrl:]]* ]] || die "control characters are unsupported in service paths"
+    value="${value//\\/\\\\}"
+    value="${value//\"/\\\"}"
+    printf '"%s" ' "${value//%/%%}"
+  done
 }
 
 # ':' disables systemd's environment expansion. Each argument is a quoted unit word.
-service_argv=("$venv/bin/knowledge-semantic" serve --repo "$repo" --host "$host"
-  --port "$port" --model "$model" --db "$db")
-args=
-for word in "${service_argv[@]}"; do
-  quoted=$(unit_word "$word") || exit 1
-  args+="$quoted"
-done
+args="$(unit_words "$venv/bin/knowledge-semantic" serve --repo "$repo" --host "$host" \
+  --port "$port" --model "$model" --db "$db")" || exit 1
 
 systemctl --user show-environment >/dev/null || die "cannot reach the systemd user manager"
 mkdir -p "$(dirname "$venv")" "$unit_dir"
