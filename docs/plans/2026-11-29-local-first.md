@@ -1,6 +1,6 @@
 ---
 kind: plan
-status: draft
+status: implemented
 last_verified: 2026-11-29
 ---
 # Local-first Agent Knowledge implementation plan
@@ -11,7 +11,7 @@ Ship an offline fact writer and search tool first. Let each user choose whether 
 
 ## Goal
 
-A fresh Linux user can unpack a release, initialize a private Git checkout, record a fact, and find it again without a network connection. The examples below specify the proposed interface. The current release and its installation steps are documented in the [install manual](../install.md).
+A fresh Linux user can unpack a release, initialize a private Git checkout, record a fact, and find it again without a network connection. Version 0.2.0 implements this interface. Follow the [install manual](../install.md) to use the build.
 
 ## Architecture
 
@@ -51,9 +51,9 @@ Keep one shared settings resolver and one setup/diagnostic command. Reuse the th
 
 Not needed: Git handles transport and credential selection. The current shell tooling already uses jq to parse JSON, and the MCP wrapper already delegates to the CLI. Reuse both.
 
-## What must change from the current release
+## Coupling in the previous release
 
-| Existing coupling | Source and proposed change |
+| Previous coupling | Affected source and design decision |
 |---|---|
 | Owner and paths | The [client installer](../../knowledge-sync/install.sh) resolves a shared home link, sets the owner's Git identity and SSH command, generates a host key, installs links and a five-minute timer, and edits agent hooks. Split local setup from these deployment choices. |
 | Git policy and server | [Review](../../knowledge-sync/bin/knowledge-review) forces an owner identity and chooses particular keys. The [receive hook](../../knowledge-server/hooks/pre-receive) checks one email. The [SSH wrapper](../../knowledge-server/git-shell-commands/knowledge-shell) restricts one named repo. Replace the shipped fleet keys, addresses, hostnames, account paths, and mirror assumptions with operator-owned settings and generic templates. |
@@ -75,7 +75,7 @@ Select the config file by `--config`, then `KNOWLEDGE_CONFIG`, then `$XDG_CONFIG
 
 Resolve relative fact paths under `$XDG_DATA_HOME`, defaulting to `~/.local/share`. Accept absolute paths and spaces. Reject unknown versions, keys, invalid types, and inconsistent settings. New checkouts start on `main`. Optional `branch` names the local and remote branch. Optional `host` defaults to the hostname. Preserve `KNOWLEDGE_HOSTNAME` and per-write `--machine`. For writer attribution, use `--writer`, then `KNOWLEDGE_WRITER`, then `VAULT_WRITER`. MCP writes already supply the writer explicitly.
 
-Run the proposed local installer from the unpacked release. Setup validates the destination and both effective Git identities. If Git lacks identity settings, offer to set a name and email in this checkout only. In noninteractive use, report the missing settings and exit. Create the initial commit and facts directory before writing the config atomically. Track an empty directory marker outside the fact filename pattern so a new clone can accept its first fact. A repeat run recognizes its own completed steps. A checkout that setup did not create requires explicit adoption. When a config already selects a valid checkout, setup can update only the requested settings, as in the hosted Git example.
+Run the local installer from the unpacked release. Setup validates the destination and both effective Git identities. If Git lacks identity settings, offer to set a name and email in this checkout only. In noninteractive use, report the missing settings and exit. Create the initial commit and facts directory before writing the config atomically. Track an empty directory marker outside the fact filename pattern so a new clone can accept its first fact. A repeat run recognizes its own completed steps. A checkout that setup did not create requires explicit adoption. When a config already selects a valid checkout, setup can update only the requested settings, as in the hosted Git example.
 
 ```sh
 ./install.sh --user
@@ -91,7 +91,7 @@ Keep `doctor` local by default. Show the config path, winning source of each set
 
 ## Optional Git hosting, search, and plugins
 
-**GitHub or another Git host.** Create an empty private repository on the chosen host. From the facts checkout, use the clone URL the host supplies and existing SSH or HTTPS credentials. These proposed commands choose manual sync and publish the first branch. Later syncs fetch and push that branch. A local-only user skips this step.
+**GitHub or another Git host.** Create an empty private repository on the chosen host. From the facts checkout, use the clone URL the host supplies and existing SSH or HTTPS credentials. These commands choose manual sync and publish the first branch. Later syncs fetch and push that branch. A local-only user skips this step.
 
 ```sh
 git remote add origin "$FACTS_REMOTE_URL"
@@ -119,7 +119,7 @@ To roll back, stop the new scheduled jobs first. Restore saved config and Git se
 
 ## Parallel implementation and merge order
 
-Land the resolver contract first. Fix the persisted keys as top-level `version`, `facts_repo`, `host`, `branch`, `sync`, and `semantic`. Nest `mode` and `remote` under `sync`, and `enabled` and `url` under `semantic`. The first integration test must parse the example config and assert the effective values and their sources. Then run three workers on separate branches or worktrees. Each worker owns the listed files and its tests. The integrator owns the root task runner, shared test registration, release packaging, and operator documentation. Merge producers before consumers. Test new behavior against disposable homes and Git remotes.
+Land the resolver contract first. Fix the persisted keys as top-level `version`, `facts_repo`, `host`, `branch`, `sync`, and `semantic`. Nest `mode`, `remote`, and `transport` under `sync`, and `enabled` and `url` under `semantic`. The first integration test must parse the example config and assert the effective values and their sources. Then run three workers on separate branches or worktrees. Each worker owns the listed files and its tests. The integrator owns the root task runner, shared test registration, release packaging, and operator documentation. Merge producers before consumers. Test new behavior against disposable homes and Git remotes.
 
 | Order | Worker and ownership | Dependency and deliverable |
 |---|---|---|
@@ -138,11 +138,18 @@ Keep a shared file with one owner at a time. Send a contract change through the 
 
 Prioritize a mistyped checkout, inherited commit identity, a nonempty remote with unrelated history, existing uncommitted work, and a plugin built under a different home. Each case has a check below.
 
+## Build verification
+
+The integrated build recorded and retrieved a fact offline after installation from the archive. Two disposable clones exchanged commits through a Git smart HTTP server. An adoption fixture kept its Git index, HEAD, tracked and untracked data, and legacy links intact through setup and rollback.
+
+A local semantic service returned a synonym that keyword search missed. Claude, Codex, and Grok accepted the plugin in fresh user homes, and the bundled MCP server returned the sample project fact. Authenticated agent conversations, delivery of hook output inside Grok, and a round trip to a live hosted account remain separate deployment checks.
+
 ## Acceptance checks
 
-- [ ] **Resolver and offline CLI.** In a clean home with network access disabled, run the local example twice through setup and record the fact once. Check one store, a single fact commit, the expected project-ranked hit, and no new keys, units, or hooks. Exercise paths with spaces, missing identities, conflicting flags and environment values, a bad version, and a missing checkout. Inspect the actual author, committer, and writer. With FTS5 available, build the index, update the fact, and confirm a search rebuilds the index and ranks the updated project match. Repeat a keyword lookup without SQLite.
-- [ ] **Hosted sync.** Use two disposable clones and an empty bare remote with a nondefault remote name. Publish, fetch on the second clone, update, and sync back. Test an unrelated branch, concurrent pushes, a rejected write, and an unavailable remote. Recover the original commits in every failure case. Before claiming live provider support, repeat the round trip with a user-authorized disposable hosted repo and its normal credentials.
-- [ ] **Adoption.** Compare the checkout path, HEAD, tracked fact and proposal bytes, staging, and untracked files before and after dry-run, apply, repeat, and rollback. Repeat with a legacy home link, old timers, and a checkout containing both facts and legacy tooling. Verify the previous CLI can still read the same store.
-- [ ] **Managed server.** Use synthetic keys and identities. Prove allowed fact writes, denied rule edits by an agent, exact approval/rejection pushes, and rejection of a wrong committer. Confirm no mirror push until a mirror is configured.
-- [ ] **Search and adapters.** With semantic search off, observe zero requests. With an unreachable configured endpoint, retrieve a known keyword hit. Install a plugin under a different home from the builder. Compare CLI and MCP results, writer, and project scope. Check a fresh session's project hook with the store present and absent.
-- [ ] **Release.** Run `just ci`. Unpack the release under a new home and follow the user examples there. Inspect distributed artifacts for real keys, fleet addresses, owner identities, private checkout URLs, and absolute build paths.
+- [x] **Resolver and offline CLI.** In a clean home with network access disabled, run the local example twice through setup and record the fact once. Check one store, a single fact commit, the expected project-ranked hit, and no new keys, units, or hooks. Exercise paths with spaces, missing identities, conflicting flags and environment values, a bad version, and a missing checkout. Inspect the actual author, committer, and writer. With FTS5 available, build the index, update the fact, and confirm a search rebuilds the index and ranks the updated project match. Repeat a keyword lookup without SQLite.
+- [x] **Hosted sync.** Use two disposable clones and an empty bare remote with a nondefault remote name. Publish, fetch on the second clone, update, and sync back. Test an unrelated branch, concurrent pushes, a rejected write, and an unavailable remote. Recover the original commits in every failure case.
+- [x] **Adoption.** Compare the checkout path, HEAD, tracked fact and proposal bytes, staging, and untracked files before and after dry-run, apply, repeat, and rollback. Repeat with a legacy home link, old timers, and a checkout containing both facts and legacy tooling. Verify the previous CLI can still read the same store.
+- [x] **Managed server.** Use synthetic keys and identities. Prove allowed fact writes, denied rule edits by an agent, exact approval/rejection pushes, and rejection of a wrong committer. Confirm no mirror push until a mirror is configured.
+- [x] **Search and adapters.** With semantic search off, observe zero requests. With an unreachable configured endpoint, retrieve a known keyword hit. Install a plugin under a different home from the builder. Compare CLI and MCP results, writer, and project scope. Check a fresh session's project hook with the store present and absent.
+- [x] **Release.** Run `just ci`. Unpack the release under a new home and follow the user examples there. Inspect distributed artifacts for real keys, fleet addresses, owner identities, private checkout URLs, and absolute build paths.
+- [ ] **Live provider and agent sessions.** Repeat the Git round trip with an authorized disposable hosted repository and its normal credentials. Confirm the project fact appears inside an authenticated fresh conversation for each supported hook.

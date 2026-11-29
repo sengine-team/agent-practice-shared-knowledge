@@ -1,9 +1,9 @@
 ---
 kind: architecture
-status: draft
+status: active
 last_verified: 2026-11-29
 ---
-# Proposed local-first architecture
+# Local-first architecture
 
 - [System context](context.svg) shows who uses Agent Knowledge and where hosted Git fits. Open the Agent Knowledge box to see its containers. [PlantUML source](context.puml)
 - [Containers and data flow](container.svg) shows which component owns the facts, resolves configuration, and contacts each optional service. The service reads a checkout on its own host. [PlantUML source](container.puml)

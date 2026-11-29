@@ -1,4 +1,4 @@
-' Shared aliases and labels for the proposed architecture
+' Shared aliases and labels for the local-first architecture
 ' person: human CLI user
 !$personLabel = "Operator"
 ' hosts: external agent hosts, MCP and hooks
