@@ -46,7 +46,8 @@ fresh() {
   rm -rf "$server" "$A"
   git init -q --bare -b main "$server"
   git -C "$server" config receive.autogc false
-  # The legacy managed hook uses a fixed owner email. Adapt only the disposable fixture.
+  git -C "$server" config knowledge.ownerEmail "$OWNER_EMAIL"
+  # Support the older hook while the local CLI and transport are on separate branches.
   sed "s/^OWNER_EMAIL=.*/OWNER_EMAIL='$OWNER_EMAIL'/" "$HOOK_SRC" >"$server/hooks/pre-receive"
   cp "$LIB_SRC"/*.sh "$server/hooks/"
   chmod +x "$server/hooks/pre-receive"
