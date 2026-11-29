@@ -70,13 +70,20 @@ In `manual` mode, facts commit locally until you run `knowledge-sync`. Select `o
 
 ### Adopt an existing checkout
 
+Start from the unpacked new release, before replacing any installed command. Set `FACTS_CHECKOUT` to the existing checkout and run the preview. The direct path lets you try the new version while the prior launchers are still active.
+
 ```sh
-agent-knowledge setup --adopt --dry-run --repo "$FACTS_CHECKOUT"
-agent-knowledge setup --adopt --repo "$FACTS_CHECKOUT"
-agent-knowledge doctor
+./knowledge-sync/bin/agent-knowledge setup --adopt --dry-run --repo "$FACTS_CHECKOUT"
 ```
 
-Inspect the proposed settings before applying them. Check the repo path, remote, branch, older hooks, and timers. Adoption points the new config at the selected checkout. Compare HEAD, Git status, and a known fact before switching commands or scheduled jobs on another machine.
+Check the repo path, remote, branch, older hooks, and timer targets. Record HEAD, Git status, and a known fact. Applying these settings writes the user config. The local-only default suits a single machine. For existing managed sync, preview and apply with the same explicit `--sync`, `--remote`, `--branch`, and `--transport managed` choices.
+
+```sh
+./knowledge-sync/bin/agent-knowledge setup --adopt --repo "$FACTS_CHECKOUT"
+./knowledge-sync/bin/agent-knowledge doctor
+```
+
+Before cutover, save the previous launchers, receipt, and config. Record which jobs are enabled and running. Move aside only the command links and receipt the new installer would replace, then run `./install.sh --user`. Verify the installed commands against the original checkout and test each retained integration before switching the next machine.
 
 ## Verification
 
