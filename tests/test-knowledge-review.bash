@@ -324,7 +324,7 @@ approve_refuses_extra_local_commit() {
   cp "$REVIEW" "$bin/knowledge-review"
   cp "$LIB_SRC/proposal.sh" "$bin/proposal.sh"
   mkdir -p "$scratch/lib"
-  cp "$ROOT"/knowledge-sync/lib/config.{sh,jq} "$scratch/lib/"
+  cp "$ROOT"/knowledge-sync/lib/{config.sh,config.jq,git-checkout.sh,review-git.sh} "$scratch/lib/"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$bin/knowledge-sync"
   chmod +x "$bin/knowledge-review" "$bin/knowledge-sync"
   printf -- '---\nkind: fact\nmachine: m1\nchecked: 2026-10-29\n---\nlocal\n' >"$A/knowledge/facts/local.md"
@@ -346,8 +346,24 @@ reset_after_failed_push_keeps_untracked_files() {
   KNOWLEDGE_ROLE=agent run approve 20261029-m1-good
   check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
   check "${FUNCNAME[0]} untracked kept" grep -qx mine "$A/scratch-notes.txt"
-  check "${FUNCNAME[0]} uses reset --keep" grep -q 'reset -q --keep' "$REVIEW"
-  check "${FUNCNAME[0]} no reset --hard" bash -c "! grep -qE 'reset( -q)? --hard' '$REVIEW'"
+  check "${FUNCNAME[0]} restores the proposal" test -f "$A/knowledge/inbox/20261029-m1-good.md"
+  check "${FUNCNAME[0]} restores the target" grep -qxF 'old line' "$A/agents/AGENTS.md"
+}
+
+failed_push_preserves_new_head() {
+  local before
+  before="$(git -C "$server" rev-parse main)"
+  cat >"$A/.git/hooks/pre-push" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+git commit -q --allow-empty -m 'commit during review push'
+exit 1
+HOOK
+  chmod +x "$A/.git/hooks/pre-push"
+  run approve 20261029-m1-good
+  check "concurrent commit prevents review rollback" test "$code" -eq 1
+  check "concurrent commit stays at HEAD" test "$(git -C "$A" log -1 --format=%s)" = 'commit during review push'
+  check "review push left the server unchanged" test "$(git -C "$server" rev-parse main)" = "$before"
 }
 
 # target_case NAME TARGET: a proposal for TARGET whose diff edits TARGET; approve must refuse it.
@@ -545,7 +561,7 @@ review_refuses_push_to_stale_destination() {
 }
 
 for fn in review_uses_configured_remote_and_branch review_refuses_push_to_stale_destination approve_syncs_under_its_own_lock approve_refuses_while_locked approve_refuses_extra_local_commit \
-  reset_after_failed_push_keeps_untracked_files approve_allows_decision_target \
+  reset_after_failed_push_keeps_untracked_files failed_push_preserves_new_head approve_allows_decision_target \
   approve_skill_without_decision_refused approve_skill_decision_with_block_marker_refused \
   approve_skill_existing_decision_refused approver_role_pushes_approvals approver_refuses_tampered_commits \
   review_rejects_unauthorized_committer approve_allows_project_index approve_reinstalls_instructions; do

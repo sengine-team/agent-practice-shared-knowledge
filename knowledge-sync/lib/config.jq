@@ -31,15 +31,15 @@ def setting($flag; $envName; $file; $default):
   else {value:$default,source:"default"} end;
 def absolute($base): if startswith("/") then . else $base + "/" + . end;
 
-(if $exists then
-   $settings | expect(length == 1; "expected one JSON object") | .[0] | settings
- else {version:1,sync:{},semantic:{}} end) as $c
-| setting("repo"; "KNOWLEDGE_REPO"; $c.facts_repo; "agent-knowledge/facts") as $repo
+(if $exists then $settings | expect(length == 1; "expected one JSON object") | .[0] else null end) as $document
+| (if $exists then $document | settings else {version:1,sync:{},semantic:{}} end) as $c
+| "agent-knowledge/facts" as $defaultRepo
+| setting("repo"; "KNOWLEDGE_REPO"; $c.facts_repo; $defaultRepo) as $repo
 | setting(""; "KNOWLEDGE_HOSTNAME"; $c.host; $hostDefault) as $host
 | setting("branch"; ""; $c.branch; "main") as $branch
 | setting("sync"; ""; $c.sync.mode; "off") as $mode
 | setting("remote"; ""; $c.sync.remote; "origin") as $remote
-| setting(""; ""; $c.sync.transport; "hosted") as $transport
+| setting("transport"; ""; $c.sync.transport; "hosted") as $transport
 | (if env | has("KNOWLEDGE_SEMANTIC_URL") then
      {value:env.KNOWLEDGE_SEMANTIC_URL,source:"KNOWLEDGE_SEMANTIC_URL"}
    else setting(""; ""; $c.semantic.url; "") end) as $url
@@ -51,6 +51,7 @@ def absolute($base): if startswith("/") then . else $base + "/" + . end;
 | expect(($branch.value | git_branch); "invalid branch")
 | expect(($mode.value | mode); "invalid sync mode")
 | expect(($remote.value | remote_name); "invalid sync remote")
+| expect(($transport.value | IN("hosted","managed")); "--transport must be hosted or managed")
 | expect($url.value == "" or ($url.value | endpoint); "invalid semantic URL")
 | expect(($dataRoot | startswith("/")); "XDG_DATA_HOME must be absolute")
 | {version:1,config_path:$path,config_exists:$exists,
@@ -60,3 +61,8 @@ def absolute($base): if startswith("/") then . else $base + "/" + . end;
    sources:{facts_repo:$repo.source,host:$host.source,branch:$branch.source,
             "sync.mode":$mode.source,"sync.remote":$remote.source,"sync.transport":$transport.source,
             "semantic.enabled":$enabled.source,"semantic.url":$url.source}}
+
+| if $target != "" then
+    . + {config_target:$target, document:$document,
+         stored_facts_repo:(if $exists then ($c.facts_repo // $defaultRepo | absolute($dataRoot)) else null end)}
+  else . end

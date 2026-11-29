@@ -35,33 +35,23 @@ case "${1-}" in
 esac
 
 options=()
-adopt=false dry_run=false
-repo_flag='' sync_flag='' remote_flag='' branch_flag='' transport_flag=''
+adopt=false dry_run=false setup_option=false
 while (($#)); do
   case "$1" in
     --config | --repo | --sync | --remote | --branch | --transport)
       [[ -n ${2-} && $2 != --* ]] || die "$1 needs a value"
-      case "$1" in
-        --repo) repo_flag="$2" ;;
-        --sync) sync_flag="$2" ;;
-        --remote) remote_flag="$2" ;;
-        --branch) branch_flag="$2" ;;
-        --transport)
-          [[ $2 == hosted || $2 == managed ]] || die '--transport must be hosted or managed'
-          transport_flag="$2"
-          shift 2
-          continue
-          ;;
-      esac
+      case "$1" in --config | --repo) ;; *) setup_option=true ;; esac
       options+=("$1" "$2")
       shift 2
       ;;
     --adopt)
       adopt=true
+      setup_option=true
       shift
       ;;
     --dry-run)
       dry_run=true
+      setup_option=true
       shift
       ;;
     -h | --help)
@@ -71,227 +61,29 @@ while (($#)); do
     *) die "unknown option: $1" ;;
   esac
 done
-if [[ $action == doctor && ($adopt == true || $dry_run == true ||
-  -n "$sync_flag$remote_flag$branch_flag$transport_flag") ]]; then
-  die 'doctor accepts --config and --repo'
-fi
+[[ $action != doctor || $setup_option == false ]] || die 'doctor accepts --config and --repo'
 [[ $dry_run == false || $adopt == true ]] || die '--dry-run requires --adopt'
 
-# Operations apply to the selected checkout, even when called from a Git hook.
-unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 here="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
-release="$(cd -- "$here/../.." && pwd -P)"
 # shellcheck source=knowledge-sync/lib/config.sh
 . "$here/../lib/config.sh"
-
-if [[ $adopt == true ]]; then
-  # shellcheck source=knowledge-sync/lib/adopt.sh
-  . "$here/../lib/adopt.sh"
-fi
-if [[ $action == setup ]]; then
-  options+=(--allow-missing)
-fi
-settings="$(ak_config_resolve "${options[@]}")" || exit 2
-config="$(jq -r '.config_path' <<<"$settings")"
-has_config="$(jq -r '.config_exists' <<<"$settings")"
-if [[ $adopt == true ]]; then
-  adopt_select_repo
-fi
-repo="$(realpath -m -- "$(jq -r '.facts_repo' <<<"$settings")")"
-branch="$(jq -r '.branch' <<<"$settings")"
-branch_source="$(jq -r '.sources.branch' <<<"$settings")"
-repo_source="$(jq -r '.sources.facts_repo' <<<"$settings")"
-case "$repo_source" in
-  --repo) [[ ${legacy_selected:-false} == false ]] || repo_source='legacy shared link' ;;
-esac
-
-is_checkout() {
-  local top
-  top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" && [[ $top == "$repo" ]]
-}
-
-has_facts() {
-  [[ -d "$repo/knowledge/facts" && ! -L "$repo/knowledge" && ! -L "$repo/knowledge/facts" ]] &&
-    git -C "$repo" rev-parse --verify -q HEAD >/dev/null
-}
-
-missing_store() {
-  die "$repo (selected by $repo_source) is missing or is not the root of an initialized facts checkout. Check --repo or run setup."
-}
-
-ident_ready() {
-  git -C "$repo" -c user.useConfigOnly=true var "GIT_${1}_IDENT" >/dev/null 2>&1
-}
-
-report_settings() {
-  jq -r --arg repo "$repo" --arg source "$repo_source" '
-    "Config: \(.config_path)" + (if .config_exists then "" else " (missing)" end),
-    "Checkout: \($repo) (\($source))",
-    "Host: \(.host) (\(.sources.host))",
-    "Branch: \(.branch) (\(.sources.branch))",
-    "Sync: \(.sync.mode) (\(.sources["sync.mode"]))",
-    "Remote name: \(.sync.remote) (\(.sources["sync.remote"]))",
-    "Transport: \(.sync.transport) (\(.sources["sync.transport"]))",
-    "Semantic search: \(if .semantic.enabled then "enabled" else "disabled" end) (\(.sources["semantic.enabled"]))",
-    "Semantic endpoint: \(if .semantic.url == "" then "unset" else "configured" end) (\(.sources["semantic.url"]))"
-  ' <<<"$settings"
-}
+# shellcheck source=knowledge-sync/lib/git-checkout.sh
+. "$here/../lib/git-checkout.sh"
+# shellcheck source=knowledge-sync/lib/local-store.sh
+. "$here/../lib/local-store.sh"
+# shellcheck source=knowledge-sync/lib/local-diagnostics.sh
+. "$here/../lib/local-diagnostics.sh"
+ak_git_clear_checkout_env
 
 if [[ $action == doctor ]]; then
-  report_settings
-  if ! is_checkout || ! has_facts; then missing_store; fi
-  current="$(git -C "$repo" symbolic-ref -q --short HEAD)" || current='detached HEAD'
-  printf 'Git branch: %s\n' "$current"
-  status=0
-  for role in AUTHOR COMMITTER; do
-    if ident_ready "$role"; then
-      printf 'Git %s: ready\n' "${role,,}"
-    else
-      printf 'Git %s: missing identity (configure user.name and user.email for this checkout)\n' "${role,,}"
-      status=2
-    fi
-  done
-  if [[ $current != "$branch" ]]; then
-    printf 'Check out %s or correct the configured branch before writing.\n' "$branch" >&2
-    status=2
-  fi
-  exit "$status"
-fi
-
-case "$repo/" in "$release/"*) die 'the facts checkout must be outside the release directory' ;; esac
-case "$release/" in "$repo/"*) die 'the release directory must be outside the facts checkout' ;; esac
-config_target="$(realpath -m -- "$config")"
-case "$config_target/" in
-  "$repo/"* | "$release/"*) die 'the config must be outside both the facts checkout and the release directory' ;;
-esac
-
-existing='{}'
-configured_repo=
-if [[ $has_config == true ]]; then
-  existing="$(cat -- "$config")"
-  # Resolve the file without a transient facts path override.
-  stored="$(
-    unset KNOWLEDGE_REPO
-    ak_config_resolve --config "$config"
-  )" || exit 2
-  configured_repo="$(realpath -m -- "$(jq -r '.facts_repo' <<<"$stored")")"
-  if [[ $repo != "$configured_repo" && -z $repo_flag ]]; then
-    die 'KNOWLEDGE_REPO selects a different checkout from the config. Use --repo to confirm the change.'
-  fi
-fi
-
-init_checkout() {
-  # An owned, pending checkout can resume after errors before its first commit.
-  local ancestor="${repo%/*}" stage
-  while [[ -n $ancestor && ! -d $ancestor ]]; do ancestor="${ancestor%/*}"; done
-  ancestor="${ancestor:-/}"
-  if git -C "$ancestor" rev-parse --git-dir >/dev/null 2>&1; then
-    die "the destination is inside an existing Git checkout: $repo"
-  fi
-  if [[ -e $repo ]]; then
-    [[ -d $repo && -z "$(ls -A -- "$repo")" ]] || die "the destination is not an empty directory: $repo"
-  fi
-  mkdir -p -- "${repo%/*}/"
-  stage="$(mktemp -d "${repo%/*}/.agent-knowledge-store.XXXXXX")"
-  trap 'rm -rf -- "$stage"' EXIT
-  git -C "$stage" init -q --template= -b "$branch"
-  touch -- "$stage/.git/agent-knowledge-setup"
-  mv -T -- "$stage" "$repo" || die "cannot initialize checkout at $repo"
-  trap - EXIT
-}
-
-ensure_identity() {
-  local name email
-  if ident_ready AUTHOR && ident_ready COMMITTER; then return 0; fi
-  if [[ $adopt == false && -t 0 ]]; then
-    printf 'Configure user.name and user.email in %s only.\n' "$repo" >&2
-    read -r -p 'Git name (empty to cancel): ' name || return 1
-    [[ -n $name ]] || return 1
-    read -r -p 'Git email (empty to cancel): ' email || return 1
-    [[ $email =~ ^[^[:space:]\<\>@]+@[^[:space:]\<\>@]+$ ]] || die 'enter a valid email address'
-    git -C "$repo" config --local user.name "$name"
-    git -C "$repo" config --local user.email "$email"
-    if ident_ready AUTHOR && ident_ready COMMITTER; then return 0; fi
-  fi
-  die "Git author or committer identity is missing for $repo. Configure user.name and user.email in that checkout, then rerun setup."
-}
-
-write_config() (
-  local output="$1" dir="${config_target%/*}/" tmp
-  if [[ $has_config == true ]] && jq -en --argjson old "$existing" --argjson new "$output" '$old == $new' >/dev/null; then
-    return 0
-  fi
-  umask 077
-  mkdir -p -- "$dir"
-  # Serialize updates without leaving a lock file beside the config.
-  exec {config_lock}<"$dir"
-  flock -x "$config_lock"
-  [[ "$(realpath -m -- "$config")" == "$config_target" ]] || die 'the config path changed while setting up. Retry.'
-  tmp="$(mktemp "$dir/.agent-knowledge-config.XXXXXX")"
-  trap 'rm -f -- "$tmp"' EXIT
-  printf '%s\n' "$output" >"$tmp"
-  if [[ $has_config == true ]]; then
-    [[ -f $config_target && "$(<"$config_target")" == "$existing" ]] || die 'the config changed while setting up. Retry.'
-    mv -fT -- "$tmp" "$config_target"
-  else
-    ln -T -- "$tmp" "$config_target" || die 'the config appeared while setting up. Retry.'
-  fi
-)
-
-# New stores are private even where the inherited umask is permissive.
-umask 077
-if [[ $adopt == true ]]; then
-  if ! is_checkout || ! has_facts; then missing_store; fi
-  adopt_select_git_settings
-elif is_checkout; then
-  if [[ ! -f "$repo/.git/agent-knowledge-setup" && $repo != "$configured_repo" ]]; then
-    die "a Git checkout already exists at $repo. Use setup --adopt --dry-run to inspect it."
-  fi
+  settings="$(ak_config_resolve "${options[@]}")" || exit 2
+  local_doctor "$settings"
 else
-  if [[ $repo == "$configured_repo" && -z $repo_flag ]]; then missing_store; fi
-  init_checkout
-fi
-
-current="$(git -C "$repo" symbolic-ref -q --short HEAD)" || die "$repo has a detached HEAD"
-[[ $current == "$branch" ]] || die "$repo is on $current. Select its branch with --branch or check out $branch."
-if [[ $dry_run == true ]]; then
-  adopt_report
-  exit 0
-fi
-ensure_identity || die 'setup cancelled'
-
-if [[ $adopt == false && ! -e "$repo/.git/agent-knowledge-setup" ]]; then
-  has_facts || missing_store
-elif [[ $adopt == false ]]; then
-  exec {store_lock}>>"$repo/.git/knowledge.lock"
-  flock -x "$store_lock"
-  if ! git -C "$repo" rev-parse --verify -q HEAD >/dev/null; then
-    [[ -z "$(git -C "$repo" status --porcelain --untracked-files=all -- . ':(exclude)knowledge/facts/.gitkeep')" ]] ||
-      die 'the pending checkout has unrelated files or staging. Move them aside before retrying.'
-    marker="$repo/knowledge/facts/.gitkeep"
-    [[ ! -L "$repo/knowledge" && ! -L "$repo/knowledge/facts" && ! -L $marker ]] ||
-      die 'the pending checkout contains a symlink in the facts path'
-    [[ ! -e $marker || (-f $marker && ! -s $marker) ]] || die 'the pending checkout has a modified facts marker'
-    mkdir -p -- "${marker%/*}"
-    touch -- "$marker"
-    git -C "$repo" add -- "${marker#"$repo/"}"
-    git -C "$repo" -c user.useConfigOnly=true commit -q -m 'Initialize facts checkout' --only -- "${marker#"$repo/"}"
+  if [[ $adopt == true ]]; then
+    # shellcheck source=knowledge-sync/lib/adopt.sh
+    . "$here/../lib/adopt.sh"
   fi
-  has_facts || missing_store
+  release="$(cd -- "$here/../.." && pwd -P)"
+  settings="$(ak_config_resolve --allow-missing --snapshot "${options[@]}")" || exit 2
+  local_setup "$settings" "$release" "$adopt" "$dry_run"
 fi
-
-if [[ $has_config == false ]]; then
-  existing='{"version":1,"sync":{"mode":"off"},"semantic":{"enabled":false}}'
-fi
-output="$(jq --arg repo "$repo" --arg stored "$configured_repo" --arg branch "$branch" \
-  --arg setBranch "$branch_flag" --arg sync "$sync_flag" --arg remote "$remote_flag" \
-  --arg transport "$transport_flag" --arg host "${legacy_host:-}" --argjson adopt "$adopt" '
-    (if $stored != $repo or $adopt then .facts_repo = $repo else . end)
-    | if $setBranch != "" or ($adopt and .branch == null) then .branch = $branch else . end
-    | if $host != "" then .host = $host else . end
-    | if $sync != "" then .sync.mode = $sync else . end
-    | if $remote != "" then .sync.remote = $remote else . end
-    | if $transport != "" then .sync.transport = $transport else . end
-  ' <<<"$existing")"
-write_config "$output"
-printf 'Facts checkout: %s\nConfig: %s\n' "$repo" "$config"

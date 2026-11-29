@@ -61,6 +61,28 @@ check 'setup repeats successfully' test "$code" -eq 0
 check 'repeat keeps the existing config file' test "$before" = "$(stat -c '%i %Y' "$config")"
 check 'repeat keeps the initial commit' test "$(git -C "$repo" rev-list --count HEAD)" -eq 1
 
+# Move the settings after the resolver reads them but before setup can publish.
+cp -- "$config" "$scratch/config-before"
+REAL_JQ="$(command -v jq)"
+export REAL_JQ
+export TEST_RACING_CONFIG="$config" TEST_RACING_MARKER="$scratch/raced"
+cat >"$scratch/guard/jq" <<'JQ'
+#!/usr/bin/env bash
+set -euo pipefail
+"$REAL_JQ" "$@"
+if [[ $* == *'--slurpfile settings'* && ! -e $TEST_RACING_MARKER ]]; then
+  touch -- "$TEST_RACING_MARKER"
+  "$REAL_JQ" '.sync.mode = "on-write"' "$TEST_RACING_CONFIG" >"$TEST_RACING_CONFIG.next"
+  mv -- "$TEST_RACING_CONFIG.next" "$TEST_RACING_CONFIG"
+fi
+JQ
+chmod +x "$scratch/guard/jq"
+run "$cli" setup --sync manual
+rm -- "$scratch/guard/jq"
+check 'setup detects settings changed after resolution' test "$code" -eq 2
+check 'setup preserves the concurrent settings update' jq -e '.sync.mode == "on-write"' "$config"
+mv -- "$scratch/config-before" "$config"
+
 run env KNOWLEDGE_HOSTNAME=example-host KNOWLEDGE_WRITER=agent:env "$remember" fact guide-location \
   --writer agent:demo --machine explicit-host --project example <<<"The sample guide is in docs."
 check 'fact commits offline' test "$code" -eq 0

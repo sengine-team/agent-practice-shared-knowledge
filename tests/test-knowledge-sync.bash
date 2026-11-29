@@ -141,6 +141,27 @@ rebase_conflict_moves_commits_to_conflict_branch() {
   check "${FUNCNAME[0]} alert recorded" alerted
   check "${FUNCNAME[0]} B clean" test -z "$(git -C "$B" status --porcelain)"
 }
+
+managed_recovery_keeps_head_changed_during_backup() {
+  printf 'local rule\n' >"$B/agents/AGENTS.md"
+  commit "$B" "local rules"
+  local original
+  original="$(git -C "$B" rev-parse HEAD)"
+  cat >"$B/.git/hooks/pre-push" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+while read -r _ _ remote_ref _; do
+  if [[ $remote_ref == refs/heads/conflict/* ]]; then
+    git commit -q --allow-empty -m 'commit during recovery backup'
+  fi
+done
+HOOK
+  chmod +x "$B/.git/hooks/pre-push"
+  sync "$B"
+  check "managed recovery reports changed checkout" test "$code" -eq 2
+  check "managed recovery keeps the current HEAD" test "$(git -C "$B" log -1 --format=%s)" = 'commit during recovery backup'
+  check "managed recovery saves only the original head" test "$(git -C "$server" rev-parse "$(conflict_ref)")" = "$original"
+}
 hook_reject_keeps_allowed_commits() {
   fact 2 x >"$B/knowledge/facts/f1.md"; commit "$B" "fact one"
   echo more >>"$B/agents/AGENTS.md"; commit "$B" "rules edit"
@@ -389,7 +410,7 @@ held_lock_exits_0_untouched() {
   server_before="$(server_main)"
   exec {lock_fd}>>"$B/.git/knowledge.lock"
   flock -n "$lock_fd"
-  sync "$B"
+  KNOWLEDGE_SYNC_LOCKED=1 sync "$B"
   exec {lock_fd}>&-
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
   check "${FUNCNAME[0]} says why" grep -q 'is running' "$scratch/sync.out"
@@ -607,7 +628,7 @@ if [ "$failures" -eq 0 ]; then
 fi
 
 for fn in push_local_fact pull_remote_fact non_ff_retries_after_rebase \
-  rebase_conflict_moves_commits_to_conflict_branch hook_reject_keeps_allowed_commits \
+  rebase_conflict_moves_commits_to_conflict_branch managed_recovery_keeps_head_changed_during_backup hook_reject_keeps_allowed_commits \
   invalid_fact_does_not_block_good_fact untracked_files_exit_2_untouched two_recoveries_two_branches \
   long_offline_rebase offline_exit_2_nothing_lost offline_after_fetch_push_fails_exit_2 \
   dirty_tree_exit_2 runs_installer_when_rules_change no_installer_when_only_facts_change \
