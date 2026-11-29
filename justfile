@@ -30,10 +30,12 @@ lint-bash:
     set -euo pipefail
     # New test files: shfmt applies to them, so they stay out of moved_bash.
     new_tests=(tests/test-knowledge-plugin.bash tests/test-knowledge-docs.bash
-      tests/test-knowledge-semantic-install.bash tests/test-knowledge-project-names.bash tests/test-knowledge-config.bash)
+      tests/test-knowledge-semantic-install.bash tests/test-knowledge-project-names.bash
+      tests/test-knowledge-config.bash tests/test-knowledge-local.bash tests/test-knowledge-adopt.bash)
     # Bash files written in this repo: ShellCheck and shfmt -i 2 -ci. Add each new file here.
     new_bash=(plugin/hooks/session-start plugin/mcp/knowledge-mcp knowledge-mcp/bin/knowledge-mcp
-      scripts/build-plugin scripts/package-release tests/release-smoke.bash knowledge-sync/lib/config.sh "${new_tests[@]}")
+      scripts/build-plugin scripts/package-release tests/release-smoke.bash install.sh
+      knowledge-sync/bin/agent-knowledge knowledge-sync/lib/config.sh "${new_tests[@]}")
     remember_libs=(knowledge-sync/lib/knowledge-remember-*.sh)
     # Bash files moved from machine-configuration-common: ShellCheck only, never reformatted, so
     # their history stays readable. Every tests/test-knowledge-*.bash not in new_tests is one.
@@ -47,9 +49,9 @@ lint-bash:
     done
     shellcheck -x "${moved_bash[@]}" "${new_bash[@]}"
     # These libraries share the CLI's context. Lint them through their source directives.
-    shellcheck -ax knowledge-sync/bin/knowledge-remember
+    shellcheck -ax knowledge-sync/bin/knowledge-remember knowledge-sync/bin/agent-knowledge
     if command -v shfmt >/dev/null; then shfmt=(shfmt); else shfmt=(uvx --from shfmt-py shfmt); fi
-    out="$("${shfmt[@]}" -l -i 2 -ci "${new_bash[@]}" "${remember_libs[@]}")"
+    out="$("${shfmt[@]}" -l -i 2 -ci "${new_bash[@]}" "${remember_libs[@]}" knowledge-sync/lib/adopt.sh)"
     if [ -n "$out" ]; then printf 'shfmt would reformat:\n%s\n' "$out"; exit 1; fi
 
 # Lint, type check and test knowledge-semantic

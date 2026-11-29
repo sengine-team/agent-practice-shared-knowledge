@@ -8,7 +8,7 @@ export HOME="$scratch/home"
 export XDG_DATA_HOME="$scratch/local data" XDG_CONFIG_HOME="$scratch/settings"
 unset KNOWLEDGE_CONFIG KNOWLEDGE_REPO KNOWLEDGE_HOSTNAME KNOWLEDGE_SEMANTIC_URL
 mkdir -p "$HOME" "$XDG_CONFIG_HOME/agent-knowledge"
-# shellcheck source=../knowledge-sync/lib/config.sh
+# shellcheck source=knowledge-sync/lib/config.sh
 source "$root/knowledge-sync/lib/config.sh"
 
 check() {
