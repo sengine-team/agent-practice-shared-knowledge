@@ -24,7 +24,7 @@ paths=(
   VERSION install.sh docs/install.md docs/grok-support.md knowledge-sync
   knowledge-server/README.md knowledge-server/install-server.sh knowledge-server/server.conf
   knowledge-server/git-shell-commands knowledge-server/hooks knowledge-server/lib
-  knowledge-server/sshd knowledge-server/keys/README.md
+  knowledge-server/setup knowledge-server/sshd knowledge-server/keys/README.md
   knowledge-mcp/bin knowledge-mcp/run.py knowledge-mcp/knowledge_mcp
   knowledge-semantic/deploy knowledge-semantic/knowledge_semantic
   knowledge-semantic/pyproject.toml knowledge-semantic/uv.lock knowledge-semantic/README.md

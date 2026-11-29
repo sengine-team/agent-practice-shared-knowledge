@@ -49,5 +49,11 @@ knowledge-sync --repo "$scratch/peer"
 knowledge-sync
 knowledge-remember show peer-copy | grep -Fx 'The peer has the guide.'
 [[ $(git -C "$repo" rev-parse HEAD) == "$(git -C "$scratch/peer" rev-parse HEAD)" ]]
+mkdir "$scratch/enrollment"
+printf '%s\n' 'ssh-ed25519 AAAAfixture' >"$scratch/enrollment/owner.pub"
+printf '%s\n' 'owner_email=test@example.invalid' >"$scratch/server.conf"
+"$release/knowledge-server/install-server.sh" --no-account --root "$scratch/server" \
+  --keys "$scratch/enrollment" --config "$scratch/server.conf"
+[[ -x "$scratch/server/var/lib/knowledge-git/knowledge.git/hooks/pre-receive" ]]
 SMOKE
-echo 'Release archive passed offline setup, fact search, and two-clone Git sync.'
+echo 'Release archive passed offline setup, fact search, two-clone Git sync, and managed server staging.'
