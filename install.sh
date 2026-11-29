@@ -44,12 +44,16 @@ commit=unknown
 if [[ -e "$release/.git" ]]; then
   commit="$(git -C "$release" rev-parse HEAD)" || die "cannot read the release commit"
 fi
+receipt_field_matches() {
+  local path="$receipt/$1" expected="$2"
+  [[ -f $path && "$(<"$path")" == "$expected" ]]
+}
 if [[ -e $receipt || -L $receipt ]]; then
-  [[ -d $receipt && ! -L $receipt &&
-    -f "$receipt/source" && "$(<"$receipt/source")" == "$release" &&
-    -f "$receipt/version" && "$(<"$receipt/version")" == "$version" &&
-    -f "$receipt/commit" && "$(<"$receipt/commit")" == "$commit" ]] ||
-    die "$receipt already exists. Save and move the previous receipt before cutover."
+  mismatch="$receipt already exists. Save and move the previous receipt before cutover."
+  [[ -d $receipt && ! -L $receipt ]] || die "$mismatch"
+  receipt_field_matches source "$release" || die "$mismatch"
+  receipt_field_matches version "$version" || die "$mismatch"
+  receipt_field_matches commit "$commit" || die "$mismatch"
 fi
 umask 077
 mkdir -p -- "$bin" "${receipt%/*}"

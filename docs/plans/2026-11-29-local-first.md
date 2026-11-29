@@ -142,7 +142,7 @@ Prioritize a mistyped checkout, inherited commit identity, a nonempty remote wit
 
 The integrated build recorded and retrieved a fact offline after installation from the archive. Two disposable clones exchanged commits through a Git smart HTTP server. An adoption fixture kept its Git index, HEAD, tracked and untracked data, and legacy links intact through setup and rollback.
 
-A local semantic service returned a synonym that keyword search missed. Claude, Codex, and Grok accepted the plugin in fresh user homes, and the bundled MCP server returned the sample project fact. Authenticated agent conversations, delivery of hook output inside Grok, and a round trip to a live hosted account remain separate deployment checks.
+A local semantic service returned a synonym that keyword search missed. Claude, Codex, and Grok accepted the plugin in fresh user homes, and the bundled MCP server returned the sample project fact. The packaged CLI also exchanged synthetic facts over HTTPS between two independent homes using a private GitHub repository. The GitHub API and both clones reported the same branch tip. Authenticated agent conversations and delivery of hook output inside Grok remain separate deployment checks.
 
 ## Acceptance checks
 
@@ -152,4 +152,5 @@ A local semantic service returned a synonym that keyword search missed. Claude, 
 - [x] **Managed server.** Use synthetic keys and identities. Prove allowed fact writes, denied rule edits by an agent, exact approval/rejection pushes, and rejection of a wrong committer. Confirm no mirror push until a mirror is configured.
 - [x] **Search and adapters.** With semantic search off, observe zero requests. With an unreachable configured endpoint, retrieve a known keyword hit. Install a plugin under a different home from the builder. Compare CLI and MCP results, writer, and project scope. Check a fresh session's project hook with the store present and absent.
 - [x] **Release.** Run `just ci`. Unpack the release under a new home and follow the user examples there. Inspect distributed artifacts for real keys, fleet addresses, owner identities, private checkout URLs, and absolute build paths.
-- [ ] **Live provider and agent sessions.** Repeat the Git round trip with an authorized disposable hosted repository and its normal credentials. Confirm the project fact appears inside an authenticated fresh conversation for each supported hook.
+- [x] **Live hosted Git.** Exchange facts with a private GitHub repository using standard Git credentials, then compare the branch tip on GitHub and both clients.
+- [ ] **Live agent sessions.** Confirm the project fact appears inside an authenticated fresh conversation for each supported hook.

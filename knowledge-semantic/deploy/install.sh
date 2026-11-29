@@ -76,10 +76,13 @@ unit_word() {
 }
 
 # ':' disables systemd's environment expansion. Each argument is a quoted unit word.
-args="$(unit_word "$venv/bin/knowledge-semantic" &&
-  unit_word serve && unit_word --repo && unit_word "$repo" &&
-  unit_word --host && unit_word "$host" && unit_word --port && unit_word "$port" &&
-  unit_word --model && unit_word "$model" && unit_word --db && unit_word "$db")" || exit 1
+service_argv=("$venv/bin/knowledge-semantic" serve --repo "$repo" --host "$host"
+  --port "$port" --model "$model" --db "$db")
+args=
+for word in "${service_argv[@]}"; do
+  quoted=$(unit_word "$word") || exit 1
+  args+="$quoted"
+done
 
 systemctl --user show-environment >/dev/null || die "cannot reach the systemd user manager"
 mkdir -p "$(dirname "$venv")" "$unit_dir"
