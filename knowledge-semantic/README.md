@@ -98,8 +98,8 @@ has a slug, the first line, its cosine similarity score, and the project tag or
 
 With a project, the service promotes that project's matches from the top
 `2k` results, then includes the remaining matches from the first `k`. This
-keeps every match the unfiltered query would return. The CLI requests 10 matches
-and applies its own project boost after merging semantic and keyword results.
+keeps every match the unfiltered query would return. The CLI requests 10 matches and never sends `project` to the service.
+It applies its own project boost after merging semantic and keyword results.
 
 ## Test locally
 
