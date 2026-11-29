@@ -166,11 +166,45 @@ fact_commits_only_its_file() {
   check "${FUNCNAME[0]} other edits left" test "$(cat "$A/agents/AGENTS.md")" = draft
 }
 
+fact_failed_commit_restores_checkout() {
+  printf 'staged separately\n' >"$A/notes.txt"
+  git -C "$A" add notes.txt
+  printf '#!/bin/sh\nexit 1\n' >"$A/.git/hooks/pre-commit"
+  chmod +x "$A/.git/hooks/pre-commit"
+  local status_before
+  status_before="$(git -C "$A" status --porcelain)"
+
+  run fact new-fact --no-sync <<<"New fact text."
+  check "${FUNCNAME[0]} creation exit 1" test "$code" -eq 1
+  check "${FUNCNAME[0]} new file removed" test ! -e "$A/knowledge/facts/new-fact.md"
+
+  run fact old-fact --update --no-sync <<<"Updated text."
+  check "${FUNCNAME[0]} update exit 1" test "$code" -eq 1
+  check "${FUNCNAME[0]} old file restored" grep -qx 'Old fact text.' "$A/knowledge/facts/old-fact.md"
+  check "${FUNCNAME[0]} status preserved" test "$(git -C "$A" status --porcelain)" = "$status_before"
+  check "${FUNCNAME[0]} no commit" test "$(commits)" -eq 1
+}
+
 fact_off_main_refused() {
   git -C "$A" checkout -q -b side
   run fact side-fact --no-sync <<<"x"
   check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
   check "${FUNCNAME[0]} no file" test ! -e "$A/knowledge/facts/side-fact.md"
+}
+
+writes_respect_sync_lock() {
+  local lock_fd
+  exec {lock_fd}>>"$A/.git/knowledge.lock"
+  flock -n "$lock_fd"
+  KNOWLEDGE_LOCK_WAIT=0 run fact locked-fact --no-sync <<<"Locked fact text."
+  check "${FUNCNAME[0]} fact exit 1" test "$code" -eq 1
+  check "${FUNCNAME[0]} fact reports busy lock" grep -q 'sync lock is busy' "$scratch/err"
+  KNOWLEDGE_LOCK_WAIT=0 run propose locked-proposal --target agents/AGENTS.md --onboarding --no-sync < <(proposal_body)
+  check "${FUNCNAME[0]} proposal exit 1" test "$code" -eq 1
+  check "${FUNCNAME[0]} proposal reports busy lock" grep -q 'sync lock is busy' "$scratch/err"
+  exec {lock_fd}>&-
+  check "${FUNCNAME[0]} no worktree or index changes" clean
+  check "${FUNCNAME[0]} no commit" test "$(commits)" -eq 1
 }
 
 propose_writes_inbox_and_is_accepted() {
@@ -931,7 +965,8 @@ for test_fn in \
   fact_new_is_written_committed_and_accepted fact_existing_needs_update \
   fact_update_replaces_and_redates fact_update_of_missing_refused \
   fact_too_long_leaves_checkout_clean fact_leading_blank_lines_trimmed fact_empty_body_refused \
-  fact_needs_writer fact_bad_slug_refused fact_commits_only_its_file fact_off_main_refused \
+  fact_needs_writer fact_bad_slug_refused fact_commits_only_its_file fact_failed_commit_restores_checkout \
+  fact_off_main_refused writes_respect_sync_lock \
   propose_writes_inbox_and_is_accepted propose_needs_sections_and_cases \
   propose_commits_new_cases_only propose_refuses_bad_case_paths propose_refuses_modified_case \
   propose_accepts_private_case_permissions propose_refuses_executable_case \

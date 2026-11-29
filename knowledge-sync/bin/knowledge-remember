@@ -150,8 +150,16 @@ esac
 cd "$repo" 2>/dev/null || die 2 "cannot enter $repo"
 
 case "$cmd" in
-  fact) cmd_fact "$@" ;;
-  propose) cmd_propose "$@" ;;
+  fact)
+    # shellcheck source=knowledge-sync/lib/knowledge-remember-fact.sh
+    . "$here/../lib/knowledge-remember-fact.sh"
+    cmd_fact "$@"
+    ;;
+  propose)
+    # shellcheck source=knowledge-sync/lib/knowledge-remember-proposal.sh
+    . "$here/../lib/knowledge-remember-proposal.sh"
+    cmd_propose "$@"
+    ;;
   search) cmd_search "$@" ;;
   index) cmd_index "$@" ;;
   show) cmd_show "$@" ;;

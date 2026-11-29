@@ -19,19 +19,17 @@ fact_body() { # fact_body FILE -> the lines after the frontmatter
        !fm' "$1"
 }
 
-search_index() { # search_index -> path of a current full-text index of the facts, or fail
-  command -v sqlite3 >/dev/null 2>&1 || return 1
-  local db head built f tmpdb
-  db="$(git rev-parse --git-dir)" || return 1
-  db="$db/knowledge-search.sqlite"
-  head="$(git rev-parse HEAD 2>/dev/null)" || return 1
-  if [ -s "$db" ]; then
-    built="$(sqlite3 "$db" "select value from meta where key = 'commit'" 2>/dev/null || true)"
-    if [ "$built" = "$head" ] && [ -z "$(git status --porcelain -- knowledge/facts)" ]; then
-      printf '%s\n' "$db"
-      return 0
-    fi
-  fi
+search_index_current() {
+  local db="$1" head="$2" built changes
+  [ -s "$db" ] || return 1
+  built="$(sqlite3 "$db" "select value from meta where key = 'commit'" 2>/dev/null)" || return 1
+  [ "$built" = "$head" ] || return 1
+  changes="$(git status --porcelain -- knowledge/facts)" || return 1
+  [ -z "$changes" ]
+}
+
+rebuild_search_index() {
+  local db="$1" head="$2" f tmpdb
   tmpdb="$(mktemp "$db.XXXXXX")" || return 1
   {
     printf 'begin;\n'
@@ -53,6 +51,16 @@ search_index() { # search_index -> path of a current full-text index of the fact
   if ! mv -fT "$tmpdb" "$db"; then
     rm -f "$tmpdb"
     return 1
+  fi
+}
+
+search_index() { # search_index -> path of a current full-text index of the facts, or fail
+  command -v sqlite3 >/dev/null 2>&1 || return 1
+  local db head
+  db="$(git rev-parse --git-path knowledge-search.sqlite)" || return 1
+  head="$(git rev-parse HEAD 2>/dev/null)" || return 1
+  if ! search_index_current "$db" "$head"; then
+    rebuild_search_index "$db" "$head" || return 1
   fi
   printf '%s\n' "$db"
 }
