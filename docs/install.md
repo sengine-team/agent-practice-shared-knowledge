@@ -3,145 +3,85 @@ kind: runbook
 status: active
 last_verified: 2026-11-29
 ---
-# Install Agent Knowledge
+# Install and configure Agent Knowledge
 
 ## Trigger
 
-Use this manual to try Agent Knowledge locally, install a client or update a client and its plugins.
-The release contains the code. Full fleet use needs a separate facts checkout and access to the
-knowledge Git server. Keyword search works with local facts and no server.
+Use this guide for a fresh offline installation, to connect a Git remote, or to adopt an existing facts checkout. The release contains the commands. Each user selects their own facts, Git identity, and integrations.
 
 ## Preconditions
 
-Use Linux with Bash and Git. Fleet installs need a running systemd user manager and `systemctl`.
-The installer checks for `jq`, `ssh-keygen`, `flock`, `setsid`, `timeout`, `sed` and `cmp`. It also
-checks for `hostname` unless you set `KNOWLEDGE_HOSTNAME`.
+Use Linux with Bash, Git, jq, flock, and standard GNU command-line utilities. A working SQLite FTS5 installation improves keyword ranking. Git must have a usable author and committer before setup can make the initial commit.
 
-Plugins need `jq` to build. Their MCP server needs Python 3.13 or newer. SQLite's FTS5 full-text
-search extension is optional.
-Docgraph and Sprawl are development checks.
-
-For a fleet install, use a dedicated checkout of the existing facts repository. Confirm that its
-`origin` is the knowledge Git server. Arrange enrollment for this host's public key. The installer
-sets that checkout's Git identity and SSH command. It also updates the user's command links, timer
-and session hooks.
-
-Before an upgrade, save the current links, hook files and receipt.
-See the [fleet backup and rollback steps](rollout.md#step-2-install-the-links-and-the-timer-on-each-machine).
+Obtain the versioned source archive, or build one from the source checkout with `just package`. Unpack it in a permanent, user-owned release directory. The installed commands refer back to that directory. Run the following from the unpacked release.
 
 ## Steps
 
-### Get a release checkout
+### Create a local facts checkout
 
-Pick a published tag and keep the checkout in place. Installed links point back to it. The example
-uses `v0.1.3`. Sign in to GitHub CLI with an account that can read the private source repository.
-
-```bash
-version=0.1.3
-release="$HOME/.local/share/agent-knowledge/$version"
-gh repo clone ntwest/agent-knowledge "$release" -- --branch "v$version" --single-branch
-git -C "$release" describe --tags --exact-match
+```sh
+./install.sh --user
+export PATH="$HOME/.local/bin:$PATH"
+agent-knowledge setup
+agent-knowledge doctor
+printf '%s\n' 'The guide is in docs/.' |
+  knowledge-remember fact guide-location --writer agent:demo --project sample
+knowledge-remember search --project sample guide
+knowledge-remember show guide-location
 ```
 
-On a machine without GitHub access, use a bundle of the same tag. The
-[offline checkout steps](rollout.md#before-you-start-make-a-release-checkout) show how.
+Setup initializes the checkout on `main`. If identity settings are missing, follow its diagnostic and rerun setup. Repeating setup reuses the same checkout.
 
-### Try recording and searching local facts
+### Find or change your configuration
 
-This example creates a scratch facts repo. It runs without the installer, a timer or a remote.
+The default file is `$XDG_CONFIG_HOME/agent-knowledge/config.json`, with `~/.config` as the fallback root. To select another file, use `--config FILE` or set `KNOWLEDGE_CONFIG`. The flag takes precedence. The minimal versioned settings look like this:
 
-```bash
-demo=$(mktemp -d)
-git init -q -b main "$demo"
-git -C "$demo" config user.name 'Demo user'
-git -C "$demo" config user.email 'demo@example.invalid'
-git -C "$demo" commit -q --allow-empty -m 'Start local facts demo'
-mkdir -p "$demo/knowledge/facts"
-KNOWLEDGE_WRITER=agent:demo KNOWLEDGE_HOSTNAME=demo \
-  "$release/knowledge-sync/bin/knowledge-remember" --repo "$demo" fact demo --no-sync \
-  <<<'The demo uses a local facts checkout.'
-"$release/knowledge-sync/bin/knowledge-remember" --repo "$demo" search --keyword demo
+```json
+{
+  "version": 1,
+  "facts_repo": "agent-knowledge/facts",
+  "sync": { "mode": "off" },
+  "semantic": { "enabled": false }
+}
 ```
 
-Expect `demo: The demo uses a local facts checkout.`
+An absolute facts path selects that directory. A relative path in the file is relative to `$XDG_DATA_HOME`, which defaults to `~/.local/share`. An explicit `--repo` or `KNOWLEDGE_REPO` is relative to the caller's directory. A per-command setting wins over the environment, then the file, then the default. Run `agent-knowledge doctor` to see the selected values and their sources.
 
-### Install a fleet client
+Set `host` to choose a stable machine label, or override it with `KNOWLEDGE_HOSTNAME`. Fact writes accept `--machine` for a single record. Each writer supplies its own label. Git keeps author, committer, remote URLs, and authentication settings. Keep private keys and tokens in the usual SSH agent or Git credential helper.
 
-Run the installer as the user who will run the client. This example uses the standard fleet facts
-checkout. Set `facts_repo` to its actual location before running these commands.
+### Enable GitHub or another Git host
 
-```bash
-facts_repo="$HOME/machine-configuration-common"
-git -C "$facts_repo" remote get-url origin
-KNOWLEDGE_REPO="$facts_repo" "$release/knowledge-sync/install.sh"
+Create an empty private repository with the Git host you choose. Put its SSH or HTTPS clone URL in `FACTS_REMOTE_URL`. Run the following **in the facts checkout** shown by `doctor`. Choose the branch and remote you intend to share. The initial push includes the checkout's history.
+
+```sh
+git remote add origin "$FACTS_REMOTE_URL"
+agent-knowledge setup --sync manual --remote origin --branch main
+knowledge-sync
 ```
 
-The installer prints the public key path for a new host. An operator enrolls that key before the
-host can sync. See the [server's onboarding notes](../knowledge-server/README.md#onboarding).
+The first sync can publish to an empty hosted remote. Subsequent syncs exchange commits on the selected branch. To join a populated repository with another history, clone it first and explicitly adopt that checkout. Ordinary Git uses the host's push permissions. Reviewers who need separate agent and approver privileges can configure the [managed Git server](../knowledge-server/README.md).
 
-### Install an agent plugin
+In `manual` mode, facts commit locally until you run `knowledge-sync`. Select `on-write` to attempt delivery after each write. A push failure leaves the committed fact available for retry. Return to local-only operation with `agent-knowledge setup --sync off`.
 
-Build the marketplaces as the user who will run the agent. Codex uses the MCP launcher that the
-fleet client installs, and the build records its absolute path. Keep the marketplace directories
-available for plugin updates.
+### Add optional services
 
-```bash
-markets=$("$release/scripts/build-plugin")
+- Build the agent adapters with `scripts/build-plugin` and register only the host you use. Follow the destination-specific registration steps in the [agent plugin guide](../plugin/README.md).
+- To enable semantic search, set `semantic.enabled` to `true` and `semantic.url` to your service endpoint. The service indexes the checkout on its own host. An empty `KNOWLEDGE_SEMANTIC_URL` or the per-query `--keyword` option selects local keyword search. See the [semantic service guide](../knowledge-semantic/README.md).
+
+### Adopt an existing checkout
+
+```sh
+agent-knowledge setup --adopt --dry-run --repo "$FACTS_CHECKOUT"
+agent-knowledge setup --adopt --repo "$FACTS_CHECKOUT"
+agent-knowledge doctor
 ```
 
-On an upgrade, remove the old plugin and its marketplace before adding the new build. For Claude
-Code, use these commands:
-
-```bash
-claude plugin uninstall agent-knowledge@agent-knowledge-local
-claude plugin marketplace remove agent-knowledge-local
-```
-
-For Codex, use these commands:
-
-```bash
-codex plugin remove agent-knowledge@agent-knowledge-local
-codex plugin marketplace remove agent-knowledge-local
-```
-
-Add the selected build in Claude Code:
-
-```bash
-claude plugin marketplace add "$markets/claude"
-claude plugin install agent-knowledge@agent-knowledge-local
-```
-
-Add the selected build in Codex:
-
-```bash
-codex plugin marketplace add "$markets/codex"
-codex plugin add agent-knowledge@agent-knowledge-local
-```
-
-In Codex, approve the SessionStart hook in `/hooks`. For Grok, read the
-[support notes](grok-support.md) before trying the Claude-format build.
+Inspect the proposed settings before applying them. Check the repo path, remote, branch, older hooks, and timers. Adoption points the new config at the selected checkout. Compare HEAD, Git status, and a known fact before switching commands or scheduled jobs on another machine.
 
 ## Verification
 
-Check the client path and version, timer and local fact listing. An empty listing can mean that
-the facts checkout is empty.
-
-```bash
-readlink -f "$HOME/.local/bin/knowledge-remember"
-cat "${XDG_STATE_HOME:-$HOME/.local/state}/installed-components/knowledge-sync/version"
-systemctl --user is-active knowledge-sync.timer
-"$HOME/.local/bin/knowledge-remember" --repo "$facts_repo" index
-```
-
-After key enrollment, run `knowledge-sync --repo "$facts_repo"`. Check the timer's service log
-with `journalctl --user -u knowledge-sync.service -n 20`.
-
-Test an installed plugin in a new agent session. Check `/mcp` for `knowledge`, then call
-`knowledge_index` against a project you know.
+The sample search prints `guide-location [sample]: The guide is in docs/.`. Use `show` to verify its writer and contents. For hosted sync, check the remote branch and read the same fact from a second clone. For an adapter, list the sample project's facts in a new session.
 
 ## Rollback
 
-Keep the last working release checkout and its marketplace build. Return to that release and
-reinstall the client and plugin together. Use the [fleet rollback steps](rollout.md#step-2-install-the-links-and-the-timer-on-each-machine)
-to restore saved files and links. Remove a checkout only after confirming that no link, unit or
-marketplace uses it.
+Keep the previous release and record which command links, hook files, user units, and plugin registrations were in use before changing them. Stop newly enabled jobs, restore the earlier config and launchers, then restore the prior integrations and timer state. Verify the old CLI reads the same facts checkout and any pending commits are present.

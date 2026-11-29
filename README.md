@@ -3,24 +3,16 @@ kind: reference
 status: active
 last_verified: 2026-11-29
 ---
-# agent-knowledge
+# Agent Knowledge
 
-Agent Knowledge gives your agents a shared way to find and record verified facts across your
-machines. This repository supplies the commands, server tools and plugins. Facts stay in a separate
-Git checkout, normally `machine-configuration-common` on the current fleet.
+Agent Knowledge records verified facts as Markdown in your own Git checkout. Write and search offline, or sync with GitHub, another Git host, or a managed server. Local setup requires no agent plugin or background service.
 
-A project tag helps Agent Knowledge rank your facts. Agent Practice Docs indexes this repository's own
-documentation using [its repository configuration](agent-practice-docs.toml).
+Start with the [installation guide](docs/install.md) for the first fact, versioned settings, hosted sync, and migration. The [command reference](knowledge-sync/README.md) explains updates and project-ranked search.
 
-- [Install or try a release](docs/install.md) for the command line and agent plugins.
-- [Review the proposed local-first design and parallel implementation plan](docs/plans/2026-11-29-local-first.md).
-- [Use the commands](knowledge-sync/README.md) for search, fact writing and proposal review.
-- [Operate the Git server](knowledge-server/README.md) and [semantic search](knowledge-semantic/README.md).
-- [Check the fleet rollout](docs/rollout.md) for migration status, host checks and recovery steps.
-- [See what the plugin provides](plugin/README.md) and [check Grok support](docs/grok-support.md).
+- [Agent plugins](plugin/README.md) connect supported hosts to the same commands.
+- [Semantic search](knowledge-semantic/README.md) adds an optional model-backed search service.
+- [Managed Git](knowledge-server/README.md) gives an operator separate agent, approver, and owner roles.
 
-Run `just ci` to lint and test Bash and Python and check the documentation and Sprawl reports.
-Run `just agent-practice-docs` for the strict documentation check. Run `just` to list recipes. The [agent guidance](AGENTS.md),
-[original design](docs/design/2026-11-09-agent-knowledge-design.md) and
-[original build plan](docs/plans/2026-11-09-agent-knowledge-build.md) explain the repository's
-structure and history.
+## Development
+
+Run `just ci` for code and repository checks. Run `just package` to create a distributable archive from the current commit. The [local-first implementation plan](docs/plans/2026-11-29-local-first.md) describes the architecture and acceptance checks. The [original rollout](docs/rollout.md) records the deployment history of earlier releases.

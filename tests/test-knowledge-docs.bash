@@ -30,9 +30,9 @@ sync_readme_covers_operations() {
   # shellcheck disable=SC2016 # the README holds this text literally
   for want in \
     '$(git rev-parse --git-dir)/knowledge.lock' \
-    'Every 5 minutes' \
-    'work in a separate worktree' \
-    'moves it to a conflict branch' \
+    '`on-write` mode' \
+    'a separate worktree' \
+    'Managed conflict recovery' \
     'Keep the live checkout clean'; do
     check "${FUNCNAME[0]} mentions $want" grep -qF -- "$want" "$README"
   done
@@ -43,7 +43,7 @@ sync_readme_covers_operations() {
 }
 
 sync_readme_names_this_repo() {
-  check "${FUNCNAME[0]} says the facts live in the common repo" grep -q 'common repo' "$README"
+  check "${FUNCNAME[0]} says where facts live" grep -q 'separate Git checkout' "$README"
   check "${FUNCNAME[0]} no longer calls itself the repo that holds the facts" \
     lacks 'checkout of this repo|Change this repo' "$README"
   local want
@@ -111,8 +111,7 @@ sync_readme_projects_explains_default() {
   done
   check "${FUNCNAME[0]} no relative link to a knowledge/README.md this repo lacks" \
     lacks '\]\(\.\./knowledge/README\.md' "$README"
-  check "${FUNCNAME[0]} names the common repo's knowledge/README.md" \
-    has 'the common repo'"'"'s `knowledge/README.md`' "$(tr '\n' ' ' <"$README" | tr -s ' ')"
+  check "${FUNCNAME[0]} links the installation guide" grep -qF '(../docs/install.md)' "$README"
 }
 
 rollout_step2_backs_up_and_undoes_in_order() {

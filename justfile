@@ -13,6 +13,14 @@ ci: test agent-practice-docs (agent-practice-sprawl "--full" "--strict" "--no-up
 
 # test-mcp runs before test-bash: uv creates knowledge-mcp/.venv, whose python
 # tests/test-knowledge-project-names.bash uses to run the MCP server.
+# Package the checked-in runtime and user manuals
+package:
+    scripts/package-release
+
+# Test the committed archive in a fresh, disposable home
+test-release:
+    bash tests/release-smoke.bash "$(scripts/package-release)"
+
 # Lint the Bash, then run every test suite
 test: lint-bash test-semantic test-mcp test-bash
 
@@ -22,10 +30,10 @@ lint-bash:
     set -euo pipefail
     # New test files: shfmt applies to them, so they stay out of moved_bash.
     new_tests=(tests/test-knowledge-plugin.bash tests/test-knowledge-docs.bash
-      tests/test-knowledge-semantic-install.bash tests/test-knowledge-project-names.bash)
+      tests/test-knowledge-semantic-install.bash tests/test-knowledge-project-names.bash tests/test-knowledge-config.bash)
     # Bash files written in this repo: ShellCheck and shfmt -i 2 -ci. Add each new file here.
     new_bash=(plugin/hooks/session-start plugin/mcp/knowledge-mcp knowledge-mcp/bin/knowledge-mcp
-      scripts/build-plugin "${new_tests[@]}")
+      scripts/build-plugin scripts/package-release tests/release-smoke.bash knowledge-sync/lib/config.sh "${new_tests[@]}")
     remember_libs=(knowledge-sync/lib/knowledge-remember-*.sh)
     # Bash files moved from machine-configuration-common: ShellCheck only, never reformatted, so
     # their history stays readable. Every tests/test-knowledge-*.bash not in new_tests is one.

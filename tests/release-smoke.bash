@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Exercise the archive exactly as a recipient would. Use an empty home and local Git transport.
+set -euo pipefail
+archive=$(realpath "${1:?usage: release-smoke.bash ARCHIVE}")
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+mkdir -p "$scratch/unpack" "$scratch/home"
+tar -xzf "$archive" -C "$scratch/unpack"
+releases=("$scratch"/unpack/agent-knowledge-*)
+[[ ${#releases[@]} == 1 && -x ${releases[0]}/install.sh ]]
+release=${releases[0]}
+[[ ! -e $release/.git && ! -e $release/knowledge/facts && ! -e $release/knowledge-server/keys ]]
+if find "$release" -type f \( -name '*.pub' -o -name '*.pem' \) -print -quit | grep -q .; then
+  echo 'release contains deployment key material' >&2
+  exit 1
+fi
+
+# Discard credentials, config, author overrides, installed launchers and other user-specific state.
+env -i HOME="$scratch/home" PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C \
+  GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file \
+  bash -eu -o pipefail -s -- "$release" "$scratch" <<'SMOKE'
+release=$1 scratch=$2
+export PATH="$HOME/.local/bin:$PATH"
+git config --global user.name 'Release Test'
+git config --global user.email test@example.invalid
+"$release/install.sh" --user
+cd "$HOME"
+agent-knowledge setup
+agent-knowledge setup
+agent-knowledge doctor
+repo="$HOME/.local/share/agent-knowledge/facts"
+printf '%s\n' 'The guide is in docs/.' |
+  knowledge-remember fact guide-location --writer agent:demo --project sample
+hit='guide-location [sample]: The guide is in docs/.'
+[[ $(knowledge-remember search --project sample guide) == "$hit" ]]
+knowledge-remember show guide-location | grep -Fx 'writer: agent:demo'
+[[ $(git -C "$repo" rev-list --count HEAD) == 2 ]]
+[[ ! -e "$HOME/.ssh" && ! -e "$HOME/.config/systemd" && ! -e "$HOME/.claude" ]]
+git init -q --bare -b main "$scratch/remote.git"
+git -C "$repo" remote add upstream "$scratch/remote.git"
+agent-knowledge setup --sync manual --remote upstream --branch main
+knowledge-sync
+git clone -q -- "$scratch/remote.git" "$scratch/peer"
+[[ $(knowledge-remember --repo "$scratch/peer" search guide) == "$hit" ]]
+git -C "$scratch/peer" remote rename origin upstream
+printf '%s\n' 'The peer has the guide.' |
+  knowledge-remember --repo "$scratch/peer" fact peer-copy --writer agent:peer
+knowledge-sync --repo "$scratch/peer"
+knowledge-sync
+knowledge-remember show peer-copy | grep -Fx 'The peer has the guide.'
+[[ $(git -C "$repo" rev-parse HEAD) == "$(git -C "$scratch/peer" rev-parse HEAD)" ]]
+SMOKE
+echo 'Release archive passed offline setup, fact search, and two-clone Git sync.'

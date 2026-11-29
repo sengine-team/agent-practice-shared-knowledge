@@ -35,6 +35,14 @@ Reuse Bash, Git, jq, the current filesystem lock, and the existing fact validato
 - Keep credentials out of examples, config, and diagnostics. A fact writer identifies the contributor. Git author and committer fields record commit provenance. Server role comes from authenticated access.
 - Check prerequisites for the selected feature only. Keep release and data directories separate after resolving symlinks.
 
+## Complexity budget
+
+Keep one shared settings resolver and one setup/diagnostic command. Reuse the three existing client commands and their validators. Hosted Git uses the installed Git client. It needs no provider SDK or additional service.
+
+## Library search
+
+Git handles transport and credential selection. The current shell tooling already uses jq to parse JSON, and the MCP wrapper already delegates to the CLI. Reuse both.
+
 ## What must change from the current release
 
 | Existing coupling | Source and proposed change |
