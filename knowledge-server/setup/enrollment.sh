@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Render authorized_keys in the installer's command substitution, which scopes nullglob.
+compile_authorized_keys() {
+  local directory="$1" repository="$2" agent_addresses="$3" approver_addresses="$4" require_owner_pin="$5"
+  local pub name host restriction role type blob options line
+  shopt -s nullglob
+  local -a key_lines=()
+  local -A enrolled=()
+  for pub in "$directory"/*.pub; do
+    name="$(basename "$pub" .pub)" || fail "could not name the public key $pub"
+    [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || fail "bad key file name: $name.pub"
+    host="$name"
+    restriction="$agent_addresses"
+    case "$name" in
+      owner) role=owner ;;
+      approver-*)
+        role=approver
+        host="${name#approver-}"
+        restriction="$approver_addresses"
+        [ -n "$restriction" ] || fail "approver key $name.pub needs approver_from in server.conf"
+        ;;
+      *) role=agent ;;
+    esac
+    [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || fail "bad host in $name.pub"
+    blob=
+    if ! read -r type blob _ <"$pub" && [ -z "$blob" ]; then
+      fail "could not read $name.pub"
+    fi
+    case "$type" in
+      ssh-ed25519 | sk-ssh-ed25519@openssh.com | ecdsa-sha2-nistp256 | sk-ecdsa-sha2-nistp256@openssh.com | ssh-rsa) ;;
+      *) fail "$name.pub does not start with a known key type" ;;
+    esac
+    [[ "$blob" =~ ^[A-Za-z0-9+/]+=*$ ]] || fail "invalid public key in $name.pub"
+    [ -z "${enrolled[$blob]-}" ] || fail "duplicate public key in $name.pub"
+    enrolled[$blob]=1
+    options=restrict
+    if [ -n "$restriction" ]; then options+=",from=\"$restriction\""; fi
+    if [ "$role" = owner ] && [ "$require_owner_pin" = true ]; then
+      case "$type" in
+        sk-*) options+=,verify-required ;;
+        *) fail "owner_requires_pin=true needs a security key (sk-*) in owner.pub" ;;
+      esac
+    fi
+    printf -v line '%s,command="knowledge-shell %s %s %s" %s %s' "$options" "$role" "$host" "$repository" "$type" "$blob"
+    key_lines+=("$line")
+  done
+  [ "${#key_lines[@]}" -gt 0 ] || fail "no *.pub keys found in $directory"
+  printf '%s\n' "${key_lines[@]}"
+}

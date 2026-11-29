@@ -51,13 +51,19 @@ run_install() {
 }
 
 creates_bare_repo_with_hooks() {
-  run_install || return 1
-  [ "$(git -C "$repo" rev-parse --is-bare-repository)" = true ] || return 1
+  run_install &&
+    [ "$(git -C "$repo" rev-parse --is-bare-repository)" = true ] &&
+    [ "$(git -C "$repo" config knowledge.agentEmail)" = "$OWNER_EMAIL" ] &&
+    [ "$(git -C "$repo" config knowledge.approverEmail)" = "$OWNER_EMAIL" ] || return 1
   local f
-  for f in pre-receive post-receive fact-check.sh agent-paths.sh secret-scan.sh proposal.sh; do
-    [ -f "$repo/hooks/$f" ] || return 1
+  for f in pre-receive post-receive; do
+    cmp -s "$ROOT/knowledge-server/hooks/$f" "$repo/hooks/$f" &&
+      [ "$(stat -c %a "$repo/hooks/$f")" = 755 ] || return 1
   done
-  [ -x "$repo/hooks/pre-receive" ] && [ -x "$repo/hooks/post-receive" ]
+  for f in fact-check.sh agent-paths.sh secret-scan.sh proposal.sh; do
+    cmp -s "$ROOT/knowledge-server/lib/$f" "$repo/hooks/$f" &&
+      [ "$(stat -c %a "$repo/hooks/$f")" = 644 ] || return 1
+  done
 }
 
 authorized_keys_agent_line() {
@@ -126,13 +132,17 @@ unknown_setting_rejected() {
 operator_selects_account_repo_and_branch() {
   cat "$base_conf" >"$conf"
   printf 'user=demo-git\nhome=/srv/demo-git\nrepo=sample.git\nbranch=team/main\nallowed_from=192.0.2.10/32\n' >>"$conf"
+  printf 'agent_email=agent@example.test\napprover_email=approver@example.test\n' >>"$conf"
   local rc=0 installed="$fakeroot/srv/demo-git/sample.git"
   bash "$INSTALL" --root "$fakeroot" --no-account --keys "$keys" --config "$conf" >"$scratch/install.out" 2>&1 || rc=$?
   cp "$base_conf" "$conf"
   [ "$rc" = 0 ] &&
     [ "$(git -C "$installed" symbolic-ref HEAD)" = refs/heads/team/main ] &&
     [ "$(git -C "$installed" config knowledge.ownerEmail)" = "$OWNER_EMAIL" ] &&
-    grep -qF 'restrict,from="192.0.2.10/32",command="knowledge-shell agent demo-client sample.git"'       "$fakeroot/srv/demo-git/.ssh/authorized_keys"
+    [ "$(git -C "$installed" config knowledge.agentEmail)" = agent@example.test ] &&
+    [ "$(git -C "$installed" config knowledge.approverEmail)" = approver@example.test ] &&
+    grep -qF 'restrict,from="192.0.2.10/32",command="knowledge-shell agent demo-client sample.git"' \
+      "$fakeroot/srv/demo-git/.ssh/authorized_keys"
 }
 
 # account_stubs EXISTS: id, useradd, usermod and chown stubs that log to $scratch/account.log.
@@ -281,19 +291,31 @@ git_shell_refuses_wrong_repo() {
     ! via_shell "ssh://knowledge-git@host/etc/passwd"
 }
 
-install_fails_keeping_akeys() { # install_fails_keeping_akeys NAME CONTENT
-  run_install || return 1
-  local before bad="$scratch/badkeys"
-  before="$(cat "$akeys")"
-  rm -rf "$bad"
-  mkdir -p "$bad"
-  if [ -n "$2" ]; then printf '%s\n' "$2" >"$bad/$1"; fi
-  ! bash "$INSTALL" --root "$fakeroot" --no-account --keys "$bad" --config "$conf" >/dev/null 2>&1 &&
-    [ "$(cat "$akeys")" = "$before" ]
+install_fails_keeping_state() { # install_fails_keeping_state NAME CONTENT
+  local old_head bad_keys="$scratch/badkeys" new_conf="$scratch/alternate.conf"
+  run_install && old_head="$(git -C "$repo" symbolic-ref HEAD)" || return 1
+  rm -rf "$bad_keys"
+  mkdir -p "$bad_keys" &&
+    cp "$repo/config" "$scratch/installed.conf" &&
+    cp "$akeys" "$scratch/installed.keys" &&
+    { cat "$base_conf"; printf 'branch=team/main\n'; } >"$new_conf" || return 1
+  if [ -n "$2" ]; then
+    cp "$keys/demo-client.pub" "$bad_keys/demo-client.pub" &&
+      printf '%s\n' "$2" >"$bad_keys/$1" || return 1
+  fi
+  ! bash "$INSTALL" --root "$fakeroot" --no-account --keys "$bad_keys" --config "$new_conf" \
+    >"$scratch/install.out" 2>&1 &&
+    [ "$(git -C "$repo" symbolic-ref HEAD)" = "$old_head" ] &&
+    cmp -s "$repo/config" "$scratch/installed.conf" &&
+    cmp -s "$akeys" "$scratch/installed.keys"
 }
-bad_key_file_name_rejected() { install_fails_keeping_akeys 'Bad_Name.pub' 'ssh-ed25519 AAAA x'; }
-key_with_leading_options_rejected() { install_fails_keeping_akeys 'h.pub' 'command="x" ssh-ed25519 AAAA x'; }
-no_keys_fails() { install_fails_keeping_akeys 'unused' ''; }
+bad_key_file_name_rejected() { install_fails_keeping_state 'Bad_Name.pub' 'ssh-ed25519 AAAA x'; }
+key_with_leading_options_rejected() { install_fails_keeping_state 'h.pub' 'command="x" ssh-ed25519 AAAA x'; }
+no_keys_fails() { install_fails_keeping_state 'unused' ''; }
+duplicate_enrollment_keeps_installed_settings() {
+  install_fails_keeping_state 'second-client.pub' 'ssh-ed25519 AAAAagentkey second-client@demo' &&
+    grep -q 'duplicate public key in second-client.pub' "$scratch/install.out"
+}
 
 # The ownership plan, one "OWNER:GROUP MODE PATH [-R]" line per entry; nothing is changed.
 plan_out="$scratch/plan.out"
@@ -375,7 +397,8 @@ for name in creates_bare_repo_with_hooks authorized_keys_agent_line authorized_k
   rerun_is_idempotent existing_repo_content_kept post_receive_mirrors_when_remote_configured \
   post_receive_noop_without_mirror git_shell_reaches_repo \
   git_shell_refuses_non_git_command git_shell_refuses_wrong_repo bad_key_file_name_rejected \
-  key_with_leading_options_rejected no_keys_fails print_plan_changes_nothing \
+  key_with_leading_options_rejected no_keys_fails duplicate_enrollment_keeps_installed_settings \
+  print_plan_changes_nothing \
   plan_roots_everything_but_the_object_store plan_never_gives_the_account_home_or_keys \
   plan_modes_not_writable_by_account no_account_install_applies_plan_modes \
   install_never_chowns_home_recursively post_receive_mirror_push_times_out \
