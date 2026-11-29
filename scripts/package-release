@@ -21,12 +21,14 @@ temporary=$(mktemp "$out/.agent-knowledge-archive.XXXXXXXX")
 trap 'rm -f -- "$temporary"' EXIT
 # Only user-facing runtime code and manuals belong in the distribution.
 paths=(
-  VERSION install.sh docs/install.md knowledge-sync knowledge-server
+  VERSION install.sh docs/install.md docs/grok-support.md knowledge-sync
+  knowledge-server/README.md knowledge-server/install-server.sh knowledge-server/server.conf
+  knowledge-server/git-shell-commands knowledge-server/hooks knowledge-server/lib
+  knowledge-server/sshd knowledge-server/keys/README.md
   knowledge-mcp/bin knowledge-mcp/run.py knowledge-mcp/knowledge_mcp
   knowledge-semantic/deploy knowledge-semantic/knowledge_semantic
   knowledge-semantic/pyproject.toml knowledge-semantic/uv.lock knowledge-semantic/README.md
   plugin scripts/build-plugin
-  ':(exclude)knowledge-server/keys'
 )
 git -C "$root" archive --format=tar.gz --prefix="agent-knowledge-$version/" \
   --output="$temporary" "$revision" -- "${paths[@]}"

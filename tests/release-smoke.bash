@@ -9,7 +9,7 @@ tar -xzf "$archive" -C "$scratch/unpack"
 releases=("$scratch"/unpack/agent-knowledge-*)
 [[ ${#releases[@]} == 1 && -x ${releases[0]}/install.sh ]]
 release=${releases[0]}
-[[ ! -e $release/.git && ! -e $release/knowledge/facts && ! -e $release/knowledge-server/keys ]]
+[[ ! -e $release/.git && ! -e $release/knowledge/facts ]]
 if find "$release" -type f \( -name '*.pub' -o -name '*.pem' \) -print -quit | grep -q .; then
   echo 'release contains deployment key material' >&2
   exit 1
