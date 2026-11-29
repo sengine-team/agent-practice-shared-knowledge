@@ -63,6 +63,19 @@ The first sync can publish to an empty hosted remote. Subsequent syncs exchange 
 
 In `manual` mode, facts commit locally until you run `knowledge-sync`. Select `on-write` to attempt delivery after each write. A push failure leaves the committed fact available for retry. Return to local-only operation with `agent-knowledge setup --sync off`.
 
+### Schedule Git sync
+
+With manual or on-write sync enabled, Linux users who have a systemd user manager can schedule the same command every five minutes. Run these commands from the unpacked release. The service reads the default user config. For a custom file, set `KNOWLEDGE_CONFIG` to its absolute path in a service drop-in.
+
+```sh
+systemctl --user link "$PWD/knowledge-sync/systemd/knowledge-sync.service" "$PWD/knowledge-sync/systemd/knowledge-sync.timer"
+systemctl --user daemon-reload
+systemctl --user enable --now knowledge-sync.timer
+systemctl --user list-timers knowledge-sync.timer
+```
+
+To stop scheduled sync, run `systemctl --user disable --now knowledge-sync.timer`.
+
 ### Add optional services
 
 - Build the agent adapters with `scripts/build-plugin` and register only the host you use. Follow the destination-specific registration steps in the [agent plugin guide](../plugin/README.md).
