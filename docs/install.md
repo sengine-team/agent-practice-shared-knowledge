@@ -13,7 +13,9 @@ Use this guide for a fresh offline installation, to connect a Git remote, or to 
 
 Use Linux with Bash, Git, jq, flock, and standard GNU command-line utilities. A working SQLite FTS5 installation improves keyword ranking. Git must have a usable author and committer before setup can make the initial commit.
 
-Obtain the versioned source archive, or build one from the source checkout with `just package`. Unpack it in a permanent, user-owned release directory. The installed commands refer back to that directory. Run the following from the unpacked release.
+### Get a release checkout
+
+Choose a release tag when building from a source checkout. Obtain the versioned archive directly, or build it from that checkout with `just package`. Unpack it in a permanent, user-owned release directory. The installed commands refer back to that directory. Run the following from the unpacked release.
 
 ## Steps
 
