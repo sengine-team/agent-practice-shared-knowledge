@@ -1,0 +1,27 @@
+@startuml
+!include <C4/C4_Container>
+!include names.puml
+skinparam backgroundColor white
+title Local installation and optional semantic deployment
+Person(person, $personLabel)
+System_Ext(hosts, $hostsLabel)
+System_Ext(remote, $remoteLabel, "Hosted Git or operator-run server")
+System_Boundary(knowledge, $localLabel, $link="context.svg") {
+ Container(adapter, $adapterLabel, "Python MCP API / shell hook", "Optional adapter for a selected host")
+ Container(cli, $cliLabel, "Bash CLI / Git", "Setup, diagnostics, fact reads and writes, and optional sync")
+ ContainerDb(settings, $settingsLabel, "JSON", "One versioned file per user")
+ ContainerDb(facts, $factsLabel, "Git / Markdown", "Authoritative local facts and history")
+}
+System_Boundary(deployment, $searchHostLabel) {
+ Container(semantic, $semanticLabel, "Python HTTP API", "Model and rebuildable index")
+ ContainerDb(indexedFacts, $indexedFactsLabel, "Git / Markdown", "Same checkout on one machine or a synced copy on another")
+}
+Rel(person, cli, "Uses", "local CLI")
+Rel(hosts, adapter, "Calls", "stdio / hook")
+Rel(adapter, cli, "Runs", "subprocess")
+Rel(cli, settings, "Resolves options", "file")
+Rel(cli, facts, "Reads and commits", "filesystem / Git")
+Rel(cli, remote, "Fetches and pushes", "Git")
+Rel(cli, semantic, "Queries when enabled", "HTTP")
+Rel(semantic, indexedFacts, "Indexes", "filesystem")
+@enduml

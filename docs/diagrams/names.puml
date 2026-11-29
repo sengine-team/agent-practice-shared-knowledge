@@ -1,0 +1,22 @@
+' Shared aliases and labels for the proposed architecture
+' person: human CLI user
+!$personLabel = "Operator"
+' hosts: external agent hosts, MCP and hooks
+!$hostsLabel = "Agent hosts"
+' knowledge: product
+!$knowledgeLabel = "Agent Knowledge"
+' cli: Bash CLI, UI
+!$cliLabel = "Knowledge commands"
+' adapter: plugin, MCP API and hook
+!$adapterLabel = "Agent adapter"
+' settings: user file, JSON
+!$settingsLabel = "Local configuration"
+' facts: local checkout, Git and Markdown
+!$factsLabel = "Facts checkout"
+' remote: external host, Git
+!$remoteLabel = "Git remote"
+' semantic: optional service, Python API
+!$semanticLabel = "Semantic search"
+!$localLabel = "Agent Knowledge on the user’s machine"
+!$searchHostLabel = "Optional semantic deployment"
+!$indexedFactsLabel = "Checkout on search host"

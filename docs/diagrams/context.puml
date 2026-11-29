@@ -1,0 +1,13 @@
+@startuml
+!include <C4/C4_Context>
+!include names.puml
+skinparam backgroundColor white
+title Proposed system context
+Person(person, $personLabel, "Records and finds verified facts")
+System_Ext(hosts, $hostsLabel, "Selected assistants use the local installation")
+System(knowledge, $knowledgeLabel, "Stores facts locally and searches them offline", $link="container.svg")
+System_Ext(remote, $remoteLabel, "Optional GitHub, other hosted Git, or operator-run server")
+Rel(person, knowledge, "Runs commands", "local CLI")
+Rel(hosts, knowledge, "Calls tools and lists project facts", "stdio / local command")
+Rel(knowledge, remote, "Syncs when enabled", "Git")
+@enduml

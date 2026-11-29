@@ -13,6 +13,7 @@ A project tag helps Agent Knowledge rank your facts. Agent Practice Docs indexes
 documentation using [its repository configuration](agent-practice-docs.toml).
 
 - [Install or try a release](docs/install.md) for the command line and agent plugins.
+- [Review the proposed local-first design and parallel implementation plan](docs/plans/2026-11-29-local-first.md).
 - [Use the commands](knowledge-sync/README.md) for search, fact writing and proposal review.
 - [Operate the Git server](knowledge-server/README.md) and [semantic search](knowledge-semantic/README.md).
 - [Check the fleet rollout](docs/rollout.md) for migration status, host checks and recovery steps.
