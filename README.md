@@ -20,3 +20,14 @@ Run `just ci` for code and repository checks. Run `just package` to create a dis
 The [module map](sprawl.toml) lists which files own configuration, checkout setup, record validation, fact writes, proposal review, and Git sync. The managed server reads operator settings and enrollment during installation. Its receive hook uses the same record validators as the client.
 
 For the original deployment, see the [initial design](docs/design/2026-11-09-agent-knowledge-design.md) and [build plan](docs/plans/2026-11-09-agent-knowledge-build.md).
+
+### Use a local build scratch disk
+
+To put build and test temporary files on a scratch disk, set an existing writable directory in the Git-ignored `mise.local.toml`. For example:
+
+```toml
+[env]
+BUILD_SCRATCH_ROOT = "/mnt/build-scratch"
+```
+
+Run `mise exec -- just test`, or `just test` in a mise-activated shell. Each invocation prints its private directory and holds a directory lock until the command exits. Nested recipes share that directory. Pytest creates its fixtures there, and the disk’s cleanup job can reclaim it after the run. The same setting works with `just ci`, `just package`, and `just test-release`. Archives stay in `dist/`. Without the setting, each tool uses its usual temporary directory.

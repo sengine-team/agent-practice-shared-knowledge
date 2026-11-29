@@ -55,7 +55,7 @@ consumers = []
 # source lines plus 15%, following the existing project convention.
 [[module]]
 name = "release"
-paths = ["install.sh", "scripts/package-release"]
+paths = ["install.sh", "scripts/package-release", "scripts/with-build-scratch.sh"]
 budget_lines = 130
 reason = "Package and install the CLI archive, including its user receipt."
 owns = "Build the portable archive and install its local commands."

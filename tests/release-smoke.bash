@@ -16,7 +16,7 @@ if find "$release" -type f \( -name '*.pub' -o -name '*.pem' \) -print -quit | g
 fi
 
 # Discard credentials, config, author overrides, installed launchers and other user-specific state.
-env -i HOME="$scratch/home" PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C \
+env -i HOME="$scratch/home" TMPDIR="$scratch" PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C \
   GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file \
   bash -eu -o pipefail -s -- "$release" "$scratch" <<'SMOKE'
 release=$1 scratch=$2

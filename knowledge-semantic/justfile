@@ -17,7 +17,8 @@ typecheck:
 
 # Run the tests
 test:
-    uv run pytest
+    @../scripts/with-build-scratch.sh uv run pytest
 
 # Full gate; run before every commit
-ci: lint typecheck test
+ci:
+    @../scripts/with-build-scratch.sh "{{ just_executable() }}" lint typecheck test

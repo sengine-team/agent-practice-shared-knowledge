@@ -9,20 +9,29 @@ default:
     @just --list --unsorted
 
 # Full gate; run before every commit
-ci: test agent-practice-docs (agent-practice-sprawl "--full" "--strict" "--no-update")
+ci:
+    @scripts/with-build-scratch.sh "{{ just_executable() }}" _ci
+
+_ci: _test docgraph (sprawl "--full" "--strict" "--no-update")
 
 # test-mcp runs before test-bash: uv creates knowledge-mcp/.venv, whose python
 # tests/test-knowledge-project-names.bash uses to run the MCP server.
 # Package the checked-in runtime and user manuals
 package:
-    scripts/package-release
+    @scripts/with-build-scratch.sh scripts/package-release
 
 # Test the committed archive in a fresh, disposable home
 test-release:
+    @scripts/with-build-scratch.sh "{{ just_executable() }}" _test-release
+
+_test-release:
     bash tests/release-smoke.bash "$(scripts/package-release)"
 
 # Lint the Bash, then run every test suite
-test: lint-bash test-semantic test-mcp test-bash
+test:
+    @scripts/with-build-scratch.sh "{{ just_executable() }}" _test
+
+_test: lint-bash test-semantic test-mcp _test-bash
 
 # ShellCheck every Bash file, and shfmt the files written in this repo
 lint-bash:
@@ -31,10 +40,11 @@ lint-bash:
     # New test files: shfmt applies to them, so they stay out of moved_bash.
     new_tests=(tests/test-knowledge-plugin.bash tests/test-knowledge-docs.bash
       tests/test-knowledge-semantic-install.bash tests/test-knowledge-project-names.bash
-      tests/test-knowledge-config.bash tests/test-knowledge-local.bash tests/test-knowledge-adopt.bash)
+      tests/test-knowledge-config.bash tests/test-knowledge-local.bash tests/test-knowledge-adopt.bash
+      tests/test-knowledge-build-scratch.bash)
     # Bash files written in this repo: ShellCheck and shfmt -i 2 -ci. Add each new file here.
     new_bash=(plugin/hooks/session-start plugin/mcp/knowledge-mcp knowledge-mcp/bin/knowledge-mcp
-      scripts/build-plugin scripts/package-release tests/release-smoke.bash install.sh
+      scripts/build-plugin scripts/package-release scripts/with-build-scratch.sh tests/release-smoke.bash install.sh
       knowledge-sync/bin/agent-knowledge knowledge-sync/lib/config.sh "${new_tests[@]}")
     client_libs=(knowledge-sync/lib/knowledge-remember-*.sh knowledge-sync/lib/adopt.sh
       knowledge-sync/lib/git-checkout.sh knowledge-sync/lib/local-*.sh
@@ -59,14 +69,17 @@ lint-bash:
 
 # Lint, type check and test knowledge-semantic
 test-semantic:
-    {{ just_executable() }} -f knowledge-semantic/justfile lint typecheck test
+    @scripts/with-build-scratch.sh "{{ just_executable() }}" -f knowledge-semantic/justfile lint typecheck test
 
 # Lint, type check and test knowledge-mcp
 test-mcp:
-    {{ just_executable() }} -f knowledge-mcp/justfile lint typecheck test
+    @scripts/with-build-scratch.sh "{{ just_executable() }}" -f knowledge-mcp/justfile lint typecheck test
 
 # Run every tests/test-knowledge-*.bash, even after one fails, then name the failed ones
 test-bash:
+    @scripts/with-build-scratch.sh "{{ just_executable() }}" _test-bash
+
+_test-bash:
     #!/usr/bin/env bash
     set -euo pipefail
     failed=()

@@ -5,5 +5,4 @@ __pycache__/
 .venv/
 .ruff_cache/
 .pytest_cache/
-
-/.agent-practice-docs/
+/mise.local.toml
