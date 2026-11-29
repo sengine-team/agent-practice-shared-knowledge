@@ -22,7 +22,7 @@ version="$(tr -d '[:space:]' <"$release/VERSION")" || die "cannot read $release/
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]] || die "invalid VERSION in $release"
 bin="$HOME/.local/bin"
 receipt="${XDG_STATE_HOME:-$HOME/.local/state}/installed-components/agent-knowledge"
-commands=(agent-knowledge knowledge-remember knowledge-sync)
+commands=(agent-knowledge knowledge-remember knowledge-sync knowledge-review)
 for name in "${commands[@]}"; do
   source_path="$release/knowledge-sync/bin/$name"
   [[ -x $source_path ]] || die "missing executable $source_path"

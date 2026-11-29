@@ -14,15 +14,28 @@ release="$scratch/unpacked release"
 mkdir -p "$release"
 cp -r "$root"/{install.sh,VERSION,knowledge-sync,knowledge-server} "$release/"
 
-export HOME="$scratch/home"
-export XDG_CONFIG_HOME="$HOME/.config"
-export XDG_DATA_HOME="$HOME/.local/share"
-export XDG_STATE_HOME="$HOME/.local/state"
-export XDG_CACHE_HOME="$HOME/.cache"
-export KNOWLEDGE_HOSTNAME=testhost
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
-unset KNOWLEDGE_CONFIG
-mkdir -p "$HOME" "$scratch/bin"
+"$release/install.sh" --user
+"$release/install.sh" --user
+bin="$HOME/.local/bin"
+receipt="$XDG_STATE_HOME/installed-components/agent-knowledge"
+for name in agent-knowledge knowledge-remember knowledge-sync knowledge-review; do
+  [[ "$(readlink "$bin/$name")" == "$release/knowledge-sync/bin/$name" ]]
+done
+[[ "$(cat "$receipt/source")" == "$release" ]]
+[[ "$(cat "$receipt/version")" == "$(cat "$release/VERSION")" ]]
+[[ ! -e "$HOME/.ssh" && ! -e "$HOME/.agents" && ! -e "$XDG_CONFIG_HOME" && ! -e "$XDG_DATA_HOME" ]]
+"$bin/agent-knowledge" setup
+"$bin/agent-knowledge" doctor
+"$bin/knowledge-sync" >"$scratch/sync-off" 2>&1
+grep -qi 'off' "$scratch/sync-off"
+unit="$release/knowledge-sync/systemd/knowledge-sync.service"
+grep -Fxq 'ExecStart=%h/.local/bin/knowledge-sync' "$unit"
+if grep -q '^Environment=KNOWLEDGE_REPO=' "$unit"; then
+  echo 'optional timer overrides the user config' >&2
+  exit 1
+fi
+printf 'Sample guide.\n' | "$bin/knowledge-remember" fact guide --writer agent:demo
+"$bin/knowledge-remember" show guide | grep -Fxq 'Sample guide.'
 
 cat >"$scratch/bin/systemctl" <<'FAKE'
 #!/usr/bin/env bash
