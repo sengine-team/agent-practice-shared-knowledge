@@ -34,6 +34,9 @@
     },
     "module-capability": {},
     "module-cluster": {
+      "checkout-setup::clusters": {
+        "value": 0
+      },
       "knowledge-server::clusters": {
         "value": 0
       },
@@ -45,6 +48,30 @@
       },
       "knowledge_semantic::clusters": {
         "value": 1
+      },
+      "managed-sync::clusters": {
+        "value": 0
+      },
+      "plugin::clusters": {
+        "value": 0
+      },
+      "record-validation::clusters": {
+        "value": 0
+      },
+      "records::clusters": {
+        "value": 0
+      },
+      "release::clusters": {
+        "value": 0
+      },
+      "review::clusters": {
+        "value": 0
+      },
+      "server-setup::clusters": {
+        "value": 0
+      },
+      "settings::clusters": {
+        "value": 0
       }
     },
     "module-cochange": {},
@@ -86,17 +113,11 @@
     "smell-narrating-comment": {},
     "smell-numbered-name": {},
     "smell-or-true": {
-      "knowledge-semantic/deploy/install.sh::<module>": {
-        "value": 1
-      },
       "knowledge-server/lib/proposal.sh::proposal_diff_problem": {
         "value": 1
       },
       "knowledge-server/lib/secret-scan.sh::secret_scan": {
         "value": 1
-      },
-      "knowledge-sync/install.sh::<module>": {
-        "value": 2
       },
       "knowledge-sync/lib/alert.sh::<module>": {
         "value": 1
@@ -112,9 +133,6 @@
       },
       "tests/test-knowledge-review.bash::<module>": {
         "value": 4
-      },
-      "tests/test-knowledge-sync-install.bash::<module>": {
-        "value": 1
       },
       "tests/test-knowledge-sync.bash::<module>": {
         "value": 1
