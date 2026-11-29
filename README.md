@@ -17,4 +17,6 @@ Start with the [installation guide](docs/install.md) for the first fact, version
 
 Run `just ci` for code and repository checks. Run `just package` to create a distributable archive from the current commit. The [local-first implementation plan](docs/plans/2026-11-29-local-first.md) describes the architecture and acceptance checks. The [original rollout](docs/rollout.md) records the deployment history of earlier releases.
 
+The [module map](sprawl.toml) lists which files own configuration, checkout setup, record validation, fact writes, proposal review, and Git sync. The managed server reads operator settings and enrollment during installation. Its receive hook uses the same record validators as the client.
+
 For the original deployment, see the [initial design](docs/design/2026-11-09-agent-knowledge-design.md) and [build plan](docs/plans/2026-11-09-agent-knowledge-build.md).

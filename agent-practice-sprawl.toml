@@ -7,10 +7,10 @@ source = [
   "knowledge-server/git-shell-commands/knowledge-shell",
   "knowledge-server/hooks/pre-receive",
   "knowledge-server/hooks/post-receive",
-  "knowledge-sync/bin/knowledge-*",
+  "knowledge-sync/bin/*", "knowledge-sync/lib/*.jq",
   "plugin/hooks/session-start",
   "plugin/mcp/knowledge-mcp",
-  "scripts/build-plugin",
+  "scripts/build-plugin", "scripts/package-release",
 ]
 tests = ["tests/**", "**/tests/**", "**/test_*.py", "**/*_test.py", "**/*.test.*", "**/*.spec.*"]
 generated = []
@@ -51,21 +51,79 @@ owns = "The meaning-based search service over the facts"
 capabilities = ["database", "network", "subprocess"]
 consumers = []
 
+# Count specific owners before the parent path. New budgets use measured nonblank
+# source lines plus 15%, following the existing project convention.
+[[module]]
+name = "release"
+paths = ["install.sh", "scripts/package-release"]
+budget_lines = 130
+reason = "Package and install the CLI archive, including its user receipt."
+owns = "Build the portable archive and install its local commands."
+
+[[module]]
+name = "server-setup"
+paths = ["knowledge-server/install-server.sh", "knowledge-server/setup/**", "knowledge-server/server.conf", "knowledge-server/keys/**"]
+budget_lines = 257
+reason = "Operator provisioning and enrollment run only during server installation."
+owns = "Provision the Git service and enrolled SSH roles."
+
+[[module]]
+name = "record-validation"
+paths = ["knowledge-server/lib/**"]
+budget_lines = 235
+reason = "Shared record validators run on the client and at receive time."
+owns = "Validate fact and proposal content and the paths each role can write."
+
 [[module]]
 name = "knowledge-server"
 paths = ["knowledge-server/**"]
-budget_lines = 412
-reason = "Set by sprawl init 2026-11-27: current size plus 15%. Owner to review."
-owns = "The push checks and agent keys on omarchy-basement"
+budget_lines = 276
+reason = "240 lines plus 15% after extracting setup and shared validators."
+owns = "Authorize SSH Git sessions and check incoming pushes."
 capabilities = []
 consumers = []
+
+[[module]]
+name = "settings"
+paths = ["knowledge-sync/lib/config.*"]
+budget_lines = 214
+reason = "One shared resolver serves the CLI, sync and semantic service."
+owns = "Resolve versioned user settings, overrides and their provenance."
+
+[[module]]
+name = "checkout-setup"
+paths = ["knowledge-sync/bin/agent-knowledge", "knowledge-sync/install.sh", "knowledge-sync/lib/adopt.sh", "knowledge-sync/lib/local-*.sh"]
+budget_lines = 516
+reason = "Bootstrap, diagnose or explicitly adopt the user's selected checkout."
+owns = "Manage checkout setup, diagnosis and adoption."
+
+[[module]]
+name = "records"
+paths = ["knowledge-sync/bin/knowledge-remember", "knowledge-sync/lib/knowledge-remember-*.sh"]
+budget_lines = 812
+reason = "Group the established read and write commands with their transaction and index code."
+owns = "Record facts and proposals and read and rank the local facts."
+
+[[module]]
+name = "review"
+paths = ["knowledge-sync/bin/knowledge-review", "knowledge-sync/lib/review*.sh"]
+budget_lines = 334
+reason = "Review uses a separate Git transaction to approve or reject a proposal."
+owns = "Apply or reject a proposal and publish the reviewed commit."
+
+[[module]]
+name = "managed-sync"
+paths = ["knowledge-sync/lib/alert.sh", "knowledge-sync/lib/sync-managed*.sh"]
+budget_lines = 201
+reason = "Managed transport adds role-aware recovery and operator alerts."
+owns = "Recover managed-server conflicts and alert the operator."
 
 [[module]]
 name = "knowledge-sync"
 paths = ["knowledge-sync/**"]
 budget_lines = 240
-reason = "Set by sprawl init 2026-11-27: current size plus 15%. Owner to review."
-owns = "The client commands that read, write, sync and review facts on each machine"
+reason = "Existing client budget retained for Git transport and its timer."
+owns = "Coordinate checkout locks and synchronize the selected Git branch through its remote."
 capabilities = []
 consumers = []
 
@@ -74,6 +132,7 @@ name = "plugin"
 paths = ["plugin/**", "scripts/build-plugin"]
 budget_lines = 302
 reason = "262 measured lines plus 15% for packaging and plugin entry points."
+owns = "Package and launch the agent integrations and their session hooks."
 
 [[module]]
 name = "unassigned"

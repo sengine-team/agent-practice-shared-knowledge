@@ -36,7 +36,9 @@ lint-bash:
     new_bash=(plugin/hooks/session-start plugin/mcp/knowledge-mcp knowledge-mcp/bin/knowledge-mcp
       scripts/build-plugin scripts/package-release tests/release-smoke.bash install.sh
       knowledge-sync/bin/agent-knowledge knowledge-sync/lib/config.sh "${new_tests[@]}")
-    remember_libs=(knowledge-sync/lib/knowledge-remember-*.sh)
+    client_libs=(knowledge-sync/lib/knowledge-remember-*.sh knowledge-sync/lib/adopt.sh
+      knowledge-sync/lib/git-checkout.sh knowledge-sync/lib/local-*.sh
+      knowledge-sync/lib/review-git.sh knowledge-sync/lib/sync-*.sh)
     # Bash files moved from machine-configuration-common: ShellCheck only, never reformatted, so
     # their history stays readable. Every tests/test-knowledge-*.bash not in new_tests is one.
     moved_bash=(knowledge-semantic/deploy/install.sh knowledge-server/git-shell-commands/knowledge-shell
@@ -48,10 +50,11 @@ lint-bash:
       case " ${new_tests[*]} " in *" $t "*) ;; *) moved_bash+=("$t") ;; esac
     done
     shellcheck -x "${moved_bash[@]}" "${new_bash[@]}"
-    # These libraries share the CLI's context. Lint them through their source directives.
-    shellcheck -ax knowledge-sync/bin/knowledge-remember knowledge-sync/bin/agent-knowledge
+    # Source the libraries through the entry points that supply their variables.
+    shellcheck -ax knowledge-sync/bin/{knowledge-remember,agent-knowledge,knowledge-sync,knowledge-review}
+    shellcheck -x knowledge-server/setup/*.sh
     if command -v shfmt >/dev/null; then shfmt=(shfmt); else shfmt=(uvx --from shfmt-py shfmt); fi
-    out="$("${shfmt[@]}" -l -i 2 -ci "${new_bash[@]}" "${remember_libs[@]}" knowledge-sync/lib/adopt.sh)"
+    out="$("${shfmt[@]}" -l -i 2 -ci "${new_bash[@]}" "${client_libs[@]}" knowledge-server/setup/*.sh)"
     if [ -n "$out" ]; then printf 'shfmt would reformat:\n%s\n' "$out"; exit 1; fi
 
 # Lint, type check and test knowledge-semantic

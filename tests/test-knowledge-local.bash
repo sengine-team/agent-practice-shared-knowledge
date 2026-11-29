@@ -136,7 +136,7 @@ check 'setup persists the CLI settings' jq -e \
 bundle="$scratch/bundle"
 mkdir -p "$bundle"/{bin,lib}
 cp "$remember" "$bundle/bin/"
-cp "$root/knowledge-sync/lib/"{config.sh,config.jq,knowledge-remember-read.sh,knowledge-remember-write.sh} "$bundle/lib/"
+cp "$root/knowledge-sync/lib/"{config.sh,config.jq} "$root"/knowledge-sync/lib/knowledge-remember-*.sh "$bundle/lib/"
 cp "$root/knowledge-server/lib/"{agent-paths.sh,fact-check.sh,secret-scan.sh,proposal.sh} "$bundle/lib/"
 export SYNC_LOG="$scratch/sync.log"
 cat >"$bundle/bin/knowledge-sync" <<'SYNC'
@@ -164,7 +164,9 @@ jq '.semantic = {enabled:true, url:"http://127.0.0.1:9/synthetic"}' "$config" >"
 run "$cli" doctor --config "$semantic_config"
 check 'doctor does not contact the configured semantic service' test ! -e "$scratch/network.log"
 check 'doctor reports that an endpoint is configured' grep -Fq 'Semantic endpoint: configured (config)' "$scratch/out"
-check 'doctor redacts the endpoint' test "$(grep -cF '127.0.0.1' "$scratch/out" || true)" -eq 0
+endpoint_status=0
+grep -Fq '127.0.0.1' "$scratch/out" || endpoint_status=$?
+check 'doctor redacts the endpoint' test "$endpoint_status" -eq 1
 run env KNOWLEDGE_SEMANTIC_URL='' "$remember" --config "$semantic_config" search guide
 check 'empty semantic environment override disables the configured service' test ! -e "$scratch/network.log"
 run "$remember" --config "$semantic_config" search --keyword guide

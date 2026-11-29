@@ -1,6 +1,24 @@
 # shellcheck shell=bash
 # Managed-server recovery and the side effects that accompany it.
 
+sync_managed_load_policy() {
+  local name candidate found
+  # shellcheck source=knowledge-sync/lib/alert.sh
+  . "$here/../lib/alert.sh"
+  for name in agent-paths.sh fact-check.sh; do
+    found=false
+    for candidate in "$here/../../knowledge-server/lib/$name" "$here/../lib/$name" "$here/$name"; do
+      if [[ -f $candidate ]]; then
+        # shellcheck source=/dev/null
+        . "$candidate"
+        found=true
+        break
+      fi
+    done
+    [[ $found == true ]] || die "cannot find $name"
+  done
+}
+
 sync_managed_finish() {
   local enabled changed
   if ! printf '0\n' >"$fail_count_file" 2>/dev/null; then

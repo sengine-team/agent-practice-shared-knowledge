@@ -32,7 +32,9 @@ for name in "${commands[@]}"; do
       die "$dest already exists. Save and move the existing launcher before cutover."
   fi
 done
-for lib in config.sh config.jq knowledge-remember-read.sh knowledge-remember-write.sh adopt.sh; do
+client_libs=(config.sh config.jq adopt.sh alert.sh local-store.sh local-diagnostics.sh git-checkout.sh review-git.sh sync-git.sh sync-managed.sh
+  knowledge-remember-{read,write,fact,proposal}.sh)
+for lib in "${client_libs[@]}"; do
   [[ -r "$release/knowledge-sync/lib/$lib" ]] || die "missing knowledge-sync/lib/$lib"
 done
 for lib in agent-paths.sh fact-check.sh secret-scan.sh proposal.sh; do
