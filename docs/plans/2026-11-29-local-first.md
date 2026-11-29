@@ -39,9 +39,17 @@ Reuse Bash, Git, jq, the current filesystem lock, and the existing fact validato
 
 Keep one shared settings resolver and one setup/diagnostic command. Reuse the three existing client commands and their validators. Hosted Git uses the installed Git client. It needs no provider SDK or additional service.
 
+| Item | Budget | Planned | Over by | Reason |
+|---|---|---|---|---|
+| New modules or packages | 3 | 1 | 0 | Shared configuration resolver |
+| New external services or daemons | 0 | 0 | 0 | Reuse the optional semantic service |
+| New protocols or wire formats | 0 | 0 | 0 | Use Git and the existing MCP and semantic APIs |
+| New abstraction layers or wrappers around a framework | 0 | 0 | 0 | |
+| New lines, estimated | unset | 2200 | 0 | Includes user commands, migration, packaging, and tests |
+
 ## Library search
 
-Git handles transport and credential selection. The current shell tooling already uses jq to parse JSON, and the MCP wrapper already delegates to the CLI. Reuse both.
+Not needed: Git handles transport and credential selection. The current shell tooling already uses jq to parse JSON, and the MCP wrapper already delegates to the CLI. Reuse both.
 
 ## What must change from the current release
 
