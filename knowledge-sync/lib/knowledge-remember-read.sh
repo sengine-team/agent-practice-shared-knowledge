@@ -1,0 +1,214 @@
+# shellcheck shell=bash
+# Fact lookup, local search indexing, and fusion with semantic search results.
+
+list_facts() { # list_facts FILE... -> "SLUG: first body line" per file
+  local f
+  for f in "$@"; do
+    printf '%s: %s\n' "$(basename "$f" .md)" "$(first_body_line "$f")"
+  done
+}
+
+sql_quote() { # sql_quote TEXT -> TEXT as an SQL string literal
+  local s="${1//\'/\'\'}"
+  printf "'%s'" "$s"
+}
+
+fact_body() { # fact_body FILE -> the lines after the frontmatter
+  awk 'NR == 1 && $0 == "---" { fm = 1; next }
+       fm && $0 == "---" { fm = 0; next }
+       !fm' "$1"
+}
+
+search_index() { # search_index -> path of a current full-text index of the facts, or fail
+  command -v sqlite3 >/dev/null 2>&1 || return 1
+  local db head built f tmpdb
+  db="$(git rev-parse --git-dir)/knowledge-search.sqlite"
+  head="$(git rev-parse HEAD 2>/dev/null)" || return 1
+  if [ -s "$db" ]; then
+    built="$(sqlite3 "$db" "select value from meta where key = 'commit'" 2>/dev/null || true)"
+    if [ "$built" = "$head" ] && [ -z "$(git status --porcelain -- knowledge/facts)" ]; then
+      printf '%s\n' "$db"
+      return 0
+    fi
+  fi
+  tmpdb="$(mktemp "$db.XXXXXX")"
+  {
+    printf 'begin;\n'
+    printf "create virtual table facts using fts5(slug, body, first unindexed, tokenize='porter unicode61');\n"
+    printf 'create table meta (key text primary key, value text);\n'
+    printf "insert into meta values ('commit', %s);\n" "$(sql_quote "$head")"
+    shopt -s nullglob
+    for f in knowledge/facts/*.md; do
+      printf 'insert into facts values (%s, %s, %s);\n' \
+        "$(sql_quote "$(basename "$f" .md | tr '-' ' ')")" \
+        "$(sql_quote "$(fact_body "$f")")" \
+        "$(sql_quote "$(basename "$f" .md): $(first_body_line "$f")")"
+    done
+    printf 'commit;\n'
+  } | sqlite3 "$tmpdb" >/dev/null 2>&1 || {
+    rm -f "$tmpdb"
+    return 1
+  }
+  mv -f "$tmpdb" "$db"
+  printf '%s\n' "$db"
+}
+
+grep_search() { # grep_search TERM... -> facts containing every term, in name order
+  local files=() f term keep
+  shopt -s nullglob
+  for f in knowledge/facts/*.md; do
+    keep=1
+    for term in "$@"; do
+      grep -qiF -- "$term" "$f" || {
+        keep=0
+        break
+      }
+    done
+    [ "$keep" -eq 0 ] || files+=("$f")
+  done
+  [ "${#files[@]}" -gt 0 ] || return 0
+  list_facts "${files[@]}"
+}
+
+keyword_search() { # keyword_search TERM... -> "slug: first" lines, best first
+  local db query="" term out
+  # Each term is a quoted FTS5 phrase; OR ranks facts with more of the terms higher.
+  for term in "$@"; do
+    term="${term//\"/\"\"}"
+    query="${query:+$query OR }\"$term\""
+  done
+  if db="$(search_index)" &&
+    out="$(sqlite3 "$db" "select first from facts where facts match $(sql_quote "$query") order by bm25(facts, 3.0, 1.0) limit 40" 2>/dev/null)"; then
+    [ -z "$out" ] || printf '%s\n' "$out"
+  else
+    local found=()
+    mapfile -t found < <(grep_search "$@")
+    [ "${#found[@]}" -eq 0 ] || printf '%s\n' "${found[@]:0:40}"
+  fi
+}
+
+# semantic_search TERM... -> "slug: first" lines from the semantic service.
+# Never sends project=: the service's boosted list is longer and reordered, and fusing it
+# would push untagged facts out of the top 20. cmd_search boosts after fusion instead.
+semantic_search() {
+  local url="${KNOWLEDGE_SEMANTIC_URL-http://100.91.221.97:8765}" min="${KNOWLEDGE_SEMANTIC_MIN:-0.45}"
+  [ -n "$url" ] || return 1
+  command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 || return 1
+  local limit="${KNOWLEDGE_SEMANTIC_TIMEOUT:-3}" outer
+  # A positive number, whole or fractional; anything else (or 0) means the default.
+  [[ "$limit" =~ ^[0-9]+(\.[0-9]+)?$ ]] && [[ "$limit" =~ [1-9] ]] || limit=3
+  outer="$(awk -v l="$limit" 'BEGIN { printf "%.3f", l + 1 }')"
+  # curl -m bounds the transfer; timeout also bounds a curl that hangs elsewhere.
+  timeout -k 1 "$outer" curl -fsS -m "$limit" --get --data-urlencode "q=$*" --data k=10 \
+    "$url/search" 2>/dev/null |
+    jq -r --argjson min "$min" '.results[] | select(.score >= $min) | "\(.slug): \(.first)"' 2>/dev/null
+}
+
+# fuse LIST_A LIST_B -> the two ranked "slug: first" lists merged by reciprocal rank (k = 60):
+# a fact near the top of either list, or in both, comes first. At most 40 lines.
+fuse() {
+  awk -F': ' '
+    FNR == 1 { list++ }
+    NF { slug = $1; rank[list, slug] = FNR; score[slug] += 1 / (60 + FNR); if (!(slug in line)) line[slug] = $0 }
+    END { for (s in score) printf "%.8f\t%s\n", score[s], line[s] }
+  ' "$1" "$2" | sort -t "$(printf '\t')" -k1,1gr -k2,2 | head -n 40 | cut -f2-
+}
+
+print_tagged() { # print_tagged "slug: first" -> the line, with " [project]" after the slug when tagged
+  local slug="${1%%: *}" tag
+  # Slugs can come from the remote semantic service: never build a path from a bad one.
+  valid_slug "$slug" || return 0
+  tag="$(fact_project "knowledge/facts/$slug.md" 2>/dev/null)" || tag=""
+  if [ -n "$tag" ]; then
+    printf '%s [%s]: %s\n' "$slug" "$tag" "${1#*: }"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
+cmd_search() {
+  local keyword_only=0 project all=0 given=0
+  project="$(project_of "$caller_dir")"
+  valid_project "$project" || project=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --keyword)
+        keyword_only=1
+        shift
+        ;;
+      --all)
+        all=1
+        shift
+        ;;
+      --project)
+        [ "$#" -ge 2 ] || die 2 "--project needs a name"
+        valid_project "$2" || die 2 "bad project name: $2"
+        project="$2"
+        given=1
+        shift 2
+        ;;
+      *) break ;;
+    esac
+  done
+  [ "$all" -eq 0 ] || [ "$given" -eq 0 ] || die 2 "--project and --all cannot be used together"
+  [ "$all" -eq 0 ] || project=""
+  [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember search [--keyword] [--project NAME | --all] TERM..."
+  local kw sem out slug line
+  local lines=() shown=()
+  kw="$(mktemp)"
+  sem="$(mktemp)"
+  trap 'rm -f "$kw" "$sem"' EXIT
+  keyword_search "$@" >"$kw"
+  if [ "$keyword_only" -eq 0 ] && semantic_search "$@" >"$sem" && [ -s "$sem" ]; then
+    out="$(fuse "$kw" "$sem")"
+  else
+    out="$(cat "$kw")"
+  fi
+  rm -f "$kw" "$sem"
+  trap - EXIT
+  [ -n "$out" ] || {
+    printf 'knowledge-remember: no fact matches\n' >&2
+    return 0
+  }
+  mapfile -t lines <<<"$out"
+  if [ -z "$project" ]; then
+    shown=("${lines[@]:0:20}")
+  else
+    for line in "${lines[@]}"; do
+      slug="${line%%: *}"
+      [ "$(fact_project "knowledge/facts/$slug.md" 2>/dev/null)" = "$project" ] && shown+=("$line")
+    done
+    for line in "${lines[@]:0:20}"; do
+      slug="${line%%: *}"
+      [ "$(fact_project "knowledge/facts/$slug.md" 2>/dev/null)" = "$project" ] || shown+=("$line")
+    done
+  fi
+  for line in "${shown[@]}"; do
+    print_tagged "$line"
+  done
+}
+
+cmd_index() {
+  local project="" f line
+  if [ "${1-}" = --project ]; then
+    [ "$#" -ge 2 ] || die 2 "--project needs a name"
+    valid_project "$2" || die 2 "bad project name: $2"
+    project="$2"
+    shift 2
+  fi
+  [ "$#" -eq 0 ] || die 2 "usage: knowledge-remember index [--project NAME]"
+  shopt -s nullglob
+  local files=()
+  for f in knowledge/facts/*.md; do
+    [ -z "$project" ] || [ "$(fact_project "$f")" = "$project" ] || continue
+    files+=("$f")
+  done
+  [ "${#files[@]}" -eq 0 ] || list_facts "${files[@]}" | while IFS= read -r line; do print_tagged "$line"; done
+}
+
+cmd_show() {
+  [ "$#" -eq 1 ] || die 2 "usage: knowledge-remember show SLUG"
+  valid_slug "$1" || die 2 "slug must be lowercase letters, digits and dashes: $1"
+  [ -f "knowledge/facts/$1.md" ] || die 1 "no fact named $1"
+  cat "knowledge/facts/$1.md"
+}

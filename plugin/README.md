@@ -1,3 +1,8 @@
+---
+kind: reference
+status: active
+last_verified: 2026-11-29
+---
 # agent-knowledge plugin
 
 This plugin lets Claude Code and Codex search and write the owner's shared agent facts. It

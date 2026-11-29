@@ -5,12 +5,16 @@ last_verified: 2026-11-27
 ---
 # Roll out agent-knowledge
 
-The rollout moves the four machines from the code in the common repo to the code in this repo, one
-checked step at a time. Nothing is removed until every check passes.
+## Trigger
 
-Every step below needs the owner's approval before it runs. That includes the steps that only
-install files in the owner's home, because they change the links the shared rules depend on. Each
-step names its machine, its command, its check and its undo.
+Use this runbook for the four-machine migration from the common repo. For a routine client or
+plugin install, start with the [install manual](install.md). The steps below record the original
+rollout and the checks still required before removal.
+
+## Preconditions
+
+Get the owner's approval for each step. Even the client steps change the links the shared rules
+depend on. Finish the checks for all four machines before removing code from the common repo.
 
 ## Where the rollout stands
 
@@ -27,6 +31,11 @@ Checked on omarchy-main on 2026-11-27 unless a line says otherwise.
 - Step 6: the removal commit is still prepared and uncommitted in
   `/home/ntw/machine-configuration-common-agent-knowledge`. The common repo still has its own
   `knowledge-sync/`.
+- On 2026-11-27, the automatic approval and nightly review units still ran tools from the common
+  checkout. The branch `run/20261127-port-common-knowledge` ports those tools and related server
+  changes. Before step 6, ship that work and add a runbook to install, verify and roll back those
+  jobs. The shared fact
+  `agent-knowledge-common-repo-drift-20261127` records the check.
 - Step 7: the proposal is not in `knowledge/inbox/`. Its text is in
   [proposal/agents-md-knowledge-skill.md](proposal/agents-md-knowledge-skill.md).
 - Step 8: none of the facts listed in [backfill.md](backfill.md) has a `project:` tag yet.
@@ -35,6 +44,11 @@ Checked on omarchy-main on 2026-11-27 unless a line says otherwise.
 
 Before step 6, run both checks above Step 6 again on all four machines.
 
+## Steps
+
+The examples below use the original rollout's version and paths. For a new checkout, follow the
+[install manual](install.md#get-a-release-checkout) and use the selected tag throughout.
+
 ## Before you start: make a release checkout
 
 Needs owner approval: yes.
@@ -42,7 +56,7 @@ Needs owner approval: yes.
 Never install from the working tree. Install from a release checkout of the tag `v<version>`. The
 links, the timer and the semantic service all point into that checkout, so leave it in place.
 
-On omarchy-main, which holds the repo:
+For an offline release checkout on the machine with the source repository:
 
 ```bash
 cd /mnt/work/projects/agent-knowledge
@@ -51,7 +65,8 @@ git tag -l 'v*'
 git worktree add ~/.local/share/agent-knowledge/0.1.0 v0.1.0
 ```
 
-On another machine, the owner copies a bundle over. Make it on omarchy-main, then clone it there:
+To install without GitHub access, make a bundle on omarchy-main, then copy and clone it on the
+other machine:
 
 ```bash
 git -C /mnt/work/projects/agent-knowledge bundle create /tmp/agent-knowledge-0.1.0.bundle v0.1.0
@@ -774,3 +789,13 @@ Check: on every machine, `knowledge-sync` exits 0, the timer is listed, the plug
 `knowledge-remember search` answers from the semantic service.
 
 Undo: nothing was removed, so nothing to restore.
+
+## Verification
+
+Use each step's check on the named machine. Before removing code, also run the
+[four-machine checks before step 6](#before-step-6-check-every-machine).
+
+## Rollback
+
+Follow the undo instructions in the step that failed. Keep the previous release checkouts, saved
+links, hook files and receipts listed in [step 9](#step-9-remove-nothing-until-each-check-passes).

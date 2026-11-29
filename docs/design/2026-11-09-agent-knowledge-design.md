@@ -6,6 +6,8 @@ last_verified: 2026-11-27
 # agent-knowledge: shared agent knowledge as its own tool, with project scope and a plugin
 
 Status: approved by the owner in chat on 2026-11-09, and built. Released as v0.1.0 on 2026-11-10.
+This spec records the original design and constraints. See the [install manual](../install.md) for
+current setup and the [rollout runbook](../rollout.md) for fleet status.
 
 ## What this is and why
 
@@ -103,7 +105,7 @@ The fix is to move the code into this repo, add project scope, and ship it as a 
   Prepare the rollout steps and a version to install, then stop and ask. The
   `release-and-deploy` skill covers the rollout.
 - Keep the old paths working until the owner approves the cutover.
-- This repo has no remote yet. Do not create one.
+- The original build used a local repository. The owner kept the remote outside that build's scope.
 
 ## How to build it
 

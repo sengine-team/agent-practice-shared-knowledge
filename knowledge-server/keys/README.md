@@ -1,3 +1,8 @@
+---
+kind: reference
+status: active
+last_verified: 2026-11-29
+---
 # Knowledge server keys
 
 Each `*.pub` file here is one SSH public key allowed to reach the knowledge git server.

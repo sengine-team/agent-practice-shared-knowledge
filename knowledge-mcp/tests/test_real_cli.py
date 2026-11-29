@@ -2,8 +2,7 @@
 
 The MCP tools cannot pass --no-sync, so the CLI runs from a copy with no knowledge-sync
 beside it, and the PATH holds a stub that records the call instead of pushing anything.
-The copy must track the CLI's file reads: today that is knowledge-sync/bin/knowledge-remember
-plus knowledge-server/lib. If the CLI starts reading another file, copy it in the fixture too.
+The copy includes the CLI's libraries from knowledge-sync/lib and knowledge-server/lib.
 """
 
 from __future__ import annotations
@@ -19,6 +18,7 @@ from knowledge_mcp.tools import LINES_PREFIX, SHOW_PREFIX, Json, ToolOutcome, ca
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REAL_CLI = REPO_ROOT / "knowledge-sync" / "bin" / "knowledge-remember"
+SYNC_LIB = REPO_ROOT / "knowledge-sync" / "lib"
 SERVER_LIB = REPO_ROOT / "knowledge-server" / "lib"
 FACT = (
     "---\nmachine: omarchy-main\nverified: 2026-11-01\nsource: smoke\n"
@@ -37,6 +37,7 @@ def data_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     bin_dir.mkdir(parents=True)
     cli = bin_dir / "knowledge-remember"
     shutil.copy2(REAL_CLI, cli)
+    shutil.copytree(SYNC_LIB, tree / "knowledge-sync" / "lib")
     shutil.copytree(SERVER_LIB, tree / "knowledge-server" / "lib")
 
     stub_dir = tmp_path / "stubbin"

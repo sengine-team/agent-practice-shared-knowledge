@@ -132,6 +132,7 @@ build_has_layout() {
       check "${FUNCNAME[0]} ${p#"$out"/} $f is 0755" test "$(mode_of "$p/$f")" = 755
     done
     for f in lib/agent-paths.sh lib/fact-check.sh lib/proposal.sh lib/secret-scan.sh lib/alert.sh \
+      lib/knowledge-remember-read.sh lib/knowledge-remember-write.sh \
       mcp/run.py mcp/knowledge_mcp/__main__.py mcp/knowledge_mcp/tools.py mcp/knowledge_mcp/protocol.py \
       skills/using-knowledge/SKILL.md hooks/hooks.json README.md; do
       check "${FUNCNAME[0]} ${p#"$out"/} $f is 0644" test "$(mode_of "$p/$f")" = 644

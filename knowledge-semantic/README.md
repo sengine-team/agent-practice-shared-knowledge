@@ -1,3 +1,8 @@
+---
+kind: reference
+status: active
+last_verified: 2026-11-29
+---
 # knowledge-semantic
 
 `knowledge-semantic` answers meaning-based searches over the shared agent facts in
@@ -72,12 +77,14 @@ unless you pass `--host`, the git sync checkout, a cached model snapshot that co
 in place on basement. To turn lingering on elsewhere, run `loginctl enable-linger $USER`. The
 installer refuses to run without it.
 
-The code reaches basement as a release checkout of agent-knowledge, for example
-`~/.local/share/agent-knowledge/0.1.0` (see `docs/rollout.md`). Run the installer from that
-checkout. The facts come from the common checkout, so sync it first:
+Get the selected release on basement using the [install manual](../docs/install.md).
+Sync the common checkout before starting the service installer. Run these commands on basement:
 
 ```bash
-ssh omarchy-basement 'export PATH="$HOME/.local/bin:$PATH"; knowledge-sync; bash ~/.local/share/agent-knowledge/0.1.0/knowledge-semantic/deploy/install.sh'
+release="$HOME/.local/share/agent-knowledge/0.1.3"
+export PATH="$HOME/.local/bin:$PATH"
+knowledge-sync
+bash "$release/knowledge-semantic/deploy/install.sh"
 ```
 
 It syncs the Python environment into `~/.local/share/knowledge-semantic/venv`, outside the

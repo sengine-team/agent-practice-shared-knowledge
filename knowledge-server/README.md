@@ -1,3 +1,8 @@
+---
+kind: reference
+status: active
+last_verified: 2026-11-29
+---
 # Knowledge git server on omarchy-basement
 
 The knowledge repo's server is a bare repo on omarchy-basement. Every machine syncs with it, and it
@@ -31,16 +36,10 @@ approver key, so it could approve a proposal it wrote. It cannot push anything e
 
 ## Change the server
 
-Commit the change here, then from omarchy-main copy `knowledge-server/` to basement and rerun the
-installer as root. The rerun keeps the repo's history and puts back ownership, hooks and
-`authorized_keys`:
-
-```bash
-ssh omarchy-basement 'rm -rf ~/.cache/knowledge-server-install/knowledge-server && mkdir -p ~/.cache/knowledge-server-install'
-git -C /mnt/work/projects/machine-configuration-common archive main knowledge-server |
-  ssh omarchy-basement 'tar -x -C ~/.cache/knowledge-server-install'
-ssh root@omarchy-basement 'bash /home/ntw/.cache/knowledge-server-install/knowledge-server/install-server.sh'
-```
+Get the selected release on basement using the [install manual](../docs/install.md). Follow
+the [server deployment step](../docs/rollout.md#step-3-update-the-push-server-hooks-on-basement)
+for owner approval, comparison, installation and rollback. The installer keeps the facts repo's
+history and restores ownership, hooks and `authorized_keys`.
 
 A change to the sshd drop-in is copied to `/etc/ssh/sshd_config.d/` and checked with `sshd -t`
 before `systemctl reload sshd`.

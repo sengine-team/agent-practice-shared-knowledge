@@ -2,14 +2,14 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-SPRAWL := '/home/ntw/.claude/plugins/marketplaces/agent-plugins-local/plugins/sprawl/scripts/sprawl'
+SPRAWL := 'sprawl'
 
 # List recipes
 default:
     @just --list --unsorted
 
 # Full gate; run before every commit
-ci: test
+ci: test docgraph (sprawl "--full" "--strict" "--no-update")
 
 # test-mcp runs before test-bash: uv creates knowledge-mcp/.venv, whose python
 # tests/test-knowledge-project-names.bash uses to run the MCP server.
@@ -26,18 +26,22 @@ lint-bash:
     # Bash files written in this repo: ShellCheck and shfmt -i 2 -ci. Add each new file here.
     new_bash=(plugin/hooks/session-start plugin/mcp/knowledge-mcp knowledge-mcp/bin/knowledge-mcp
       scripts/build-plugin "${new_tests[@]}")
+    remember_libs=(knowledge-sync/lib/knowledge-remember-*.sh)
     # Bash files moved from machine-configuration-common: ShellCheck only, never reformatted, so
     # their history stays readable. Every tests/test-knowledge-*.bash not in new_tests is one.
     moved_bash=(knowledge-semantic/deploy/install.sh knowledge-server/git-shell-commands/knowledge-shell
       knowledge-server/hooks/post-receive knowledge-server/hooks/pre-receive
-      knowledge-server/install-server.sh knowledge-server/lib/*.sh knowledge-sync/bin/*
+      knowledge-server/install-server.sh knowledge-server/lib/*.sh
+      knowledge-sync/bin/knowledge-review knowledge-sync/bin/knowledge-sync
       knowledge-sync/install.sh knowledge-sync/lib/alert.sh)
     for t in tests/test-knowledge-*.bash; do
       case " ${new_tests[*]} " in *" $t "*) ;; *) moved_bash+=("$t") ;; esac
     done
     shellcheck -x "${moved_bash[@]}" "${new_bash[@]}"
+    # These libraries share the CLI's context. Lint them through their source directives.
+    shellcheck -ax knowledge-sync/bin/knowledge-remember
     if command -v shfmt >/dev/null; then shfmt=(shfmt); else shfmt=(uvx --from shfmt-py shfmt); fi
-    out="$("${shfmt[@]}" -l -i 2 -ci "${new_bash[@]}")"
+    out="$("${shfmt[@]}" -l -i 2 -ci "${new_bash[@]}" "${remember_libs[@]}")"
     if [ -n "$out" ]; then printf 'shfmt would reformat:\n%s\n' "$out"; exit 1; fi
 
 # Lint, type check and test knowledge-semantic
@@ -63,7 +67,14 @@ test-bash:
       exit 1
     fi
 
-# Observe mode: it reports and never fails, and is not part of the gate yet.
-# Compare the tree with the sprawl limits and baseline; pass options, such as --full
+# Check documentation and links in strict mode
+docgraph:
+    docgraph check --strict --summary
+
+# Rebuild the local documentation index
+docgraph-reindex:
+    docgraph reindex
+
+# Report growth findings in observe mode. Pass --full to include slower checks.
 sprawl *ARGS:
     {{ SPRAWL }} check {{ ARGS }}

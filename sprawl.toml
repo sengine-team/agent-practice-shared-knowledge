@@ -1,7 +1,17 @@
 [growth]
 mode = "observe"
 dup_min_lines = 8
-source = ["**/*.py", "**/*.sh"]
+source = [
+  "*.py", "**/*.py", "*.sh", "**/*.sh", "*.bash", "**/*.bash",
+  "knowledge-mcp/bin/knowledge-mcp",
+  "knowledge-server/git-shell-commands/knowledge-shell",
+  "knowledge-server/hooks/pre-receive",
+  "knowledge-server/hooks/post-receive",
+  "knowledge-sync/bin/knowledge-*",
+  "plugin/hooks/session-start",
+  "plugin/mcp/knowledge-mcp",
+  "scripts/build-plugin",
+]
 tests = ["tests/**", "**/tests/**", "**/test_*.py", "**/*_test.py", "**/*.test.*", "**/*.spec.*"]
 generated = []
 vendor = []
@@ -58,6 +68,12 @@ reason = "Set by sprawl init 2026-11-27: current size plus 15%. Owner to review.
 owns = "The client commands that read, write, sync and review facts on each machine"
 capabilities = []
 consumers = []
+
+[[module]]
+name = "plugin"
+paths = ["plugin/**", "scripts/build-plugin"]
+budget_lines = 302
+reason = "262 measured lines plus 15% for packaging and plugin entry points."
 
 [[module]]
 name = "unassigned"

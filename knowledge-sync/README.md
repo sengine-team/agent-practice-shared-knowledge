@@ -1,3 +1,8 @@
+---
+kind: reference
+status: active
+last_verified: 2026-11-29
+---
 # knowledge-sync
 
 These commands live in agent-knowledge. They work on the facts, which stay in the common repo
@@ -8,7 +13,7 @@ pushes with `~/.ssh/id_ed25519_knowledge_approver` over a connection kept open f
 that key exists, with no prompt, and otherwise with the owner's security key, which asks for a touch.
 `knowledge-remember` lets an agent write one fact or one proposal, commit it and push it.
 
-`install.sh` sets both up for the current user, from a release checkout of agent-knowledge. It
+Use the [install manual](../docs/install.md) to set up the client from a release checkout. `install.sh`
 configures the common repo named by `KNOWLEDGE_REPO`, else the current target of
 `~/.agents/common`, and exits 2 if there is neither. It also links `~/.agents/common` at that repo,
 the path the shared agent rules use on every machine. It records the host name and keeps git's

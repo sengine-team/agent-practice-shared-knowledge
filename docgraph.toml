@@ -6,9 +6,10 @@ roots = ['.']
 mode = "git"
 convention = "agent-index"
 freshness_days = 30
-include = ['*.md', 'docs/**/*.md']
+include = ['*.md', 'docs/**/*.md', 'knowledge-*/README.md', 'knowledge-server/keys/README.md', 'plugin/README.md']
+# CLAUDE.md is a symlink to AGENTS.md, which is indexed directly.
 # docs/proposal/ holds a proposal and a case copied verbatim into the common repo; no docgraph metadata there.
-exclude = ['docs/proposal/**', 'agent/**', 'agents/**', 'skills/**', 'prompts/**', '.claude/**', '.codex/**', '.cursor/**', '.docgraph/**']
+exclude = ['CLAUDE.md', 'docs/proposal/**', 'agent/**', 'agents/**', 'skills/**', 'prompts/**', '.claude/**', '.codex/**', '.cursor/**', '.docgraph/**']
 
 # Non-md files scanned for reverse references to indexed markdown docs.
 # Default hard-excludes (.git, .venv, node_modules, .worktrees, dot-dirs) always apply.
@@ -25,7 +26,7 @@ reference_exclude = ['agent/**', 'agents/**', 'skills/**', 'prompts/**', '.claud
 "issues/**" = { kind = "issue", status = "active" }
 "decisions/**" = { kind = "decision", status = "active" }
 
-# rules are ON; run `just ci` or CI with `docgraph check --advisory` until the baseline is clean, then drop --advisory.
+# `just docgraph` and `just ci` run the strict documentation check.
 [workflow]
 enabled = true
 enforce_frontmatter_on_touched = true

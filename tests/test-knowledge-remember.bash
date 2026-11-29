@@ -826,6 +826,26 @@ project_needs_no_libs() {
   check "${FUNCNAME[0]} index there still needs the libs" test "$code" -eq 1
 }
 
+reads_need_no_write_libs() {
+  local bundle="$scratch/read-only" command expected
+  mkdir -p "$bundle/bin" "$bundle/lib"
+  cp "$REMEMBER" "$bundle/bin/knowledge-remember"
+  cp "$ROOT/knowledge-sync/lib/knowledge-remember-read.sh" "$bundle/lib/"
+  for command in index search show; do
+    local args=("$command")
+    case "$command" in
+      index) expected='old-fact: Old fact text.' ;;
+      search) args+=(--keyword Old); expected='old-fact: Old fact text.' ;;
+      show) args+=(old-fact); expected="$(<"$A/knowledge/facts/old-fact.md")" ;;
+    esac
+    code=0
+    out="$("$bundle/bin/knowledge-remember" --repo "$A" "${args[@]}" 2>"$scratch/err")" || code=$?
+    check "${FUNCNAME[0]} $command exit 0" test "$code" -eq 0
+    check "${FUNCNAME[0]} $command output" test "$out" = "$expected"
+    check "${FUNCNAME[0]} $command no error" test ! -s "$scratch/err"
+  done
+}
+
 project_prints_nothing_otherwise() {
   caller_repo
   local d
@@ -932,7 +952,7 @@ for test_fn in \
   search_line_with_colon_and_bracket semantic_never_gets_project_param \
   search_boost_never_hides_with_semantic semantic_slug_traversal_skipped search_boost_on_fts5_path project_value_trimmed_like_fact_check index_project_filter \
   search_grep_fallback_many_matches search_project_and_all_refused show_prints_file show_missing_exits_1 \
-  project_prints_main_checkout_name project_needs_no_libs project_prints_nothing_otherwise project_bad_use_exits_2 project_of_bare_and_separate_git_dir semantic_failures_fall_back_to_keywords; do
+  project_prints_main_checkout_name project_needs_no_libs reads_need_no_write_libs project_prints_nothing_otherwise project_bad_use_exits_2 project_of_bare_and_separate_git_dir semantic_failures_fall_back_to_keywords; do
   t "$test_fn"
 done
 

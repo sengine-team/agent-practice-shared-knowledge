@@ -10,7 +10,7 @@
 #   codex/plugins/agent-knowledge/           .codex-plugin/plugin.json (MCP and hooks inside)
 # The Codex manifest starts the MCP server with the absolute $HOME/.local/bin/knowledge-mcp, which
 # knowledge-sync/install.sh links. The Claude tree uses ${CLAUDE_PLUGIN_ROOT}/mcp/knowledge-mcp.
-# Each plugin carries bin/ (the three CLIs), lib/ (the server libs and alert.sh), mcp/ (the MCP
+# Each plugin carries bin/ (the three CLIs), lib/ (their support libraries), mcp/ (the MCP
 # server and its launcher), skills/, hooks/, README.md and VERSION. Files are 0644 and scripts 0755.
 # Manifest versions come from VERSION. An existing DIR is replaced only when an earlier build made
 # it, or it is empty.
@@ -72,7 +72,7 @@ stage_plugin() { # stage_plugin DEST: the files both hosts share
   mkdir -p "$dest/bin" "$dest/lib" "$dest/mcp/knowledge_mcp" "$dest/skills" "$dest/hooks"
   cp -- "$ROOT"/knowledge-sync/bin/knowledge-remember "$ROOT"/knowledge-sync/bin/knowledge-review \
     "$ROOT"/knowledge-sync/bin/knowledge-sync "$dest/bin/"
-  cp -- "$ROOT"/knowledge-server/lib/*.sh "$ROOT/knowledge-sync/lib/alert.sh" "$dest/lib/"
+  cp -- "$ROOT"/knowledge-server/lib/*.sh "$ROOT"/knowledge-sync/lib/*.sh "$dest/lib/"
   cp -- "$ROOT/knowledge-mcp/run.py" "$ROOT/plugin/mcp/knowledge-mcp" "$dest/mcp/"
   cp -- "$ROOT"/knowledge-mcp/knowledge_mcp/*.py "$dest/mcp/knowledge_mcp/"
   cp -R -- "$ROOT/plugin/skills/." "$dest/skills/"
