@@ -154,6 +154,42 @@ def test_health(running: Running) -> None:
     assert status == 200
     assert body["ok"] is True
     assert body["facts"] == 3
+    assert body["model"] == "fake-model"
+
+
+def test_health_reports_indexed_model_when_another_process_publishes(
+    running: Running, repo: Path
+) -> None:
+    other = Index(running.service.index.path)
+    other.refresh(repo, FakeEmbedder("other"))
+
+    assert running.get("/health") == (
+        200,
+        {"ok": True, "commit": other.commit(), "facts": 3, "model": "other"},
+    )
+    assert running.get("/search?q=gpu") == (503, {"error": "index not ready"})
+
+
+def test_health_hides_checkpointed_count_and_model(
+    running: Running, repo: Path
+) -> None:
+    for number in range(33):
+        write_fact(repo, f"new-{number:02d}", "A new fact.")
+    commit_all(repo)
+    index = Index(running.service.index.path)
+    embedder = FakeEmbedder()
+    embedder.fail_on_call = 2
+    with pytest.raises(RuntimeError, match="simulated kill"):
+        index.refresh(repo, embedder)
+    assert index.count() == 35
+    assert running.get("/health") == (
+        200,
+        {"ok": True, "commit": None, "facts": 0, "model": None},
+    )
+    assert running.get("/search?q=gpu") == (
+        200,
+        {"commit": None, "model": None, "results": []},
+    )
 
 
 @pytest.mark.parametrize(
@@ -228,7 +264,12 @@ def test_first_build_runs_in_background(
         )  # returns while the build is blocked
         assert status == 200
         assert body["commit"] is None
+        assert body["model"] is None
         assert body["results"] == []
+        assert running.get("/health") == (
+            200,
+            {"ok": True, "commit": None, "facts": 0, "model": None},
+        )
         release.set()
         wait_until(lambda: service.index.state().commit is not None)
         assert running.get("/search?q=gpu")[1]["commit"] is not None

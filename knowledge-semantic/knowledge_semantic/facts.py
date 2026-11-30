@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+import subprocess
 from dataclasses import dataclass
+from io import BytesIO
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 FACTS_SUBDIR = "knowledge/facts"
+GIT_TIMEOUT_SECONDS = 10
 PROJECT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
 _PROJECT_KEY = "project:"
 
@@ -82,3 +86,46 @@ def read_facts(repo: Path) -> list[Fact]:
         parse_fact(path.stem, path.read_bytes())
         for path in sorted(facts_dir.glob("*.md"))
     ]
+
+
+def read_committed_facts(repo: Path, commit: str) -> list[Fact]:
+    """Read fact blobs from one Git tree, even if the checkout changes."""
+    git = ["git", "--no-replace-objects", "-C", str(repo)]
+    entries = subprocess.run(
+        [*git, "ls-tree", "-rz", "--full-tree", commit, "--", FACTS_SUBDIR + "/"],
+        check=True,
+        capture_output=True,
+        timeout=GIT_TIMEOUT_SECONDS,
+    ).stdout
+    blobs: list[tuple[str, bytes]] = []
+    prefix = os.fsencode(FACTS_SUBDIR + "/")
+    for entry in entries.split(b"\0"):
+        metadata, _, path = entry.partition(b"\t")
+        name = path.removeprefix(prefix)
+        if metadata.startswith(b"100") and b"/" not in name and name.endswith(b".md"):
+            blobs.append((os.fsdecode(name[:-3]), metadata.split()[-1]))
+    if not blobs:
+        return []
+
+    stream = BytesIO(
+        subprocess.run(
+            [*git, "cat-file", "--batch"],
+            input=b"\n".join(oid for _, oid in blobs) + b"\n",
+            check=True,
+            capture_output=True,
+            timeout=GIT_TIMEOUT_SECONDS,
+        ).stdout
+    )
+    facts: list[Fact] = []
+    for slug, oid in blobs:
+        header = stream.readline().split()
+        if len(header) != 3 or header[:2] != [oid, b"blob"]:
+            msg = f"could not read committed fact {slug} from {commit}"
+            raise ValueError(msg)
+        size = int(header[2])
+        raw = stream.read(size)
+        if len(raw) != size or stream.read(1) != b"\n":
+            msg = f"incomplete Git blob for fact {slug} from {commit}"
+            raise ValueError(msg)
+        facts.append(parse_fact(slug, raw))
+    return facts

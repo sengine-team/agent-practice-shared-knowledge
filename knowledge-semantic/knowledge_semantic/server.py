@@ -159,8 +159,8 @@ class Handler(BaseHTTPRequestHandler):
         return 200, {
             "ok": True,
             "commit": state.commit,
-            "facts": state.facts,
-            "model": service.embedder.model_name,
+            "facts": state.facts if state.commit is not None else 0,
+            "model": state.model if state.commit is not None else None,
         }
 
     def _search(self, service: Service, query: str) -> Reply:
@@ -175,7 +175,7 @@ class Handler(BaseHTTPRequestHandler):
             service.search_slots.release()
         return 200, {
             "commit": response.commit,
-            "model": service.embedder.model_name,
+            "model": response.model,
             "results": [asdict(r) for r in response.results],
         }
 

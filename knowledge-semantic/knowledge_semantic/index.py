@@ -8,12 +8,13 @@ import subprocess
 import threading
 from contextlib import closing
 from dataclasses import dataclass
+from fcntl import LOCK_EX, flock
 from pathlib import Path
 from typing import TYPE_CHECKING, final
 
 import numpy as np
 
-from knowledge_semantic.facts import read_facts
+from knowledge_semantic.facts import GIT_TIMEOUT_SECONDS, read_committed_facts
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -37,7 +38,8 @@ CREATE TABLE IF NOT EXISTS meta (
 """
 
 CHUNK_SIZE = 32
-GIT_TIMEOUT_SECONDS = 10
+_SNAPSHOT_FORMAT = "1"
+_UNPUBLISH = "DELETE FROM meta WHERE key = 'commit'"
 _BUMP_GENERATION = (
     "INSERT INTO meta (key, value) VALUES ('generation', '1') "
     "ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1"
@@ -62,28 +64,31 @@ class SearchResult:
 
 @dataclass(frozen=True, slots=True)
 class SearchResponse:
-    """Results together with the commit of the index they were read from."""
+    """Results and metadata from one published snapshot."""
 
     commit: str | None
     results: list[SearchResult]
+    model: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class IndexState:
+    """Stored metadata and row count. A missing commit means rows are unpublished."""
+
     commit: str | None
     model: str | None
     facts: int
 
 
 class IndexNotReadyError(RuntimeError):
-    """The stored index was built with a different model; a refresh is needed."""
+    """The published vectors are incompatible with the query embedder."""
 
 
 @dataclass(frozen=True, slots=True)
 class _Snapshot:
-    key: tuple[str | None, str | None, str | None]
-    commit: str | None
-    model: str | None
+    key: tuple[str, str, str | None]
+    commit: str
+    model: str
     slugs: list[str]
     firsts: list[str]
     projects: list[str | None]
@@ -133,7 +138,7 @@ class Index:
                 [
                     ("ALTER TABLE facts ADD COLUMN project TEXT", ()),
                     # Without a stored commit the next check refreshes, which fills project.
-                    ("DELETE FROM meta WHERE key = 'commit'", ()),
+                    (_UNPUBLISH, ()),
                 ],
             )
         except sqlite3.OperationalError:
@@ -166,7 +171,13 @@ class Index:
             meta = self._meta_all(conn)
             row: tuple[int] = conn.execute("SELECT COUNT(*) FROM facts").fetchone()
             conn.execute("COMMIT")
-        return IndexState(meta.get("commit"), meta.get("model"), row[0])
+        return IndexState(self._published_commit(meta), meta.get("model"), row[0])
+
+    @staticmethod
+    def _published_commit(meta: dict[str, str]) -> str | None:
+        if meta.get("snapshot_format") == _SNAPSHOT_FORMAT and "model" in meta:
+            return meta.get("commit")
+        return None
 
     def commit(self) -> str | None:
         return self.state().commit
@@ -178,17 +189,29 @@ class Index:
         return self.state().facts
 
     def refresh(self, repo: Path, embedder: Embedder) -> RefreshCounts:
-        # HEAD first: if it moves while we read, the stored commit is older than the
-        # facts and the next check simply refreshes again.
-        commit = head_commit(repo)
-        facts = read_facts(repo)
-        with closing(self._connect()) as conn:
+        # SQLite readers remain free to run while the lock spans each checkpoint.
+        # Keep the lock file on disk so every writer locks the same inode.
+        path = self.path.resolve()
+        with (
+            path.with_name(path.name + ".refresh.lock").open("ab") as lock,
+            closing(self._connect()) as conn,
+        ):
+            flock(lock, LOCK_EX)
+            commit = head_commit(repo)
+            facts = read_committed_facts(repo, commit)
             stored_rows: list[tuple[str, str, str | None]] = conn.execute(
                 "SELECT slug, sha, project FROM facts"
             ).fetchall()
             stored = {slug: sha for slug, sha, _ in stored_rows}
             stored_projects = {slug: project for slug, _, project in stored_rows}
-            same_model = self._meta_all(conn).get("model") == embedder.model_name
+            meta = self._meta_all(conn)
+            model = embedder.model_name
+            # Older writers could interleave models in the same table. Rebuild
+            # those vectors once, then retain checkpoints from this protocol.
+            same_model = (
+                meta.get("snapshot_format") == _SNAPSHOT_FORMAT
+                and meta.get("model") == model
+            )
 
             todo: list[Fact] = []
             retag: list[Fact] = []
@@ -209,16 +232,19 @@ class Index:
             removed = len(gone)
 
             if not same_model:
-                # Old vectors are in another space. Drop them and the commit now, so a kill
-                # mid-rebuild leaves a model-consistent partial index that resumes by sha.
+                # Replace the model and clear its publication in the same write.
                 self._write(
                     conn,
                     [
                         ("DELETE FROM facts", ()),
-                        ("DELETE FROM meta WHERE key = 'commit'", ()),
+                        (_UNPUBLISH, ()),
                         (
                             "INSERT OR REPLACE INTO meta (key, value) VALUES ('model', ?)",
-                            (embedder.model_name,),
+                            (model,),
+                        ),
+                        (
+                            "INSERT OR REPLACE INTO meta (key, value) VALUES ('snapshot_format', ?)",
+                            (_SNAPSHOT_FORMAT,),
                         ),
                     ],
                 )
@@ -232,23 +258,24 @@ class Index:
                     msg = f"embedder returned {vectors.shape[0]} vectors for {len(chunk)} texts"
                     raise ValueError(msg)
                 dim = int(vectors.shape[1])
-                self._write(
-                    conn,
-                    [
+                statements: list[tuple[str, tuple[object, ...]]] = [
+                    (
+                        "INSERT OR REPLACE INTO facts (slug, sha, first, project, dim, vector) VALUES (?, ?, ?, ?, ?, ?)",
                         (
-                            "INSERT OR REPLACE INTO facts (slug, sha, first, project, dim, vector) VALUES (?, ?, ?, ?, ?, ?)",
-                            (
-                                f.slug,
-                                f.sha,
-                                f.first,
-                                f.project,
-                                dim,
-                                vectors[i].astype(np.float32).tobytes(),
-                            ),
-                        )
-                        for i, f in enumerate(chunk)
-                    ],
-                )
+                            f.slug,
+                            f.sha,
+                            f.first,
+                            f.project,
+                            dim,
+                            vectors[i].astype(np.float32).tobytes(),
+                        ),
+                    )
+                    for i, f in enumerate(chunk)
+                ]
+                if start == 0 and same_model:
+                    # The first changed vector and the old publication are mutually exclusive.
+                    statements.insert(0, (_UNPUBLISH, ()))
+                self._write(conn, statements)
 
             # The commit is recorded only now, after the last chunk.
             self._write(
@@ -265,10 +292,6 @@ class Index:
                     (
                         "INSERT OR REPLACE INTO meta (key, value) VALUES ('commit', ?)",
                         (commit,),
-                    ),
-                    (
-                        "INSERT OR REPLACE INTO meta (key, value) VALUES ('model', ?)",
-                        (embedder.model_name,),
                     ),
                 ],
             )
@@ -289,13 +312,16 @@ class Index:
             raise
         conn.execute("COMMIT")
 
-    def _snapshot(self) -> _Snapshot:
+    def _snapshot(self) -> _Snapshot | None:
         """One consistent read of meta and vectors; the matrix is reused while the key holds."""
         with closing(self._connect()) as conn:
             conn.execute("BEGIN")
             try:
                 meta = self._meta_all(conn)
-                key = (meta.get("commit"), meta.get("model"), meta.get("generation"))
+                commit = self._published_commit(meta)
+                if commit is None:
+                    return None
+                key = (commit, meta["model"], meta.get("generation"))
                 with self._cache_lock:
                     cached = self._cache
                 if cached is not None and cached.key == key:
@@ -333,11 +359,13 @@ class Index:
         remaining first-k results follow in rank order.
         """
         snap = self._snapshot()
-        if snap.model is not None and snap.model != embedder.model_name:
+        if snap is None:
+            return SearchResponse(None, [])
+        if snap.model != embedder.model_name:
             msg = "index was built with a different model"
             raise IndexNotReadyError(msg)
         if not snap.slugs:
-            return SearchResponse(snap.commit, [])
+            return SearchResponse(snap.commit, [], snap.model)
         query_vec = embedder.embed([query])[0]
         if query_vec.shape[0] != snap.matrix.shape[1]:
             msg = "query dimension does not match the index; refresh required"
@@ -359,4 +387,4 @@ class Index:
             )
             for j in chosen
         ]
-        return SearchResponse(snap.commit, results)
+        return SearchResponse(snap.commit, results, snap.model)

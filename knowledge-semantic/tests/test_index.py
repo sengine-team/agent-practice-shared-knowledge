@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import sqlite3
+import subprocess
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from typing import TYPE_CHECKING
 
@@ -13,7 +17,14 @@ from knowledge_semantic.index import (
     default_db_path,
     head_commit,
 )
-from tests.fakes import FakeEmbedder, RankedEmbedder, commit_all, write_fact
+from tests.fakes import (
+    FakeEmbedder,
+    RankedEmbedder,
+    commit_all,
+    git,
+    wait_until,
+    write_fact,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -132,6 +143,113 @@ def test_model_change_killed_midway_resumes(repo: Path, tmp_path: Path) -> None:
     assert index.state().commit == head_commit(repo)
 
 
+def test_interrupted_incremental_refresh_hides_partial_rows_and_resumes(
+    repo: Path, tmp_path: Path
+) -> None:
+    path = tmp_path / "i.sqlite"
+    index = Index(path)
+    embedder = FakeEmbedder()
+    index.refresh(repo, embedder)
+    reader = Index(path)
+    assert reader.search("gpu", 50, FakeEmbedder()).results
+    (repo / "knowledge" / "facts" / "printer-ip.md").unlink()
+    write_fact(repo, "backup-schedule", "Backups run weekly.", project="backup")
+    _many_facts(repo, 35)
+    embedder.fail_on_call = 3  # Fail after one batch of the incremental refresh.
+
+    with pytest.raises(RuntimeError, match="simulated kill"):
+        index.refresh(repo, embedder)
+    interrupted = reader.search("gpu", 50, FakeEmbedder())
+    assert (interrupted.commit, interrupted.results) == (None, [])
+
+    retry = FakeEmbedder()
+    assert Index(path).refresh(repo, retry).removed == 1
+    assert retry.batch_sizes == [4]
+    response = reader.search("gpu", 50, FakeEmbedder())
+    assert response.commit == head_commit(repo)
+    results = {result.slug: result for result in response.results}
+    assert len(results) == 37
+    assert "printer-ip" not in results
+    assert results["backup-schedule"].project == "backup"
+
+
+def test_refresh_reads_committed_facts_with_dirty_working_tree(
+    repo: Path, tmp_path: Path
+) -> None:
+    commit = head_commit(repo)
+    write_fact(repo, "gpu-vram", "A staged edit.")
+    git(repo, "add", "knowledge/facts/gpu-vram.md")
+    write_fact(repo, "gpu-vram", "An unstaged edit.")
+    write_fact(repo, "untracked", "An untracked fact.")
+    (repo / "knowledge" / "facts" / "printer-ip.md").unlink()
+
+    index = Index(tmp_path / "i.sqlite")
+    embedder = FakeEmbedder()
+    index.refresh(repo, embedder)
+    response = index.search("gpu", 10, embedder)
+
+    assert response.commit == commit
+    assert {r.slug: r.first for r in response.results} == {
+        "backup-schedule": "Backups run nightly.",
+        "gpu-vram": "The GPU has 16 GB of VRAM.",
+        "printer-ip": "The printer lives at a fixed address.",
+    }
+
+
+def test_refresh_serializes_across_processes(repo: Path, tmp_path: Path) -> None:
+    path = tmp_path / "i.sqlite"
+    index = Index(path)
+    _many_facts(repo, 33)
+    entered = threading.Event()
+    release = threading.Event()
+    first = FakeEmbedder("first")
+
+    def block_first_batch() -> None:
+        entered.set()
+        assert release.wait(15)
+
+    first.on_embed = block_first_batch
+    started = tmp_path / "started"
+    script = """
+import sys
+from pathlib import Path
+from knowledge_semantic.index import Index
+from tests.fakes import RankedEmbedder
+
+index = Index(Path(sys.argv[2]))
+Path(sys.argv[3]).touch()
+index.refresh(Path(sys.argv[1]), RankedEmbedder("second"))
+"""
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(index.refresh, repo, first)
+        try:
+            assert entered.wait(10)
+            (repo / "knowledge" / "facts" / "printer-ip.md").unlink()
+            write_fact(repo, "backup-schedule", "Revised r1.")
+            latest = commit_all(repo)
+            with subprocess.Popen(
+                [sys.executable, "-c", script, str(repo), str(path), str(started)],
+                stderr=subprocess.PIPE,
+                text=True,
+            ) as process:
+                try:
+                    wait_until(started.exists)
+                    with pytest.raises(subprocess.TimeoutExpired):
+                        process.communicate(timeout=0.5)
+                finally:
+                    release.set()
+                _, stderr = process.communicate(timeout=10)
+                assert process.returncode == 0, stderr
+        finally:
+            release.set()
+        future.result(timeout=10)
+
+    assert (index.commit(), index.model(), index.count()) == (latest, "second", 35)
+    response = index.search("query", 50, RankedEmbedder("second"))
+    assert {r.slug for r in response.results}.isdisjoint({"printer-ip"})
+    assert response.results[0].first == "Revised r1."
+
+
 def test_commit_is_read_before_facts(repo: Path, tmp_path: Path) -> None:
     index = Index(tmp_path / "i.sqlite")
     before = head_commit(repo)
@@ -168,6 +286,26 @@ def test_search_with_other_model_is_not_ready(repo: Path, tmp_path: Path) -> Non
     index.refresh(repo, FakeEmbedder("a"))
     with pytest.raises(IndexNotReadyError):
         index.search("gpu", 1, FakeEmbedder("b"))
+
+
+def test_legacy_database_rebuilds_unverified_vectors(
+    repo: Path, tmp_path: Path
+) -> None:
+    path = tmp_path / "i.sqlite"
+    Index(path).refresh(repo, FakeEmbedder())
+    with closing(sqlite3.connect(path, isolation_level=None)) as conn:
+        conn.execute("DELETE FROM meta WHERE key = 'snapshot_format'")
+        conn.execute("UPDATE facts SET vector = zeroblob(dim * 4)")
+
+    reopened = Index(path)
+    embedder = FakeEmbedder()
+    assert reopened.commit() is None
+    assert reopened.search("gpu", 10, embedder).results == []
+    assert reopened.refresh(repo, embedder) == RefreshCounts(updated=3)
+    assert embedder.batch_sizes == [3]
+    response = reopened.search("gpu", 10, embedder)
+    assert response.commit == head_commit(repo)
+    assert response.results[0].score > 0
 
 
 def test_search_result_has_project(repo: Path, tmp_path: Path) -> None:
