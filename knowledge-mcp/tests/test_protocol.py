@@ -19,7 +19,7 @@ RUN_PY = Path(__file__).resolve().parent.parent / "run.py"
 
 
 def _request(
-    method: str, params: dict[str, Json] | None = None, request_id: int = 1
+    method: str, params: dict[str, Json] | None = None, request_id: int | str = 1
 ) -> str:
     message: dict[str, Json] = {"jsonrpc": "2.0", "id": request_id, "method": method}
     if params is not None:
@@ -44,6 +44,11 @@ def test_initialize_echoes_protocol_version() -> None:
 
 def test_initialized_notification_gets_no_response() -> None:
     line = json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    assert handle_message(line) is None
+
+
+def test_notification_with_invalid_params_gets_no_response() -> None:
+    line = '{"jsonrpc":"2.0","method":"notifications/initialized","params":[]}'
     assert handle_message(line) is None
 
 
@@ -98,17 +103,71 @@ def test_unknown_tool_is_invalid_params() -> None:
     assert error["code"] == -32602
 
 
-def test_run_py_speaks_over_stdio() -> None:
+@pytest.mark.parametrize("request_id", [0, "001"])
+def test_run_py_validates_envelopes_over_stdio(request_id: int | str) -> None:
+    invalid_notification = '{"method":"notifications/initialized"}'
+    valid_notification = '{"jsonrpc":"2.0","method":"notifications/initialized"}'
     done = subprocess.run(
         [sys.executable, str(RUN_PY)],
-        input=_request("ping") + "\n",
+        input="\n".join(
+            (
+                invalid_notification,
+                valid_notification,
+                _request("ping", request_id=request_id),
+                "",
+            )
+        ),
         capture_output=True,
         text=True,
         timeout=15,
         check=False,
     )
     assert done.returncode == 0
-    assert json.loads(done.stdout) == {"jsonrpc": "2.0", "id": 1, "result": {}}
+    first, second = (json.loads(line) for line in done.stdout.splitlines())
+    assert first["error"]["code"] == -32600
+    assert first["id"] is None
+    assert second == {"jsonrpc": "2.0", "id": request_id, "result": {}}
+    assert type(second["id"]) is type(request_id)
+
+
+@pytest.mark.parametrize(
+    "version_field",
+    [{}, {"jsonrpc": "1.0"}, {"jsonrpc": 2.0}, {"jsonrpc": None}],
+    ids=["missing", "old-version", "number", "null"],
+)
+def test_rejects_invalid_jsonrpc_version(version_field: dict[str, Json]) -> None:
+    response = handle_message(
+        json.dumps({"method": "ping", "id": "001", **version_field})
+    )
+    assert response is not None
+    error = response["error"]
+    assert isinstance(error, dict)
+    assert error["code"] == -32600
+    assert response["id"] == "001"
+
+
+@pytest.mark.parametrize("request_id", [None, True, False, 1.0, 1.5, [], {}])
+def test_rejects_invalid_request_id(request_id: Json) -> None:
+    response = handle_message(
+        json.dumps({"jsonrpc": "2.0", "method": "ping", "id": request_id})
+    )
+    assert response is not None
+    error = response["error"]
+    assert isinstance(error, dict)
+    assert error["code"] == -32600
+    assert response["id"] is None
+
+
+@pytest.mark.parametrize("params", [None, False, 1, "text", []])
+def test_rejects_non_object_params(params: Json) -> None:
+    response = handle_message(
+        json.dumps({"jsonrpc": "2.0", "method": "ping", "id": "001", "params": params})
+    )
+    assert response is not None
+    error = response["error"]
+    assert isinstance(error, dict)
+    assert error["code"] == -32602
+    assert response["id"] == "001"
 
 
 @pytest.mark.parametrize("request_id", [7, "abc-1"])
