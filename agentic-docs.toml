@@ -26,7 +26,7 @@ reference_exclude = ['agent/**', 'agents/**', 'skills/**', 'prompts/**', '.claud
 "issues/**" = { kind = "issue", status = "active" }
 "decisions/**" = { kind = "decision", status = "active" }
 
-# `just docgraph` and `just ci` run the strict documentation check.
+# `just agentic-docs` and `just ci` run the strict documentation check.
 [workflow]
 enabled = true
 enforce_frontmatter_on_touched = true
