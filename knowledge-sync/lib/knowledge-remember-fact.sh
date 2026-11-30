@@ -21,6 +21,10 @@ check_fact_destination() {
   [[ ! -L $path ]] || die 1 "$path must not be a symlink"
   if [ -e "$path" ]; then
     [ "$update" -eq 1 ] || die 1 "$path exists: $(first_body_line "$path"). Check it, then rerun with --update"
+    [ -f "$path" ] || die 1 "$path must be a regular file"
+    git cat-file -e "HEAD:$path" 2>/dev/null || die 1 "$path is not tracked in HEAD; cannot update it"
+    # Git status can hide unstaged changes to paths marked assume-unchanged or skip-worktree.
+    [[ "$(git ls-files -v -- "$path")" == "H $path" ]] || die 1 "$path needs a normal tracked entry in the index"
   else
     [ "$update" -eq 0 ] || die 1 "$path does not exist; drop --update"
   fi
@@ -43,7 +47,7 @@ commit_fact() { # commit_fact PATH MESSAGE TMPFILE: move TMPFILE to PATH and com
   [ -e "$path" ] && status=M
   agent_path_allowed "$status" "$path" || die 1 "agents may not write $path"
   local changes
-  changes="$(git status --porcelain -- "$path")"
+  changes="$(git status --porcelain --untracked-files=all -- "$path")"
   if [ -n "$changes" ]; then
     die 1 "$path has uncommitted changes; commit or remove them first"
   fi

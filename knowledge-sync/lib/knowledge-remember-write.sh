@@ -14,6 +14,8 @@ find_lib() { # find_lib NAME -> prints path of the first existing candidate
 
 # shellcheck source=knowledge-server/lib/secret-scan.sh
 . "$(find_lib secret-scan.sh)"
+# shellcheck source=knowledge-sync/lib/git-checkout.sh
+. "$here/../lib/git-checkout.sh"
 
 host="$(jq -r '.host' <<<"$settings")"
 branch="$(jq -r '.branch' <<<"$settings")"
@@ -49,6 +51,7 @@ begin_write() { # Hold the same lock as knowledge-sync until the commit is compl
   git_dir="$(git rev-parse --git-dir)"
   exec 9>>"$git_dir/knowledge.lock"
   flock -w "${KNOWLEDGE_LOCK_WAIT:-30}" 9 || die 1 "the sync lock is busy; try again"
+  if ak_git_operation_active; then die 1 "a Git operation is already in progress in $repo"; fi
   [ "$(git symbolic-ref -q --short HEAD)" = "$branch" ] || die 1 "$repo is not on $branch"
   git rev-parse --verify -q HEAD >/dev/null || die 1 "$repo has no initial commit. Run agent-knowledge setup."
 }

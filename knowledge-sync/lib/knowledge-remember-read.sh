@@ -13,57 +13,80 @@ sql_quote() { # sql_quote TEXT -> TEXT as an SQL string literal
   printf "'%s'" "$s"
 }
 
-fact_body() { # fact_body FILE -> the lines after the frontmatter
+fact_body() { # fact_body -> read stdin and print the lines after the frontmatter
   awk 'NR == 1 && $0 == "---" { fm = 1; next }
        fm && $0 == "---" { fm = 0; next }
-       !fm' "$1"
+       !fm'
 }
 
 search_index_current() {
-  local db="$1" head="$2" built changes
+  local db="$1" head="$2" built
   [ -s "$db" ] || return 1
-  built="$(sqlite3 "$db" "select value from meta where key = 'commit'" 2>/dev/null)" || return 1
-  [ "$built" = "$head" ] || return 1
-  changes="$(git status --porcelain -- knowledge/facts)" || return 1
-  [ -z "$changes" ]
+  # Older indexes used 'commit' even when they contained uncommitted text.
+  built="$(sqlite3 -readonly "$db" "select value from meta where key = 'commit-v2'" 2>/dev/null)" || return 1
+  [ "$built" = "$head" ]
 }
 
-rebuild_search_index() {
-  local db="$1" head="$2" f tmpdb
-  tmpdb="$(mktemp "$db.XXXXXX")" || return 1
+fact_insert_sql() { # FILENAME CONTENTS
+  local slug="${1%.md}" body first
+  body="$(fact_body <<<"$2")" || return 1
+  first="$(awk 'NF {print; exit}' <<<"$body")" || return 1
+  printf 'insert into facts values (%s, %s, %s);\n' \
+    "$(sql_quote "${slug//-/ }")" "$(sql_quote "$body")" "$(sql_quote "$slug: $first")"
+}
+
+write_search_index_facts() { # COMMIT (empty for the current working files)
+  local head="$1" f contents
+  if [[ -n $head ]]; then
+    # Read immutable blobs so working files can never leak into a commit's cache.
+    local mode object file
+    git ls-tree -rz --format='%(objectmode) %(objectname) %(path)' "$head" -- knowledge/facts/ |
+      while IFS=' ' read -r -d '' mode object f; do
+        file="${f#knowledge/facts/}"
+        [[ $mode == 100* && $file == *.md && $file != .* && $file != */* ]] || continue
+        contents="$(git cat-file blob "$object")" || return 1
+        fact_insert_sql "$file" "$contents" || return 1
+      done
+  else
+    shopt -s nullglob
+    for f in knowledge/facts/*.md; do
+      [[ -f $f ]] || continue
+      contents="$(<"$f")" || return 1
+      fact_insert_sql "${f##*/}" "$contents" || return 1
+    done
+  fi
+}
+
+build_search_index() {
+  local db="$1" head="$2"
   {
     printf 'begin;\n'
     printf "create virtual table facts using fts5(slug, body, first unindexed, tokenize='porter unicode61');\n"
     printf 'create table meta (key text primary key, value text);\n'
-    printf "insert into meta values ('commit', %s);\n" "$(sql_quote "$head")"
-    shopt -s nullglob
-    for f in knowledge/facts/*.md; do
-      printf 'insert into facts values (%s, %s, %s);\n' \
-        "$(sql_quote "$(basename "$f" .md | tr '-' ' ')")" \
-        "$(sql_quote "$(fact_body "$f")")" \
-        "$(sql_quote "$(basename "$f" .md): $(first_body_line "$f")")"
-    done
+    printf "insert into meta values ('commit-v2', %s);\n" "$(sql_quote "$head")"
+    write_search_index_facts "$head" || return 1
     printf 'commit;\n'
-  } | sqlite3 "$tmpdb" >/dev/null 2>&1 || {
-    rm -f "$tmpdb"
-    return 1
-  }
-  if ! mv -fT "$tmpdb" "$db"; then
-    rm -f "$tmpdb"
-    return 1
-  fi
+  } | sqlite3 -bail "$db" >/dev/null 2>&1
 }
 
-search_index() { # search_index -> path of a current full-text index of the facts, or fail
+query_search_index() ( # Use a disposable index for edits and untracked drafts.
   command -v sqlite3 >/dev/null 2>&1 || return 1
-  local db head
+  local query="$1" db head changes tmpdb
   db="$(git rev-parse --git-path knowledge-search.sqlite)" || return 1
   head="$(git rev-parse HEAD 2>/dev/null)" || return 1
-  if ! search_index_current "$db" "$head"; then
-    rebuild_search_index "$db" "$head" || return 1
+  changes="$(git status --porcelain --untracked-files=all --ignored -- knowledge/facts)" || return 1
+  if [[ -n $changes ]] || ! search_index_current "$db" "$head"; then
+    tmpdb="$(mktemp "$db.XXXXXX")" || return 1
+    trap 'rm -f -- "$tmpdb"' EXIT
+    if [[ -n $changes ]]; then
+      build_search_index "$tmpdb" "" || return 1
+      db="$tmpdb"
+    else
+      build_search_index "$tmpdb" "$head" && mv -fT -- "$tmpdb" "$db" || return 1
+    fi
   fi
-  printf '%s\n' "$db"
-}
+  sqlite3 -readonly "$db" "select first from facts where facts match $(sql_quote "$query") order by bm25(facts, 3.0, 1.0) limit 40" 2>/dev/null
+)
 
 grep_search() { # grep_search TERM... -> facts containing every term, in name order
   local files=() f term keep
@@ -83,14 +106,13 @@ grep_search() { # grep_search TERM... -> facts containing every term, in name or
 }
 
 keyword_search() { # keyword_search TERM... -> "slug: first" lines, best first
-  local db query="" term out
+  local query="" term out
   # Each term is a quoted FTS5 phrase; OR ranks facts with more of the terms higher.
   for term in "$@"; do
     term="${term//\"/\"\"}"
     query="${query:+$query OR }\"$term\""
   done
-  if db="$(search_index)" &&
-    out="$(sqlite3 "$db" "select first from facts where facts match $(sql_quote "$query") order by bm25(facts, 3.0, 1.0) limit 40" 2>/dev/null)"; then
+  if out="$(query_search_index "$query")"; then
     [ -z "$out" ] || printf '%s\n' "$out"
   else
     local found=()

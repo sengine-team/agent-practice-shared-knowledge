@@ -117,6 +117,45 @@ fact_update_of_missing_refused() {
   check "${FUNCNAME[0]} no file" test ! -e "$A/knowledge/facts/nope.md"
 }
 
+fact_update_preserves_ignored_draft() {
+  local path=knowledge/facts/draft.md
+  printf '%s\n' "$path" >>"$A/.git/info/exclude"
+  printf 'Unpublished draft.\n' >"$A/$path"
+  chmod 600 "$A/$path"
+  cp "$A/$path" "$scratch/draft-original"
+  check "${FUNCNAME[0]} draft is ignored" git -C "$A" check-ignore -q "$path"
+
+  run fact draft --update --no-sync <<<"Replacement text."
+  check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
+  check "${FUNCNAME[0]} explains untracked file" grep -q 'not tracked' "$scratch/err"
+  check "${FUNCNAME[0]} draft contents preserved" cmp -s "$A/$path" "$scratch/draft-original"
+  check "${FUNCNAME[0]} draft mode preserved" test "$(stat -c %a "$A/$path")" = 600
+  check "${FUNCNAME[0]} no commit" test "$(commits)" -eq 1
+}
+
+fact_update_preserves_tracked_edits() {
+  local path=knowledge/facts/old-fact.md
+  printf 'Local edit.\n' >>"$A/$path"
+  cp "$A/$path" "$scratch/edited-fact"
+
+  run fact old-fact --update --no-sync <<<"Replacement text."
+  check "${FUNCNAME[0]} refuses unstaged edit" test "$code" -eq 1
+  check "${FUNCNAME[0]} unstaged edit preserved" cmp -s "$A/$path" "$scratch/edited-fact"
+
+  git -C "$A" update-index --assume-unchanged "$path"
+  run fact old-fact --update --no-sync <<<"Replacement text."
+  check "${FUNCNAME[0]} refuses assume-unchanged edit" test "$code" -eq 1
+  check "${FUNCNAME[0]} assume-unchanged edit preserved" cmp -s "$A/$path" "$scratch/edited-fact"
+
+  git -C "$A" update-index --no-assume-unchanged "$path"
+  git -C "$A" add -- "$path"
+  run fact old-fact --update --no-sync <<<"Replacement text."
+  check "${FUNCNAME[0]} refuses staged edit" test "$code" -eq 1
+  check "${FUNCNAME[0]} staged edit preserved" test "$(git -C "$A" show ":$path")" = "$(<"$scratch/edited-fact")"
+  check "${FUNCNAME[0]} working edit preserved" cmp -s "$A/$path" "$scratch/edited-fact"
+  check "${FUNCNAME[0]} no commit" test "$(commits)" -eq 1
+}
+
 fact_too_long_leaves_checkout_clean() {
   run fact long --no-sync < <(seq 1 21)
   check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
@@ -204,6 +243,31 @@ writes_respect_sync_lock() {
   check "${FUNCNAME[0]} proposal reports busy lock" grep -q 'sync lock is busy' "$scratch/err"
   exec {lock_fd}>&-
   check "${FUNCNAME[0]} no worktree or index changes" clean
+  check "${FUNCNAME[0]} no commit" test "$(commits)" -eq 1
+}
+
+writes_preserve_active_merge() {
+  local merge_head staged
+  git -C "$A" switch -qc side
+  printf 'changes from side\n' >"$A/merge-me.txt"
+  git -C "$A" add merge-me.txt
+  git -C "$A" commit -qm side
+  git -C "$A" switch -q main
+  git -C "$A" merge -q --no-ff --no-commit side 2>/dev/null
+  merge_head="$(<"$A/.git/MERGE_HEAD")"
+  staged="$(git -C "$A" diff --cached)"
+
+  run fact merge-fact --no-sync <<<"Text during a merge."
+  check "${FUNCNAME[0]} fact exit 1" test "$code" -eq 1
+  check "${FUNCNAME[0]} fact reports active Git operation" grep -q 'Git operation is already in progress' "$scratch/err"
+  check "${FUNCNAME[0]} fact not written" test ! -e "$A/knowledge/facts/merge-fact.md"
+
+  run propose merge-proposal --target agents/AGENTS.md --onboarding --no-sync < <(proposal_body)
+  check "${FUNCNAME[0]} proposal exit 1" test "$code" -eq 1
+  check "${FUNCNAME[0]} proposal reports active Git operation" grep -q 'Git operation is already in progress' "$scratch/err"
+  check "${FUNCNAME[0]} proposal not written" test ! -e "$A/knowledge/inbox/$stamp-testhost-merge-proposal.md"
+  check "${FUNCNAME[0]} merge metadata preserved" grep -qx "$merge_head" "$A/.git/MERGE_HEAD"
+  check "${FUNCNAME[0]} merge staging preserved" test "$(git -C "$A" diff --cached)" = "$staged"
   check "${FUNCNAME[0]} no commit" test "$(commits)" -eq 1
 }
 
@@ -720,6 +784,62 @@ fts5_available() {
     sqlite3 :memory: 'create virtual table t using fts5(x);' >/dev/null 2>&1
 }
 
+search_discards_restored_fact_edits() {
+  if ! fts5_available; then
+    printf 'skip - %s: sqlite3 with FTS5 is not available\n' "${FUNCNAME[0]}"
+    return 0
+  fi
+  run search --keyword old unmatched
+  check "${FUNCNAME[0]} initial FTS match" test "$out" = 'old-fact: Old fact text.'
+  cp "$A/.git/knowledge-search.sqlite" "$scratch/clean-index"
+  printf 'Discarded draft.\n' >"$A/knowledge/facts/old-fact.md"
+
+  run search --keyword discarded unmatched
+  check "${FUNCNAME[0]} dirty FTS match" test "$out" = 'old-fact: Discarded draft.'
+  check "${FUNCNAME[0]} clean cache preserved" cmp -s "$A/.git/knowledge-search.sqlite" "$scratch/clean-index"
+  git -C "$A" restore -- knowledge/facts/old-fact.md
+  run search --keyword discarded
+  check "${FUNCNAME[0]} discarded text gone" test -z "$out"
+  run search --keyword old unmatched
+  check "${FUNCNAME[0]} restored text returns" test "$out" = 'old-fact: Old fact text.'
+}
+
+search_includes_ignored_draft_until_removed() {
+  if ! fts5_available; then
+    printf 'skip - %s: sqlite3 with FTS5 is not available\n' "${FUNCNAME[0]}"
+    return 0
+  fi
+  run search --keyword old
+  local path=knowledge/facts/draft.md
+  printf '%s\n' "$path" >>"$A/.git/info/exclude"
+  printf 'Untracked draft.\n' >"$A/$path"
+
+  run search --keyword untracked unmatched
+  check "${FUNCNAME[0]} ignored FTS match" test "$out" = 'draft: Untracked draft.'
+  rm -- "$A/$path"
+  run search --keyword untracked
+  check "${FUNCNAME[0]} removed draft gone" test -z "$out"
+}
+
+search_rebuilds_legacy_fts_cache() {
+  if ! fts5_available; then
+    printf 'skip - %s: sqlite3 with FTS5 is not available\n' "${FUNCNAME[0]}"
+    return 0
+  fi
+  local head
+  head="$(git -C "$A" rev-parse HEAD)"
+  sqlite3 "$A/.git/knowledge-search.sqlite" <<SQL
+create virtual table facts using fts5(slug, body, first unindexed, tokenize='porter unicode61');
+create table meta (key text primary key, value text);
+insert into meta values ('commit', '$head');
+insert into facts values ('old fact', 'Discarded draft.', 'old-fact: Discarded draft.');
+SQL
+  run search --keyword discarded
+  check "${FUNCNAME[0]} legacy stale text gone" test -z "$out"
+  run search --keyword old unmatched
+  check "${FUNCNAME[0]} current text indexed" test "$out" = 'old-fact: Old fact text.'
+}
+
 search_boost_on_fts5_path() {
   local i n
   if ! fts5_available; then
@@ -964,9 +1084,10 @@ semantic_failures_fall_back_to_keywords() {
 for test_fn in \
   fact_new_is_written_committed_and_accepted fact_existing_needs_update \
   fact_update_replaces_and_redates fact_update_of_missing_refused \
+  fact_update_preserves_ignored_draft fact_update_preserves_tracked_edits \
   fact_too_long_leaves_checkout_clean fact_leading_blank_lines_trimmed fact_empty_body_refused \
   fact_needs_writer fact_bad_slug_refused fact_commits_only_its_file fact_failed_commit_restores_checkout \
-  fact_off_main_refused writes_respect_sync_lock \
+  fact_off_main_refused writes_respect_sync_lock writes_preserve_active_merge \
   propose_writes_inbox_and_is_accepted propose_needs_sections_and_cases \
   propose_commits_new_cases_only propose_refuses_bad_case_paths propose_refuses_modified_case \
   propose_accepts_private_case_permissions propose_refuses_executable_case \
@@ -979,7 +1100,9 @@ for test_fn in \
   update_project_replaces_it search_boost_first search_all_no_boost search_boost_never_hides \
   search_default_project_from_cwd search_bad_project_name search_shows_project_tag \
   search_line_with_colon_and_bracket semantic_never_gets_project_param \
-  search_boost_never_hides_with_semantic semantic_slug_traversal_skipped search_boost_on_fts5_path project_value_trimmed_like_fact_check index_project_filter \
+  search_boost_never_hides_with_semantic semantic_slug_traversal_skipped search_boost_on_fts5_path \
+  search_discards_restored_fact_edits search_includes_ignored_draft_until_removed search_rebuilds_legacy_fts_cache \
+  project_value_trimmed_like_fact_check index_project_filter \
   search_grep_fallback_many_matches search_project_and_all_refused show_prints_file show_missing_exits_1 \
   project_prints_main_checkout_name project_needs_no_libs reads_need_no_write_libs project_prints_nothing_otherwise project_bad_use_exits_2 project_of_bare_and_separate_git_dir semantic_failures_fall_back_to_keywords; do
   t "$test_fn"
