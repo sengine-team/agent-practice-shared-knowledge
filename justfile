@@ -69,11 +69,11 @@ test-bash:
 
 # Check documentation and links in strict mode
 docgraph:
-    docgraph check --strict --summary
+    agentic-docs check --strict --summary
 
 # Rebuild the local documentation index
 docgraph-reindex:
-    docgraph reindex
+    agentic-docs reindex
 
 # Report growth findings in observe mode. Pass --full to include slower checks.
 sprawl *ARGS:
