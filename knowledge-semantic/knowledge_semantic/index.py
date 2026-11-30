@@ -55,6 +55,14 @@ class RefreshCounts:
 
 
 @dataclass(frozen=True, slots=True)
+class _RefreshPlan:
+    to_embed: list[Fact]
+    to_retag: list[Fact]
+    to_remove: list[str]
+    counts: RefreshCounts
+
+
+@dataclass(frozen=True, slots=True)
 class SearchResult:
     slug: str
     first: str
@@ -202,8 +210,6 @@ class Index:
             stored_rows: list[tuple[str, str, str | None]] = conn.execute(
                 "SELECT slug, sha, project FROM facts"
             ).fetchall()
-            stored = {slug: sha for slug, sha, _ in stored_rows}
-            stored_projects = {slug: project for slug, _, project in stored_rows}
             meta = self._meta_all(conn)
             model = embedder.model_name
             # Older writers could interleave models in the same table. Rebuild
@@ -213,89 +219,123 @@ class Index:
                 and meta.get("model") == model
             )
 
-            todo: list[Fact] = []
-            retag: list[Fact] = []
-            added = updated = unchanged = 0
-            for fact in facts:
-                if fact.slug not in stored:
-                    added += 1
-                    todo.append(fact)
-                elif not same_model or stored[fact.slug] != fact.sha:
-                    updated += 1
-                    todo.append(fact)
-                else:
-                    unchanged += 1
-                    if stored_projects[fact.slug] != fact.project:
-                        retag.append(fact)
-            current = {f.slug for f in facts}
-            gone = [s for s in stored if s not in current]
-            removed = len(gone)
-
+            plan = self._plan_refresh(facts, stored_rows, same_model=same_model)
             if not same_model:
-                # Replace the model and clear its publication in the same write.
-                self._write(
-                    conn,
-                    [
-                        ("DELETE FROM facts", ()),
-                        (_UNPUBLISH, ()),
-                        (
-                            "INSERT OR REPLACE INTO meta (key, value) VALUES ('model', ?)",
-                            (model,),
-                        ),
-                        (
-                            "INSERT OR REPLACE INTO meta (key, value) VALUES ('snapshot_format', ?)",
-                            (_SNAPSHOT_FORMAT,),
-                        ),
-                    ],
-                )
-                gone = []
-                retag = []
-
-            for start in range(0, len(todo), CHUNK_SIZE):
-                chunk = todo[start : start + CHUNK_SIZE]
-                vectors = embedder.embed([f.text for f in chunk])
-                if vectors.shape[0] != len(chunk):
-                    msg = f"embedder returned {vectors.shape[0]} vectors for {len(chunk)} texts"
-                    raise ValueError(msg)
-                dim = int(vectors.shape[1])
-                statements: list[tuple[str, tuple[object, ...]]] = [
-                    (
-                        "INSERT OR REPLACE INTO facts (slug, sha, first, project, dim, vector) VALUES (?, ?, ?, ?, ?, ?)",
-                        (
-                            f.slug,
-                            f.sha,
-                            f.first,
-                            f.project,
-                            dim,
-                            vectors[i].astype(np.float32).tobytes(),
-                        ),
-                    )
-                    for i, f in enumerate(chunk)
-                ]
-                if start == 0 and same_model:
-                    # The first changed vector and the old publication are mutually exclusive.
-                    statements.insert(0, (_UNPUBLISH, ()))
-                self._write(conn, statements)
-
-            # The commit is recorded only now, after the last chunk.
-            self._write(
-                conn,
-                [
-                    *[("DELETE FROM facts WHERE slug = ?", (s,)) for s in gone],
-                    *[
-                        (
-                            "UPDATE facts SET project = ? WHERE slug = ?",
-                            (f.project, f.slug),
-                        )
-                        for f in retag
-                    ],
-                    (
-                        "INSERT OR REPLACE INTO meta (key, value) VALUES ('commit', ?)",
-                        (commit,),
-                    ),
-                ],
+                self._reset_model(conn, model)
+            self._checkpoint_vectors(
+                conn, embedder, plan.to_embed, unpublish_first=same_model
             )
-        return RefreshCounts(added, updated, removed, unchanged)
+            self._publish_refresh(conn, commit, plan)
+        return plan.counts
+
+    @staticmethod
+    def _plan_refresh(
+        facts: list[Fact],
+        stored_rows: list[tuple[str, str, str | None]],
+        *,
+        same_model: bool,
+    ) -> _RefreshPlan:
+        stored = {slug: (sha, project) for slug, sha, project in stored_rows}
+        to_embed: list[Fact] = []
+        to_retag: list[Fact] = []
+        added = updated = unchanged = 0
+        for fact in facts:
+            previous = stored.get(fact.slug)
+            if previous is None:
+                added += 1
+                to_embed.append(fact)
+                continue
+
+            sha, project = previous
+            if not same_model or sha != fact.sha:
+                updated += 1
+                to_embed.append(fact)
+            else:
+                unchanged += 1
+                if project != fact.project:
+                    to_retag.append(fact)
+
+        current = {fact.slug for fact in facts}
+        gone = [slug for slug in stored if slug not in current]
+        counts = RefreshCounts(added, updated, len(gone), unchanged)
+        # A model reset removes the stale rows before any vectors are written.
+        return _RefreshPlan(to_embed, to_retag, gone if same_model else [], counts)
+
+    def _reset_model(self, conn: sqlite3.Connection, model: str) -> None:
+        # Replace the model and clear its publication in the same write.
+        self._write(
+            conn,
+            [
+                ("DELETE FROM facts", ()),
+                (_UNPUBLISH, ()),
+                (
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES ('model', ?)",
+                    (model,),
+                ),
+                (
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES ('snapshot_format', ?)",
+                    (_SNAPSHOT_FORMAT,),
+                ),
+            ],
+        )
+
+    def _checkpoint_vectors(
+        self,
+        conn: sqlite3.Connection,
+        embedder: Embedder,
+        facts: list[Fact],
+        *,
+        unpublish_first: bool,
+    ) -> None:
+        for start in range(0, len(facts), CHUNK_SIZE):
+            chunk = facts[start : start + CHUNK_SIZE]
+            vectors = embedder.embed([fact.text for fact in chunk])
+            if vectors.shape[0] != len(chunk):
+                msg = f"embedder returned {vectors.shape[0]} vectors for {len(chunk)} texts"
+                raise ValueError(msg)
+            dim = int(vectors.shape[1])
+            statements: list[tuple[str, tuple[object, ...]]] = [
+                (
+                    "INSERT OR REPLACE INTO facts (slug, sha, first, project, dim, vector) VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        fact.slug,
+                        fact.sha,
+                        fact.first,
+                        fact.project,
+                        dim,
+                        vectors[i].astype(np.float32).tobytes(),
+                    ),
+                )
+                for i, fact in enumerate(chunk)
+            ]
+            if start == 0 and unpublish_first:
+                # Unpublish in the same transaction as the first changed vectors.
+                statements.insert(0, (_UNPUBLISH, ()))
+            self._write(conn, statements)
+
+    def _publish_refresh(
+        self, conn: sqlite3.Connection, commit: str, plan: _RefreshPlan
+    ) -> None:
+        self._write(
+            conn,
+            [
+                *[
+                    ("DELETE FROM facts WHERE slug = ?", (slug,))
+                    for slug in plan.to_remove
+                ],
+                *[
+                    (
+                        "UPDATE facts SET project = ? WHERE slug = ?",
+                        (fact.project, fact.slug),
+                    )
+                    for fact in plan.to_retag
+                ],
+                (
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES ('commit', ?)",
+                    (commit,),
+                ),
+            ],
+        )
 
     @staticmethod
     def _write(
