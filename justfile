@@ -4,7 +4,7 @@ set dotenv-filename := ".env.just"
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-SPRAWL := 'sprawl'
+SPRAWL := 'agent-practice-sprawl'
 
 # List recipes
 default:
@@ -14,7 +14,7 @@ default:
 ci:
     @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv _ci
 
-_ci: _test agentic-docs (sprawl "--full" "--strict" "--no-update")
+_ci: _test agent-practice-docs (agent-practice-sprawl "--full" "--strict" "--no-update")
 
 # test-mcp runs before test-bash: uv creates knowledge-mcp/.venv, whose python
 # tests/test-knowledge-project-names.bash uses to run the MCP server.
@@ -97,18 +97,15 @@ _test-bash:
       exit 1
     fi
 
-# Compatibility aliases for existing callers
-alias docgraph := agentic-docs
-alias docgraph-reindex := agentic-docs-reindex
 
 # Check documentation and links in strict mode
-agentic-docs:
-    agentic-docs check --strict --summary
+agent-practice-docs:
+    agent-practice-docs check --strict --summary
 
 # Rebuild the local documentation index
-agentic-docs-reindex:
-    agentic-docs reindex
+agent-practice-docs-reindex:
+    agent-practice-docs reindex
 
 # Report growth findings in observe mode. Pass --full to include slower checks.
-sprawl *ARGS:
+agent-practice-sprawl *ARGS:
     {{ SPRAWL }} check {{ ARGS }}
