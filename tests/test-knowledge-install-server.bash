@@ -4,28 +4,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INSTALL="$ROOT/knowledge-server/install-server.sh"
 
+# shellcheck source=tests/test-lib.bash
+source "$ROOT/tests/test-lib.bash"
 failures=0
-ok() { printf 'ok   - %s\n' "$1"; }
-bad() { printf 'FAIL - %s\n' "$1"; failures=$((failures + 1)); }
-check() {
-  local description="$1"
-  shift
-  if "$@"; then ok "$description"; else bad "$description"; fi
-}
+new_test_scratch
 
-scratch="$(mktemp -d)"
-trap 'rm -rf "$scratch"' EXIT
-
-export HOME="$scratch/home"
-mkdir -p "$HOME"
-export GIT_CONFIG_GLOBAL=/dev/null
-export GIT_CONFIG_SYSTEM=/dev/null
-# No background gc or maintenance: a detached gc or maintenance run in a scratch repo races the
-# rm -rf that resets the next test ("Directory not empty"). This covers client repos; git drops
-# these variables for the server side of a local push, so server repos set receive.autogc=false.
-export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 \
-  GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
-export GIT_TERMINAL_PROMPT=0
+isolated_git_home
+disable_git_maintenance
 OWNER_EMAIL='installer@example.test'
 export GIT_AUTHOR_NAME='Synthetic Installer' GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
 export GIT_COMMITTER_NAME='Synthetic Installer' GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
@@ -298,7 +283,7 @@ git_shell_refuses_wrong_repo() {
     ! via_shell "ssh://knowledge-git@host/etc/passwd"
 }
 
-install_fails_keeping_state() { # install_fails_keeping_state NAME CONTENT
+install_fails_keeping_state() { # install_fails_keeping_state NAME CONTENT [REASON]
   local old_head bad_keys="$scratch/badkeys" new_conf="$scratch/alternate.conf"
   run_install && old_head="$(git -C "$repo" symbolic-ref HEAD)" || return 1
   rm -rf "$bad_keys"
@@ -314,22 +299,8 @@ install_fails_keeping_state() { # install_fails_keeping_state NAME CONTENT
     >"$scratch/install.out" 2>&1 &&
     [ "$(git -C "$repo" symbolic-ref HEAD)" = "$old_head" ] &&
     cmp -s "$repo/config" "$scratch/installed.conf" &&
-    cmp -s "$akeys" "$scratch/installed.keys"
-}
-bad_key_file_name_rejected() { install_fails_keeping_state 'Bad_Name.pub' 'ssh-ed25519 AAAA x'; }
-key_with_leading_options_rejected() { install_fails_keeping_state 'h.pub' 'command="x" ssh-ed25519 AAAA x'; }
-no_keys_fails() { install_fails_keeping_state 'unused' ''; }
-malformed_public_key_keeps_installed_settings() {
-  install_fails_keeping_state 'owner.pub' 'ssh-ed25519 AAAA owner@x' &&
-    grep -q 'invalid public key in owner.pub' "$scratch/install.out"
-}
-mismatched_key_type_keeps_installed_settings() {
-  install_fails_keeping_state 'owner.pub' "ssh-rsa $approver_blob owner@x" &&
-    grep -q 'invalid public key in owner.pub' "$scratch/install.out"
-}
-duplicate_enrollment_keeps_installed_settings() {
-  install_fails_keeping_state 'second-client.pub' "$agent_type $agent_blob second-client@demo" &&
-    grep -q 'duplicate public key in second-client.pub' "$scratch/install.out"
+    cmp -s "$akeys" "$scratch/installed.keys" &&
+    { [ -z "${3-}" ] || grep -q -- "$3" "$scratch/install.out"; }
 }
 
 # The ownership plan, one "OWNER:GROUP MODE PATH [-R]" line per entry; nothing is changed.
@@ -408,12 +379,15 @@ authorized_keys_approver_line() {
   return "$rc"
 }
 
+check_fresh_install() {
+  rm -rf "$fakeroot"
+  check "$@"
+}
+
 for name in creates_bare_repo_with_hooks authorized_keys_agent_line authorized_keys_owner_line authorized_keys_approver_line \
   rerun_is_idempotent existing_repo_content_kept post_receive_mirrors_when_remote_configured \
   post_receive_noop_without_mirror git_shell_reaches_repo \
-  git_shell_refuses_non_git_command git_shell_refuses_wrong_repo bad_key_file_name_rejected \
-  key_with_leading_options_rejected no_keys_fails duplicate_enrollment_keeps_installed_settings \
-  malformed_public_key_keeps_installed_settings mismatched_key_type_keeps_installed_settings \
+  git_shell_refuses_non_git_command git_shell_refuses_wrong_repo \
   print_plan_changes_nothing \
   plan_roots_everything_but_the_object_store plan_never_gives_the_account_home_or_keys \
   plan_modes_not_writable_by_account no_account_install_applies_plan_modes \
@@ -422,8 +396,17 @@ for name in creates_bare_repo_with_hooks authorized_keys_agent_line authorized_k
   owner_pin_false_is_touch_only owner_pin_needs_security_key bad_pin_setting_rejected \
   unknown_setting_rejected operator_selects_account_repo_and_branch rerun_corrects_existing_account \
   new_account_is_created; do
-  rm -rf "$fakeroot"
-  check "$name" "$name"
+  check_fresh_install "$name" "$name"
 done
 
-[ "$failures" -eq 0 ] || { printf '%d failure(s)\n' "$failures"; exit 1; }
+check_fresh_install bad_key_file_name_rejected install_fails_keeping_state Bad_Name.pub 'ssh-ed25519 AAAA x'
+check_fresh_install key_with_leading_options_rejected install_fails_keeping_state h.pub 'command="x" ssh-ed25519 AAAA x'
+check_fresh_install no_keys_fails install_fails_keeping_state unused ''
+check_fresh_install duplicate_enrollment_keeps_installed_settings install_fails_keeping_state \
+  second-client.pub "$agent_type $agent_blob second-client@demo" 'duplicate public key in second-client.pub'
+check_fresh_install malformed_public_key_keeps_installed_settings install_fails_keeping_state \
+  owner.pub 'ssh-ed25519 AAAA owner@x' 'invalid public key in owner.pub'
+check_fresh_install mismatched_key_type_keeps_installed_settings install_fails_keeping_state \
+  owner.pub "ssh-rsa $approver_blob owner@x" 'invalid public key in owner.pub'
+
+require_no_failures

@@ -6,26 +6,14 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REMEMBER="$ROOT/knowledge-sync/bin/knowledge-remember"
-HOOK_SRC="$ROOT/knowledge-server/hooks/pre-receive"
-LIB_SRC="$ROOT/knowledge-server/lib"
 
+# shellcheck source=tests/test-lib.bash
+source "$ROOT/tests/test-lib.bash"
 failures=0
-ok() { printf 'ok   - %s\n' "$1"; }
-bad() { printf 'FAIL - %s\n' "$1"; failures=$((failures + 1)); }
-check() {
-  local description="$1"
-  shift
-  if "$@"; then ok "$description"; else bad "$description"; fi
-}
+new_test_scratch
 
-scratch="$(mktemp -d)"
-trap 'rm -rf "$scratch"' EXIT
-
-export HOME="$scratch/home"
-mkdir -p "$HOME"
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0
-export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 \
-  GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
+isolated_git_home
+disable_git_maintenance
 OWNER_EMAIL='owner@example.invalid'
 export GIT_AUTHOR_NAME="Fixture Author" GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
 export GIT_COMMITTER_NAME="Fixture Committer" GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
@@ -43,34 +31,22 @@ today="$(date +%F)"
 stamp="$(date +%Y%m%d)"
 
 fresh() {
-  rm -rf "$server" "$A"
-  git init -q --bare -b main "$server"
-  git -C "$server" config receive.autogc false
-  git -C "$server" config knowledge.ownerEmail "$OWNER_EMAIL"
-  cp "$HOOK_SRC" "$server/hooks/pre-receive"
-  cp "$LIB_SRC"/*.sh "$server/hooks/"
-  chmod +x "$server/hooks/pre-receive"
-  git init -q -b main "$A"
-  git -C "$A" remote add origin "file://$server"
+  reset_managed_fixture "$ROOT" "$server" "$A" "$OWNER_EMAIL"
   mkdir -p "$A/knowledge/facts" "$A/knowledge/inbox" "$A/agents/cases"
   printf -- '---\nkind: fact\nmachine: m1\nchecked: 2026-01-01\n---\nOld fact text.\n' >"$A/knowledge/facts/old-fact.md"
   printf 'case\n' >"$A/agents/cases/a-case.md"
   echo rules >"$A/agents/AGENTS.md"
-  git -C "$A" add -A
-  git -C "$A" commit -q -m seed
+  commit_fixture "$A" seed
   KNOWLEDGE_ROLE=owner git -C "$A" push -q -u origin main >/dev/null 2>&1
 }
 
 run() { # run ARGS... (stdin passes through) -> sets code, out
-  code=0
-  out="$("$REMEMBER" --repo "$A" "$@" 2>"$scratch/err")" || code=$?
+  capture_cli "$scratch/err" "$REMEMBER" --repo "$A" "$@"
 }
 agent_push() { KNOWLEDGE_ROLE=agent git -C "$A" push -q origin main >/dev/null 2>&1; }
 clean() { [ -z "$(git -C "$A" status --porcelain)" ]; }
 commits() { git -C "$A" rev-list --count HEAD; }
 fm() { awk -v k="$2" 'NR>1 && $0=="---"{exit} index($0, k": ")==1{print substr($0, length(k)+3)}' "$1"; }
-t() { fresh; "$1"; }
-
 proposal_body() {
   printf '## Change\n```diff\n--- a/agents/AGENTS.md\n+++ b/agents/AGENTS.md\n@@ -1 +1 @@\n-rules\n+better rules\n```\n'
   printf '## Failure\nf\n## Cause\nc\n## Risk\nr\n## Case results\nn\n'
@@ -423,8 +399,7 @@ search_and_index() {
   mkdir -p "$scratch/nosql"
   printf '#!/bin/sh\nexit 1\n' >"$scratch/nosql/sqlite3"
   chmod +x "$scratch/nosql/sqlite3"
-  code=0
-  out="$(PATH="$scratch/nosql:$PATH" "$REMEMBER" --repo "$A" search gpu rtx 2>/dev/null)" || code=$?
+  PATH="$scratch/nosql:$PATH" capture_cli /dev/null "$REMEMBER" --repo "$A" search gpu rtx
   check "${FUNCNAME[0]} grep fallback needs every term" test "$out" = 'gpu-card: The GPU is an RTX 5070 Ti.'
 }
 
@@ -442,8 +417,8 @@ FAKE
   chmod +x "$bin/curl"
   export FAKE_CURL_LOG="$scratch/curl.log"
   : >"$FAKE_CURL_LOG"
-  code=0
-  out="$(PATH="$bin:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 "$REMEMBER" --repo "$A" search graphics card memory 2>/dev/null)" || code=$?
+  PATH="$bin:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 \
+    capture_cli /dev/null "$REMEMBER" --repo "$A" search graphics card memory
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
   check "${FUNCNAME[0]} semantic hit listed" test "$(head -n1 <<<"$out")" = 'gpu-card: The GPU is an RTX 5070 Ti with 16 GB.'
   # shellcheck disable=SC2016 # $1 expands in the child shell
@@ -717,9 +692,7 @@ FAKE
 }
 
 run_semantic() { # run_semantic ARGS... -> like run, with the fake semantic curl on PATH
-  code=0
-  out="$(PATH="$scratch/fakesem:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 \
-    "$REMEMBER" --repo "$A" "$@" 2>"$scratch/err")" || code=$?
+  PATH="$scratch/fakesem:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 run "$@"
 }
 
 semantic_never_gets_project_param() {
@@ -731,9 +704,7 @@ semantic_never_gets_project_param() {
   check "${FUNCNAME[0]} service called" grep -q -- 'q=widget' "$FAKE_CURL_LOG"
   run_semantic search --all widget
   caller_repo
-  code=0
-  out="$(cd "$scratch/demo-proj" && PATH="$scratch/fakesem:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 \
-    "$REMEMBER" --repo "$A" search widget 2>"$scratch/err")" || code=$?
+  PATH="$scratch/fakesem:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 run_in "$scratch/demo-proj" search widget
   check "${FUNCNAME[0]} three calls" test "$(grep -c 'q=widget' "$FAKE_CURL_LOG")" -eq 3
   check "${FUNCNAME[0]} project never sent" bash -c '! grep -q project= "$1"' _ "$FAKE_CURL_LOG"
 }
@@ -758,15 +729,11 @@ FAKE
   chmod +x "$scratch/fakesem2/curl"
   export FAKE_CURL_LOG="$scratch/curl3.log"
   : >"$FAKE_CURL_LOG"
-  code=0
-  out="$(PATH="$scratch/fakesem2:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 \
-    "$REMEMBER" --repo "$A" search --all zeta 2>"$scratch/err")" || code=$?
+  PATH="$scratch/fakesem2:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 run search --all zeta
   check "${FUNCNAME[0]} --all exit 0" test "$code" -eq 0
   check "${FUNCNAME[0]} --all has semantic-only facts" grep -qx 'u21: Semantic only fact 21.' <<<"$out"
   printf '%s\n' "$out" >"$scratch/all-sem"
-  code=0
-  out="$(PATH="$scratch/fakesem2:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 \
-    "$REMEMBER" --repo "$A" search --project p zeta 2>"$scratch/err")" || code=$?
+  PATH="$scratch/fakesem2:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 run search --project p zeta
   check "${FUNCNAME[0]} --project exit 0" test "$code" -eq 0
   check "${FUNCNAME[0]} every --all line still printed" \
     bash -c '! grep -vxFf <(printf "%s\n" "$1") "$2" | grep -q .' _ "$out" "$scratch/all-sem"
@@ -868,9 +835,7 @@ semantic_slug_traversal_skipped() {
 printf '{"results":[{"slug":"../../etc/x","first":"evil","score":0.9},{"slug":"good-one","first":"Good one marker.","score":0.8}]}\n'
 FAKE
   chmod +x "$scratch/fakebad/curl"
-  code=0
-  out="$(PATH="$scratch/fakebad:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 \
-    "$REMEMBER" --repo "$A" search --all marker 2>"$scratch/err")" || code=$?
+  PATH="$scratch/fakebad:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 run search --all marker
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
   check "${FUNCNAME[0]} valid one printed" grep -qx 'good-one: Good one marker.' <<<"$out"
   check "${FUNCNAME[0]} bad slug not printed" bash -c '! grep -q evil <<<"$1"' _ "$out"
@@ -915,8 +880,7 @@ search_grep_fallback_many_matches() {
   mkdir -p "$scratch/nosql2"
   printf '#!/bin/sh\nexit 1\n' >"$scratch/nosql2/sqlite3"
   chmod +x "$scratch/nosql2/sqlite3"
-  code=0
-  out="$(PATH="$scratch/nosql2:$PATH" "$REMEMBER" --repo "$A" search --all bulk 2>/dev/null)" || code=$?
+  PATH="$scratch/nosql2:$PATH" capture_cli /dev/null "$REMEMBER" --repo "$A" search --all bulk
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
   check "${FUNCNAME[0]} prints 20" test "$(wc -l <<<"$out")" -eq 20
 }
@@ -959,8 +923,7 @@ project_prints_main_checkout_name() {
   run project "$scratch/wt-other"
   check "${FUNCNAME[0]} worktree name" test "$out" = demo-proj
   # It needs no data repo.
-  code=0
-  out="$("$REMEMBER" --repo "$scratch/no-such-repo" project "$scratch/demo-proj" 2>"$scratch/err")" || code=$?
+  capture_cli "$scratch/err" "$REMEMBER" --repo "$scratch/no-such-repo" project "$scratch/demo-proj"
   check "${FUNCNAME[0]} without a data repo exit 0" test "$code" -eq 0
   check "${FUNCNAME[0]} without a data repo name" test "$out" = demo-proj
 }
@@ -972,8 +935,7 @@ project_needs_no_libs() {
   rm -rf "$scratch/lonely"
   mkdir -p "$lonely"
   cp "$REMEMBER" "$lonely/knowledge-remember"
-  code=0
-  out="$("$lonely/knowledge-remember" project "$scratch/demo-proj" 2>"$scratch/err")" || code=$?
+  capture_cli "$scratch/err" "$lonely/knowledge-remember" project "$scratch/demo-proj"
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
   check "${FUNCNAME[0]} name" test "$out" = demo-proj
   check "${FUNCNAME[0]} no error" test ! -s "$scratch/err"
@@ -994,8 +956,7 @@ reads_need_no_write_libs() {
       search) args+=(--keyword Old); expected='old-fact: Old fact text.' ;;
       show) args+=(old-fact); expected="$(<"$A/knowledge/facts/old-fact.md")" ;;
     esac
-    code=0
-    out="$("$bundle/bin/knowledge-remember" --repo "$A" "${args[@]}" 2>"$scratch/err")" || code=$?
+    capture_cli "$scratch/err" "$bundle/bin/knowledge-remember" --repo "$A" "${args[@]}"
     check "${FUNCNAME[0]} $command exit 0" test "$code" -eq 0
     check "${FUNCNAME[0]} $command output" test "$out" = "$expected"
     check "${FUNCNAME[0]} $command no error" test ! -s "$scratch/err"
@@ -1055,9 +1016,8 @@ semantic_failure_case() { # semantic_failure_case NAME CURL_BODY [PATH_DIR]
   printf '#!/usr/bin/env bash\n%s\n' "$body" >"$bin/curl"
   chmod +x "$bin/curl"
   start="$(date +%s%N)"
-  code=0
-  out="$(PATH="${path_dir:-$bin:$PATH}" KNOWLEDGE_SEMANTIC_URL=http://fake:1 KNOWLEDGE_SEMANTIC_TIMEOUT="${KNOWLEDGE_SEMANTIC_TIMEOUT_OVERRIDE:-2}" \
-    "$REMEMBER" --repo "$A" search zebra 2>"$scratch/err")" || code=$?
+  PATH="${path_dir:-$bin:$PATH}" KNOWLEDGE_SEMANTIC_URL=http://fake:1 \
+    KNOWLEDGE_SEMANTIC_TIMEOUT="${KNOWLEDGE_SEMANTIC_TIMEOUT_OVERRIDE:-2}" run search zebra
   end="$(date +%s%N)"
   check "$name exit 0" test "$code" -eq 0
   check "$name keyword line printed" test "$out" = 'zebra-tool: Zebra 2 is installed.'
@@ -1105,11 +1065,8 @@ for test_fn in \
   project_value_trimmed_like_fact_check index_project_filter \
   search_grep_fallback_many_matches search_project_and_all_refused show_prints_file show_missing_exits_1 \
   project_prints_main_checkout_name project_needs_no_libs reads_need_no_write_libs project_prints_nothing_otherwise project_bad_use_exits_2 project_of_bare_and_separate_git_dir semantic_failures_fall_back_to_keywords; do
-  t "$test_fn"
+  with_fresh_repo "$test_fn"
 done
 
-if [ "$failures" -gt 0 ]; then
-  printf '%d failure(s)\n' "$failures"
-  exit 1
-fi
+require_no_failures
 printf 'all passed\n'

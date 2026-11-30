@@ -8,20 +8,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 README="$ROOT/knowledge-sync/README.md"
 ROLLOUT="$ROOT/docs/rollout.md"
 
+# shellcheck source=tests/test-lib.bash
+source "$ROOT/tests/test-lib.bash"
 failures=0
-ok() { printf 'ok   - %s\n' "$1"; }
-bad() {
-  printf 'FAIL - %s\n' "$1"
-  failures=$((failures + 1))
-}
-check() {
-  local description="$1"
-  shift
-  if "$@"; then ok "$description"; else bad "$description"; fi
-}
-
-scratch="$(mktemp -d)"
-trap 'rm -rf "$scratch"' EXIT
+new_test_scratch
 
 lacks() { ! grep -qE "$1" "$2"; }
 
@@ -51,8 +41,6 @@ sync_readme_names_this_repo() {
     check "${FUNCNAME[0]} documents $want" grep -qF -- "$want" "$README"
   done
 }
-
-not() { ! "$@"; }
 
 # steps_in_order FILE -> the "## Step N: " headings are exactly 1..9, in order, once each.
 steps_in_order() {

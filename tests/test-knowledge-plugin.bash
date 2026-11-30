@@ -7,20 +7,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="$ROOT/scripts/build-plugin"
 
+# shellcheck source=tests/test-lib.bash
+source "$ROOT/tests/test-lib.bash"
 failures=0
-ok() { printf 'ok   - %s\n' "$1"; }
-bad() {
-  printf 'FAIL - %s\n' "$1"
-  failures=$((failures + 1))
-}
-check() {
-  local description="$1"
-  shift
-  if "$@"; then ok "$description"; else bad "$description"; fi
-}
-
-scratch="$(mktemp -d)"
-trap 'rm -rf "$scratch"' EXIT
+new_test_scratch
 
 export HOME="$scratch/user home"
 export XDG_CONFIG_HOME="$HOME/config" XDG_DATA_HOME="$HOME/data"
@@ -335,16 +325,25 @@ hook_caps_lines() {
   check "${FUNCNAME[0]} control chars dropped" grep -qx -- '- ctrl-one: bellend' <<<"$text"
 }
 
+mcp_index_request() {
+  printf '%s\n' \
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}' \
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}' || return
+  if [ "$1" = list ]; then
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' || return
+  fi
+  printf '%s\n' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"knowledge_index","arguments":{"project":"myproj"}}}'
+}
+
+mcp_index_query() {
+  cd "$proj" && mcp_index_request "$3" | env KNOWLEDGE_REPO="$data" timeout 20 "$1" 2>"$2"
+}
+
 mcp_starts_from_bundle() {
   local p o c
   for p in "$CP" "$XP"; do
     c=0
-    o="$(cd "$proj" && printf '%s\n' \
-      '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}' \
-      '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-      '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-      '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"knowledge_index","arguments":{"project":"myproj"}}}' |
-      env KNOWLEDGE_REPO="$data" timeout 20 "$p/mcp/knowledge-mcp" 2>"$scratch/mcp.err")" || c=$?
+    o="$(mcp_index_query "$p/mcp/knowledge-mcp" "$scratch/mcp.err" list)" || c=$?
     check "${FUNCNAME[0]} ${p#"$out"/} exit 0" test "$c" -eq 0
     check "${FUNCNAME[0]} ${p#"$out"/} initialize" \
       test "$(jq -r 'select(.id == 1) | .result.serverInfo.name' <<<"$o")" = agent-knowledge
@@ -363,11 +362,7 @@ source_launcher_runs_through_link() {
   mkdir -p "$scratch/linkbin"
   ln -sfn "$ROOT/knowledge-mcp/bin/knowledge-mcp" "$l"
   check "${FUNCNAME[0]} is executable" test -x "$ROOT/knowledge-mcp/bin/knowledge-mcp"
-  o="$(cd "$proj" && printf '%s\n' \
-    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}' \
-    '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"knowledge_index","arguments":{"project":"myproj"}}}' |
-    env KNOWLEDGE_REPO="$data" timeout 20 "$l" 2>"$scratch/mcp2.err")" || c=$?
+  o="$(mcp_index_query "$l" "$scratch/mcp2.err" index)" || c=$?
   check "${FUNCNAME[0]} exit 0" test "$c" -eq 0
   check "${FUNCNAME[0]} source CLI answers" \
     grep -q 'alpha-tool \[myproj\]' <<<"$(jq -r 'select(.id == 3) | .result.content[0].text' <<<"$o")"
@@ -375,11 +370,7 @@ source_launcher_runs_through_link() {
   printf '#!/usr/bin/env bash\necho "custom-cli: used"\n' >"$scratch/custom-cli"
   chmod +x "$scratch/custom-cli"
   c=0
-  o="$(cd "$proj" && printf '%s\n' \
-    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}' \
-    '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"knowledge_index","arguments":{"project":"myproj"}}}' |
-    env KNOWLEDGE_REPO="$data" KNOWLEDGE_REMEMBER="$scratch/custom-cli" timeout 20 "$l" 2>"$scratch/mcp2.err")" || c=$?
+  o="$(KNOWLEDGE_REMEMBER="$scratch/custom-cli" mcp_index_query "$l" "$scratch/mcp2.err" index)" || c=$?
   check "${FUNCNAME[0]} KNOWLEDGE_REMEMBER kept" \
     grep -q 'custom-cli: used' <<<"$(jq -r 'select(.id == 3) | .result.content[0].text' <<<"$o")"
 }
@@ -413,8 +404,6 @@ hook_uses_cli_project() {
   check "${FUNCNAME[0]} hung project cut off (${elapsed} ms)" test "$elapsed" -lt 5000
 }
 
-not() { ! "$@"; }
-
 skill_has_rules() {
   local s="$CP/skills/using-knowledge/SKILL.md"
   check "${FUNCNAME[0]} frontmatter name" grep -qx 'name: using-knowledge' "$s"
@@ -433,12 +422,8 @@ skill_has_rules() {
 for test_fn in build_has_layout build_versions_match bundled_cli_finds_libs hook_lists_project_facts \
   hook_silent_without_facts hook_silent_when_unavailable hook_caps_lines mcp_starts_from_bundle \
   source_launcher_runs_through_link skill_has_rules hook_uses_cli_project hook_uses_destination_config; do
-  fresh
-  "$test_fn"
+  with_fresh_repo "$test_fn"
 done
 
-if [ "$failures" -gt 0 ]; then
-  printf '%d failure(s)\n' "$failures"
-  exit 1
-fi
+require_no_failures
 printf 'all passed\n'

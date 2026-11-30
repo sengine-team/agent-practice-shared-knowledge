@@ -8,26 +8,15 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REMEMBER="$ROOT/knowledge-sync/bin/knowledge-remember"
 
+# shellcheck source=tests/test-lib.bash
+source "$ROOT/tests/test-lib.bash"
 failures=0
-ok() { printf 'ok   - %s\n' "$1"; }
 skip() { printf 'skip - %s\n' "$1"; }
-bad() {
-  printf 'FAIL - %s\n' "$1"
-  failures=$((failures + 1))
-}
-check() {
-  local description="$1"
-  shift
-  if "$@"; then ok "$description"; else bad "$description"; fi
-}
+new_test_scratch
 
-scratch="$(mktemp -d)"
-trap 'rm -rf "$scratch"' EXIT
-
-export HOME="$scratch/home" XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/share"
+isolated_git_home
+export XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/share"
 export XDG_STATE_HOME="$scratch/state" PYTHONDONTWRITEBYTECODE=1
-mkdir -p "$HOME"
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0
 export KNOWLEDGE_HOSTNAME=test-host KNOWLEDGE_SEMANTIC_URL=''
 export GIT_AUTHOR_NAME=Tester GIT_AUTHOR_EMAIL=tester@example.invalid
 export GIT_COMMITTER_NAME=Tester GIT_COMMITTER_EMAIL=tester@example.invalid
@@ -166,8 +155,5 @@ for i in "${!names[@]}"; do
   check "mcp index $(label "$n") matches the project verdict" test "$reply" = "$want"
 done
 
-if [ "$failures" -gt 0 ]; then
-  printf '%d failure(s)\n' "$failures"
-  exit 1
-fi
+require_no_failures
 printf 'all passed\n'

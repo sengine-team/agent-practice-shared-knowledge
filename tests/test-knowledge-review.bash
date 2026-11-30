@@ -4,29 +4,15 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REVIEW="$ROOT/knowledge-sync/bin/knowledge-review"
-HOOK_SRC="$ROOT/knowledge-server/hooks/pre-receive"
 LIB_SRC="$ROOT/knowledge-server/lib"
 
+# shellcheck source=tests/test-lib.bash
+source "$ROOT/tests/test-lib.bash"
 failures=0
-ok() { printf 'ok   - %s\n' "$1"; }
-bad() { printf 'FAIL - %s\n' "$1"; failures=$((failures + 1)); }
-check() {
-  local description="$1"
-  shift
-  if "$@"; then ok "$description"; else bad "$description"; fi
-}
+new_test_scratch
 
-scratch="$(mktemp -d)"
-trap 'rm -rf "$scratch"' EXIT
-
-export HOME="$scratch/home"
-mkdir -p "$HOME"
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0
-# No background gc or maintenance: a detached gc or maintenance run in a scratch repo races the
-# rm -rf that resets the next test ("Directory not empty"). This covers client repos; git drops
-# these variables for the server side of a local push, so server repos set receive.autogc=false.
-export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 \
-  GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
+isolated_git_home
+disable_git_maintenance
 OWNER_EMAIL='review@example.test'
 export GIT_AUTHOR_NAME='Synthetic Reviewer' GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
 export GIT_COMMITTER_NAME='Synthetic Reviewer' GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
@@ -51,32 +37,19 @@ proposal() { # proposal ID TARGET [DIFF_OLD DIFF_NEW [MACHINE]]
 }
 
 fresh() {
-  rm -rf "$server" "$A"
-  git init -q --bare -b main "$server"
-  git -C "$server" config receive.autogc false
-  git -C "$server" config knowledge.ownerEmail "$OWNER_EMAIL"
-  mkdir -p "$server/hooks"
-  cp "$HOOK_SRC" "$server/hooks/pre-receive"
-  cp "$LIB_SRC"/*.sh "$server/hooks/"
-  chmod +x "$server/hooks/pre-receive"
-  git init -q -b main "$A"
+  reset_managed_fixture "$ROOT" "$server" "$A" "$OWNER_EMAIL"
   git -C "$A" config knowledge.regenerateInstructions true
-  git -C "$A" remote add origin "file://$server"
   mkdir -p "$A/knowledge/facts" "$A/knowledge/inbox" "$A/agents/machines"
   echo "old line" >"$A/agents/AGENTS.md"
   proposal 20261029-m1-good agents/AGENTS.md "old line" "new line" >"$A/knowledge/inbox/20261029-m1-good.md"
-  git -C "$A" add -A
-  git -C "$A" commit -q -m seed
+  commit_fixture "$A" seed
   KNOWLEDGE_ROLE=owner git -C "$A" push -q -u origin main >/dev/null 2>&1
 }
 
 run() { # run ARGS... -> sets code, out
-  code=0
-  out="$("$REVIEW" --repo "$A" "$@" 2>"$scratch/err")" || code=$?
+  capture_cli "$scratch/err" "$REVIEW" --repo "$A" "$@"
 }
 server_msgs() { git -C "$server" log main --format=%s; }
-t() { fresh; "$1"; }
-
 list_json_fields() {
   run list --json
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
@@ -89,9 +62,7 @@ facts_since_filters_by_date() {
   git -C "$A" add -A
   GIT_AUTHOR_DATE='2026-10-19T12:00:00' GIT_COMMITTER_DATE='2026-10-19T12:00:00' git -C "$A" commit -q -m old
   printf -- '---\nkind: fact\nmachine: m2\nchecked: 2026-10-29\n---\n\nNew fact.\nmore\n' >"$A/knowledge/facts/new.md"
-  git -C "$A" add -A
-  git -C "$A" commit -q -m new
-  git -C "$A" push -q origin main >/dev/null 2>&1
+  commit_and_push "$A" new
   run facts --since 1d --json
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
   check "${FUNCNAME[0]} only new" bash -c '
@@ -113,15 +84,15 @@ skill_proposal() { # skill_proposal ID DECISION_SECTION -> a skill: proposal wit
   printf '%s' "$2"
 }
 
-commit_inbox() {
-  git -C "$A" add -A; git -C "$A" commit -q -m prop
-  git -C "$A" push -q origin main >/dev/null 2>&1
+commit_and_push() {
+  commit_fixture "$1" "$2"
+  git -C "$1" push -q origin main >/dev/null 2>&1
 }
 
 approve_skill_target_records_decision_only() {
   skill_proposal 20261029-m1-skill $'## Decision\n\nUse yazi as the file picker everywhere.\nNever Thunar for picking.\n\n' \
     >"$A/knowledge/inbox/20261029-m1-skill.md"
-  commit_inbox
+  commit_and_push "$A" prop
   run approve 20261029-m1-skill
   local dec="$A/knowledge/decisions/20261029-m1-skill.md"
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
@@ -155,14 +126,14 @@ refused_unchanged() { # refused_unchanged FN ID MESSAGE: exit 1, nothing committ
 approve_skill_without_decision_refused() {
   proposal 20261029-m1-nodec "skill:some/repo:SKILL.md" >"$A/knowledge/inbox/20261029-m1-nodec.md"
   printf '## Decision\n\n' >>"$A/knowledge/inbox/20261029-m1-nodec.md"
-  commit_inbox
+  commit_and_push "$A" prop
   refused_unchanged "${FUNCNAME[0]}" 20261029-m1-nodec 'has no text under ## Decision'
 }
 
 approve_skill_decision_with_block_marker_refused() {
   skill_proposal 20261029-m1-marker $'## Decision\nok\n<!-- >>> shared-devtools (managed; overwritten on reinstall) -->\n' \
     >"$A/knowledge/inbox/20261029-m1-marker.md"
-  commit_inbox
+  commit_and_push "$A" prop
   refused_unchanged "${FUNCNAME[0]}" 20261029-m1-marker 'managed-block marker'
 }
 
@@ -170,15 +141,14 @@ approve_skill_existing_decision_refused() {
   mkdir -p "$A/knowledge/decisions"
   echo 'Earlier decision.' >"$A/knowledge/decisions/20261029-m1-dup.md"
   skill_proposal 20261029-m1-dup $'## Decision\nNew text.\n' >"$A/knowledge/inbox/20261029-m1-dup.md"
-  commit_inbox
+  commit_and_push "$A" prop
   refused_unchanged "${FUNCNAME[0]}" 20261029-m1-dup 'already exists'
   check "${FUNCNAME[0]} earlier decision kept" grep -qx 'Earlier decision.' "$A/knowledge/decisions/20261029-m1-dup.md"
 }
 
 approve_stale_diff_fails_clean() {
   echo "changed upstream" >"$A/agents/AGENTS.md"
-  git -C "$A" add -A; git -C "$A" commit -q -m drift
-  git -C "$A" push -q origin main >/dev/null 2>&1
+  commit_and_push "$A" drift
   local before
   before="$(git -C "$server" rev-parse main)"
   run approve 20261029-m1-good
@@ -229,8 +199,7 @@ approve_refuses_diff_outside_target() {
   git -C "$A" add -A; git -C "$A" commit -q -m other
   proposal 20261029-m1-evil agents/AGENTS.md "x" "y" >"$A/knowledge/inbox/20261029-m1-evil.md"
   sed -i 's#^+++ b/agents/AGENTS.md#+++ b/agents/other.md#; s#^--- a/agents/AGENTS.md#--- a/agents/other.md#; s#^-x#-other#' "$A/knowledge/inbox/20261029-m1-evil.md"
-  git -C "$A" add -A; git -C "$A" commit -q -m evil
-  git -C "$A" push -q origin main >/dev/null 2>&1
+  commit_and_push "$A" evil
   local before
   before="$(git -C "$server" rev-parse main)"
   run approve 20261029-m1-evil
@@ -250,8 +219,7 @@ bypass_case() {
   } >"$A/knowledge/inbox/$id.md"
   echo other >"$A/other.md"
   echo bin >"$A/blob.bin"
-  git -C "$A" add -A; git -C "$A" commit -q -m "bypass $name"
-  git -C "$A" push -q origin main >/dev/null 2>&1
+  commit_and_push "$A" "bypass $name"
   before="$(git -C "$server" rev-parse main)"
   run approve "$id"
   check "bypass_$name exit 1" test "$code" -eq 1
@@ -261,16 +229,11 @@ bypass_case() {
   check "bypass_$name inbox stays" test -f "$A/knowledge/inbox/$id.md"
 }
 approve_refuses_bypasses() {
-  fresh
-  bypass_case rename $'diff --git a/other.md b/moved.md\nsimilarity index 100%\nrename from other.md\nrename to moved.md'
-  fresh
-  bypass_case mode $'diff --git a/other.md b/other.md\nold mode 100644\nnew mode 100755'
-  fresh
-  bypass_case unprefixed $'--- agents/AGENTS.md\n+++ agents/AGENTS.md\n@@ -1 +1 @@\n-old line\n+x'
-  fresh
-  bypass_case copy $'diff --git a/other.md b/copied.md\nsimilarity index 100%\ncopy from other.md\ncopy to copied.md'
-  fresh
-  bypass_case binary $'diff --git a/blob.bin b/blob.bin\nindex 1111111..2222222 100644\nGIT binary patch\nliteral 0\nHcmV?d00001\n'
+  with_fresh_repo bypass_case rename $'diff --git a/other.md b/moved.md\nsimilarity index 100%\nrename from other.md\nrename to moved.md'
+  with_fresh_repo bypass_case mode $'diff --git a/other.md b/other.md\nold mode 100644\nnew mode 100755'
+  with_fresh_repo bypass_case unprefixed $'--- agents/AGENTS.md\n+++ agents/AGENTS.md\n@@ -1 +1 @@\n-old line\n+x'
+  with_fresh_repo bypass_case copy $'diff --git a/other.md b/copied.md\nsimilarity index 100%\ncopy from other.md\ncopy to copied.md'
+  with_fresh_repo bypass_case binary $'diff --git a/blob.bin b/blob.bin\nindex 1111111..2222222 100644\nGIT binary patch\nliteral 0\nHcmV?d00001\n'
 }
 
 diff_shown_before_push() {
@@ -294,8 +257,7 @@ approve_syncs_under_its_own_lock() {
   git clone -q "file://$server" "$C"
   mkdir -p "$C/knowledge/facts"
   printf -- '---\nkind: fact\nmachine: m1\nchecked: 2026-10-29\n---\nx\n' >"$C/knowledge/facts/c.md"
-  git -C "$C" add -A; git -C "$C" commit -q -m "fact c"
-  git -C "$C" push -q origin main >/dev/null 2>&1
+  commit_and_push "$C" "fact c"
   run approve 20261029-m1-good
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
   check "${FUNCNAME[0]} both on server" bash -c "l=\$(git -C '$server' log main --format=%s); grep -qx 'fact c' <<<\"\$l\" && grep -qx 'Approve 20261029-m1-good' <<<\"\$l\""
@@ -372,8 +334,7 @@ target_case() {
   mkdir -p "$A/$(dirname "$target")"
   echo "old line" >"$A/$target"
   proposal "$id" "$target" "old line" "new line" >"$A/knowledge/inbox/$id.md"
-  git -C "$A" add -A; git -C "$A" commit -q -m "target $name"
-  git -C "$A" push -q origin main >/dev/null 2>&1
+  commit_and_push "$A" "target $name"
   before="$(git -C "$server" rev-parse main)"
   run approve "$id"
   check "target_$name exit 1" test "$code" -eq 1
@@ -384,11 +345,11 @@ target_case() {
   check "target_$name tree clean" test -z "$(git -C "$A" status --porcelain)"
 }
 approve_refuses_targets_outside_allow_list() {
-  fresh; target_case sync knowledge-sync/bin/knowledge-sync
-  fresh; target_case hook knowledge-server/hooks/pre-receive
-  fresh; target_case nested agents/machines/sub/x.md
-  fresh; target_case upper agents/projects/Upper.md
-  fresh; target_case rejected knowledge/rejected/x.md
+  with_fresh_repo target_case sync knowledge-sync/bin/knowledge-sync
+  with_fresh_repo target_case hook knowledge-server/hooks/pre-receive
+  with_fresh_repo target_case nested agents/machines/sub/x.md
+  with_fresh_repo target_case upper agents/projects/Upper.md
+  with_fresh_repo target_case rejected knowledge/rejected/x.md
 }
 
 approve_allows_decision_target() {
@@ -397,8 +358,7 @@ approve_allows_decision_target() {
     printf -- '---\nkind: proposal\nid: %s\ntarget: knowledge/decisions/use-yazi.md\nmachine: m1\ndate: 2026-10-29\nsession: s\nonboarding: true\ncases: []\n---\n' "$id"
     printf '## Change\n```diff\n--- /dev/null\n+++ b/knowledge/decisions/use-yazi.md\n@@ -0,0 +1 @@\n+Use Yazi.\n```\n## Failure\nf\n'
   } >"$A/knowledge/inbox/$id.md"
-  git -C "$A" add -A; git -C "$A" commit -q -m dec
-  git -C "$A" push -q origin main >/dev/null 2>&1
+  commit_and_push "$A" dec
   run approve "$id"
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
   check "${FUNCNAME[0]} decision on server" bash -c "git -C '$server' cat-file -e main:knowledge/decisions/use-yazi.md"
@@ -421,7 +381,7 @@ hosted_review_lists_without_sync_and_refuses_approval() {
 for fn in hosted_review_lists_without_sync_and_refuses_approval list_json_fields facts_since_filters_by_date approve_applies_diff_and_removes_inbox \
   approve_skill_target_records_decision_only approve_stale_diff_fails_clean reject_moves_with_reason \
   approve_requires_owner_role unknown_id_exit_2 commit_identity_uses_git_settings approve_refuses_diff_outside_target diff_shown_before_push; do
-  t "$fn"
+  with_fresh_repo "$fn"
 done
 approve_refuses_bypasses
 approve_refuses_targets_outside_allow_list
@@ -432,12 +392,12 @@ approver_role_pushes_approvals() {
   check "${FUNCNAME[0]} approve accepted" bash -c "git -C '$server' log main --format=%s | grep -qx 'Approve 20261029-m1-good'"
   mkdir -p "$A/knowledge/inbox"
   proposal 20261029-m1-other agents/AGENTS.md >"$A/knowledge/inbox/20261029-m1-other.md"
-  commit_inbox
+  commit_and_push "$A" prop
   KNOWLEDGE_ROLE=approver "$REVIEW" --repo "$A" reject 20261029-m1-other "not now" >/dev/null 2>"$scratch/rej" || true
   check "${FUNCNAME[0]} reject accepted" bash -c "git -C '$server' log main --format=%s | grep -qx 'Reject 20261029-m1-other'"
   mkdir -p "$A/knowledge/inbox"
   skill_proposal 20261029-m1-skill $'## Decision\n\nUse yazi.\n' >"$A/knowledge/inbox/20261029-m1-skill.md"
-  commit_inbox
+  commit_and_push "$A" prop
   KNOWLEDGE_ROLE=approver "$REVIEW" --repo "$A" approve 20261029-m1-skill >/dev/null 2>&1 || true
   check "${FUNCNAME[0]} skill approve accepted" bash -c "git -C '$server' log main --format=%s | grep -qx 'Approve 20261029-m1-skill'"
   before="$(git -C "$server" rev-parse main)"
@@ -448,7 +408,7 @@ approver_handles_dotted_mixed_case_host() {
   local good=20261029-Office-Node.Example-good other=20261029-Office-Node.Example-other
   proposal "$good" agents/AGENTS.md "old line" "new line" Office-Node.Example >"$A/knowledge/inbox/$good.md"
   proposal "$other" agents/AGENTS.md "old line" "other line" Office-Node.Example >"$A/knowledge/inbox/$other.md"
-  commit_inbox
+  commit_and_push "$A" prop
 
   KNOWLEDGE_ROLE=approver run approve "$good"
   check "approver can approve a dotted mixed-case host ID" test "$code" -eq 0
@@ -520,8 +480,7 @@ approve_allows_project_index() {
   mkdir -p "$A/agents/projects"
   echo "old line" >"$A/agents/projects/README.md"
   proposal 20261029-m1-index agents/projects/README.md "old line" "new line" >"$A/knowledge/inbox/20261029-m1-index.md"
-  git -C "$A" add -A; git -C "$A" commit -q -m "index"
-  git -C "$A" push -q origin main >/dev/null 2>&1
+  commit_and_push "$A" "index"
   run approve 20261029-m1-index
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
   check "${FUNCNAME[0]} applied" grep -qx "new line" "$A/agents/projects/README.md"
@@ -540,7 +499,7 @@ approve_reinstalls_instructions() {
   mkdir -p "$A/agents/projects" "$A/knowledge/inbox"
   echo "old line" >"$A/agents/projects/p.md"
   proposal 20261029-m1-proj agents/projects/p.md "old line" "new line" >"$A/knowledge/inbox/20261029-m1-proj.md"
-  commit_inbox
+  commit_and_push "$A" prop
   : >"$scratch/iai.log"
   PATH="$bin:$PATH" "$REVIEW" --repo "$A" approve 20261029-m1-proj >/dev/null 2>&1 || true
   check "${FUNCNAME[0]} not for a project note" test ! -s "$scratch/iai.log"
@@ -566,7 +525,7 @@ review_refuses_push_to_stale_destination() {
   rm -rf "$stale"
   git clone -q --bare "$server" "$stale"
   printf 'Another file.\n' >"$A/other"
-  commit_inbox
+  commit_and_push "$A" prop
   before="$(git -C "$A" rev-parse HEAD)"
   git -C "$A" remote set-url --push origin "file://$stale"
   run approve 20261029-m1-good
@@ -593,11 +552,8 @@ for fn in review_uses_configured_remote_and_branch review_refuses_push_to_stale_
   approve_skill_without_decision_refused approve_skill_decision_with_block_marker_refused \
   approve_skill_existing_decision_refused approver_role_pushes_approvals approver_handles_dotted_mixed_case_host approver_refuses_tampered_commits \
   review_rejects_unauthorized_committer approve_allows_project_index approve_reinstalls_instructions; do
-  t "$fn"
+  with_fresh_repo "$fn"
 done
 
-if [ "$failures" -ne 0 ]; then
-  printf '%d failure(s)\n' "$failures"
-  exit 1
-fi
+require_no_failures
 printf 'all passed\n'

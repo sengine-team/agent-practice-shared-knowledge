@@ -2,8 +2,9 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-scratch="$(mktemp -d)"
-trap 'rm -rf "$scratch"' EXIT
+# shellcheck source=tests/test-lib.bash
+source "$root/tests/test-lib.bash"
+new_test_scratch
 # Isolate Git, the CLI and XDG state from the invoking machine.
 export HOME="$scratch/home" XDG_CONFIG_HOME="$scratch/config space" XDG_DATA_HOME="$scratch/data space"
 export XDG_STATE_HOME="$scratch/state" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
@@ -27,16 +28,6 @@ remember="$root/knowledge-sync/bin/knowledge-remember"
 config="$XDG_CONFIG_HOME/agent-knowledge/config.json"
 repo="$XDG_DATA_HOME/agent-knowledge/facts"
 failures=0
-check() {
-  local label="$1"
-  shift
-  if "$@"; then
-    printf 'ok   - %s\n' "$label"
-  else
-    printf 'FAIL - %s\n' "$label"
-    failures=$((failures + 1))
-  fi
-}
 run() {
   code=0
   "$@" >"$scratch/out" 2>"$scratch/err" || code=$?

@@ -2,31 +2,15 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-HOOK_SRC="$ROOT/knowledge-server/hooks/pre-receive"
 LIB_SRC="$ROOT/knowledge-server/lib"
 
+# shellcheck source=tests/test-lib.bash
+source "$ROOT/tests/test-lib.bash"
 failures=0
-ok() { printf 'ok   - %s\n' "$1"; }
-bad() { printf 'FAIL - %s\n' "$1"; failures=$((failures + 1)); }
-check() {
-  local description="$1"
-  shift
-  if "$@"; then ok "$description"; else bad "$description"; fi
-}
+new_test_scratch
 
-scratch="$(mktemp -d)"
-trap 'rm -rf "$scratch"' EXIT
-
-export HOME="$scratch/home"
-mkdir -p "$HOME"
-export GIT_CONFIG_GLOBAL=/dev/null
-export GIT_CONFIG_SYSTEM=/dev/null
-# No background gc or maintenance: a detached gc or maintenance run in a scratch repo races the
-# rm -rf that resets the next test ("Directory not empty"). This covers client repos; git drops
-# these variables for the server side of a local push, so server repos set receive.autogc=false.
-export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 \
-  GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
-export GIT_TERMINAL_PROMPT=0
+isolated_git_home
+disable_git_maintenance
 OWNER_EMAIL='pre-receive@example.test'
 export GIT_AUTHOR_NAME='Synthetic Reviewer' GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
 export GIT_COMMITTER_NAME='Synthetic Reviewer' GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
@@ -47,16 +31,7 @@ fact() { # fact MACHINE CHECKED BODY_LINES
 
 # A fresh bare repo with the hook installed flat, and a seeded main pushed as owner.
 fresh() {
-  rm -rf "$server" "$work"
-  git init -q --bare -b main "$server"
-  git -C "$server" config receive.autogc false
-  git -C "$server" config knowledge.ownerEmail "$OWNER_EMAIL"
-  mkdir -p "$server/hooks"
-  cp "$HOOK_SRC" "$server/hooks/pre-receive"
-  cp "$LIB_SRC"/*.sh "$server/hooks/"
-  chmod +x "$server/hooks/pre-receive"
-  git init -q -b main "$work"
-  git -C "$work" remote add origin "file://$server"
+  reset_managed_fixture "$ROOT" "$server" "$work" "$OWNER_EMAIL"
   mkdir -p "$work/knowledge/facts" "$work/knowledge/inbox" "$work/agents/cases"
   fact m1 2026-10-01 3 >"$work/knowledge/facts/a.md"
   echo seed >"$work/knowledge/inbox/i.md"
@@ -64,12 +39,11 @@ fresh() {
   echo seed >"$work/agents/cases/c1.md"
   echo seed >"$work/DECISIONS.md"
   echo seed >"$work/MACHINES.md"
-  git -C "$work" add -A
-  git -C "$work" commit -q -m seed
+  commit seed
   KNOWLEDGE_ROLE=owner KNOWLEDGE_HOST=testhost git -C "$work" push -q origin main >/dev/null 2>&1
 }
 
-commit() { git -C "$work" add -A && git -C "$work" commit -q -m "$1"; }
+commit() { commit_fixture "$work" "$1"; }
 
 # push ROLE HOST REFSPEC...  -> sets $status, writes $out
 push() {
@@ -82,11 +56,6 @@ push() {
 server_main() { git -C "$server" rev-parse refs/heads/main; }
 accepted() { [ "$status" -eq 0 ]; }
 rejected() { [ "$status" -ne 0 ] && grep -q 'remote: knowledge: ' "$out"; }
-
-t() { # t NAME  (runs function NAME in a fresh repo)
-  fresh
-  "$1"
-}
 
 agent_fact_add_accepted() {
   fact m2 2026-10-29 5 >"$work/knowledge/facts/b.md"; commit add
@@ -113,20 +82,12 @@ agent_case_delete_rejected() {
   push agent testhost main
   check "${FUNCNAME[0]}" rejected
 }
-agent_agents_md_rejected() {
-  echo x >>"$work/agents/AGENTS.md"; commit mod
+reject_protected_edit() {
+  local label="$1" path="$2"
+  echo x >>"$work/$path"
+  commit mod
   push agent testhost main
-  check "${FUNCNAME[0]}" rejected
-}
-agent_decisions_rejected() {
-  echo x >>"$work/DECISIONS.md"; commit mod
-  push agent testhost main
-  check "${FUNCNAME[0]}" rejected
-}
-agent_machines_rejected() {
-  echo x >>"$work/MACHINES.md"; commit mod
-  push agent testhost main
-  check "${FUNCNAME[0]}" rejected
+  check "$label" rejected
 }
 mixed_commit_rejected() {
   local before
@@ -142,22 +103,21 @@ rename_out_of_facts_rejected() {
   push agent testhost main
   check "${FUNCNAME[0]}" rejected
 }
-rename_to_cases_rejected() {
-  git -C "$work" mv knowledge/facts/a.md agents/cases/new.md; commit mv
+reject_rename() {
+  local label="$1" destination="$2"
+  git -C "$work" mv knowledge/facts/a.md "$destination"
+  commit mv
   push agent testhost main
-  check "${FUNCNAME[0]}" rejected
-  check "${FUNCNAME[0]} names rename" grep -q 'rename or copy' "$out"
+  check "$label" rejected
+  check "$label names rename" grep -q 'rename or copy' "$out"
 }
-rename_within_facts_rejected() {
-  git -C "$work" mv knowledge/facts/a.md knowledge/facts/b.md; commit mv
-  push agent testhost main
-  check "${FUNCNAME[0]}" rejected
-  check "${FUNCNAME[0]} names rename" grep -q 'rename or copy' "$out"
-}
-owner_bad_fact_rejected() {
-  fact '' 2026-10-29 2 >"$work/knowledge/facts/b.md"; commit add
-  push owner testhost main
-  check "${FUNCNAME[0]}" rejected
+reject_invalid_fact() {
+  local label="$1" role="$2"
+  shift 2
+  fact "$@" >"$work/knowledge/facts/b.md"
+  commit add
+  push "$role" testhost main
+  check "$label" rejected
 }
 owner_conflict_branch_update_accepted() {
   git -C "$work" checkout -q -b c
@@ -168,21 +128,6 @@ owner_conflict_branch_update_accepted() {
   push owner testhost "c:$ref"
   check "${FUNCNAME[0]}" accepted
 }
-fact_missing_machine_rejected() {
-  fact '' 2026-10-29 2 >"$work/knowledge/facts/b.md"; commit add
-  push agent testhost main
-  check "${FUNCNAME[0]}" rejected
-}
-fact_missing_checked_rejected() {
-  fact m2 '' 2 >"$work/knowledge/facts/b.md"; commit add
-  push agent testhost main
-  check "${FUNCNAME[0]}" rejected
-}
-fact_21_body_lines_rejected() {
-  fact m2 2026-10-29 21 >"$work/knowledge/facts/b.md"; commit add
-  push agent testhost main
-  check "${FUNCNAME[0]}" rejected
-}
 fact_20_body_lines_accepted() {
   { fact m2 2026-10-29 20; printf '\n\n'; } >"$work/knowledge/facts/b.md"; commit add
   push agent testhost main
@@ -192,7 +137,6 @@ fact_20_body_lines_accepted() {
 project_fact() {
   printf -- '---\nkind: fact\nmachine: m2\nchecked: 2026-10-29\n%s\n---\nline 1\n' "$1"
 }
-not() { ! "$@"; }
 # run_check LIBFILE FILE  -> fact_check from LIBFILE in a subshell
 run_check() { (
   # shellcheck source=/dev/null
@@ -226,17 +170,10 @@ check_says() {
   )" || rc=$?
   [ "$rc" -ne 0 ] && grep -qF -- "$3" <<<"$msg"
 }
-new_check_rejects_empty_project() {
-  project_fact 'project:' >"$scratch/p.md"
-  check "${FUNCNAME[0]}" check_says "$LIB_SRC/fact-check.sh" "$scratch/p.md" 'fact project must look like a repo directory name'
-}
-new_check_rejects_bad_project() {
-  project_fact 'project: ../x' >"$scratch/p.md"
-  check "${FUNCNAME[0]}" check_says "$LIB_SRC/fact-check.sh" "$scratch/p.md" 'fact project must look like a repo directory name'
-}
-new_check_rejects_two_project_lines() {
-  project_fact $'project: a\nproject: b' >"$scratch/p.md"
-  check "${FUNCNAME[0]}" check_says "$LIB_SRC/fact-check.sh" "$scratch/p.md" 'fact has more than one project line'
+reject_fact_project() {
+  local label="$1" field="$2" reason="$3"
+  project_fact "$field" >"$scratch/p.md"
+  check "$label" check_says "$LIB_SRC/fact-check.sh" "$scratch/p.md" "$reason"
 }
 push_with_two_project_lines_rejected() {
   project_fact $'project: a\nproject: a' >"$work/knowledge/facts/b.md"; commit add
@@ -249,15 +186,11 @@ push_with_project_accepted() {
   push agent testhost main
   check "${FUNCNAME[0]}" accepted
 }
-force_push_rejected_agent() {
+reject_force_push() {
+  local label="$1" role="$2"
   git -C "$work" commit -q --amend -m rewritten --allow-empty
-  push agent testhost +main
-  check "${FUNCNAME[0]}" rejected
-}
-force_push_rejected_owner() {
-  git -C "$work" commit -q --amend -m rewritten --allow-empty
-  push owner testhost +main
-  check "${FUNCNAME[0]}" rejected
+  push "$role" testhost +main
+  check "$label" rejected
 }
 delete_branch_rejected() {
   push owner testhost :main
@@ -269,17 +202,13 @@ other_branch_rejected() {
   push owner testhost main:refs/heads/side
   check "${FUNCNAME[0]}" rejected
 }
-conflict_branch_create_accepted_any_content() {
+create_conflict_branch() {
+  local label="$1" host="$2" verdict="$3"
   git -C "$work" checkout -q -b c
-  echo x >>"$work/agents/AGENTS.md"; commit edit
-  push agent otherhost c:refs/heads/conflict/otherhost/20261029-1200
-  check "${FUNCNAME[0]}" accepted
-}
-conflict_branch_wrong_host_rejected() {
-  git -C "$work" checkout -q -b c
-  echo x >>"$work/agents/AGENTS.md"; commit edit
-  push agent testhost c:refs/heads/conflict/otherhost/20261029-1200
-  check "${FUNCNAME[0]}" rejected
+  echo x >>"$work/agents/AGENTS.md"
+  commit edit
+  push agent "$host" c:refs/heads/conflict/otherhost/20261029-1200
+  check "$label" "$verdict"
 }
 conflict_branch_update_rejected() {
   git -C "$work" checkout -q -b c
@@ -297,17 +226,13 @@ owner_any_path_accepted() {
   push owner testhost main
   check "${FUNCNAME[0]}" accepted
 }
-wrong_author_rejected() {
-  echo x >>"$work/knowledge/inbox/i.md"; git -C "$work" add -A
-  GIT_AUTHOR_EMAIL=other@example.com git -C "$work" commit -q -m mod
-  push agent testhost main
-  check "${FUNCNAME[0]}" rejected
-}
-wrong_committer_rejected() {
-  echo x >>"$work/knowledge/inbox/i.md"; git -C "$work" add -A
-  GIT_COMMITTER_EMAIL=other@example.com git -C "$work" commit -q -m mod
-  push owner testhost main
-  check "${FUNCNAME[0]}" rejected
+reject_wrong_identity() {
+  local label="$1" email_var="$2" role="$3"
+  echo x >>"$work/knowledge/inbox/i.md"
+  git -C "$work" add -A
+  env "$email_var=other@example.com" git -C "$work" commit -q -m mod
+  push "$role" testhost main
+  check "$label" rejected
 }
 missing_role_rejected() {
   echo x >>"$work/knowledge/inbox/i.md"; commit mod
@@ -327,15 +252,7 @@ agent_merge_commit_rejected() {
 
 # A bare repo with the hook but no main yet, and $work holding one allowed commit.
 empty_server() {
-  rm -rf "$server" "$work"
-  git init -q --bare -b main "$server"
-  git -C "$server" config receive.autogc false
-  git -C "$server" config knowledge.ownerEmail "$OWNER_EMAIL"
-  cp "$HOOK_SRC" "$server/hooks/pre-receive"
-  cp "$LIB_SRC"/*.sh "$server/hooks/"
-  chmod +x "$server/hooks/pre-receive"
-  git init -q -b main "$work"
-  git -C "$work" remote add origin "file://$server"
+  reset_managed_fixture "$ROOT" "$server" "$work" "$OWNER_EMAIL"
   mkdir -p "$work/knowledge/facts"
   fact m1 2026-10-01 3 >"$work/knowledge/facts/a.md"
   commit seed
@@ -444,22 +361,47 @@ for name in configured_branch_and_role_identity agent_fact_add_accepted agent_in
   agent_fact_with_token_rejected owner_private_key_rejected conflict_branch_with_token_rejected \
   redacted_mentions_accepted \
   agent_non_md_fact_rejected \
-  agent_case_modify_rejected agent_case_delete_rejected agent_agents_md_rejected \
-  agent_decisions_rejected agent_machines_rejected mixed_commit_rejected \
-  rename_out_of_facts_rejected rename_to_cases_rejected rename_within_facts_rejected \
-  owner_bad_fact_rejected owner_conflict_branch_update_accepted fact_missing_machine_rejected fact_missing_checked_rejected \
-  fact_21_body_lines_rejected fact_20_body_lines_accepted force_push_rejected_agent \
-  force_push_rejected_owner delete_branch_rejected other_branch_rejected \
-  conflict_branch_create_accepted_any_content conflict_branch_wrong_host_rejected \
-  conflict_branch_update_rejected owner_any_path_accepted wrong_author_rejected \
-  wrong_committer_rejected missing_role_rejected agent_merge_commit_rejected \
+  agent_case_modify_rejected agent_case_delete_rejected \
+  mixed_commit_rejected \
+  rename_out_of_facts_rejected \
+  owner_conflict_branch_update_accepted \
+  fact_20_body_lines_accepted \
+  delete_branch_rejected other_branch_rejected \
+  conflict_branch_update_rejected owner_any_path_accepted \
+  missing_role_rejected agent_merge_commit_rejected \
   agent_create_main_rejected owner_create_main_accepted owner_first_push_with_gitkeep_accepted agent_symlink_in_inbox_rejected \
   agent_gitlink_in_cases_rejected agent_executable_fact_rejected agent_mode_change_only_rejected \
   owner_symlink_accepted \
-  old_check_accepts_project new_check_accepts_project new_check_rejects_empty_project \
-  new_check_rejects_bad_project new_check_rejects_two_project_lines \
+  old_check_accepts_project new_check_accepts_project \
   push_with_project_accepted push_with_two_project_lines_rejected; do
-  t "$name"
+  with_fresh_repo "$name"
 done
 
-[ "$failures" -eq 0 ] || { printf '%d failure(s)\n' "$failures"; exit 1; }
+with_fresh_repo reject_protected_edit agent_agents_md_rejected agents/AGENTS.md
+with_fresh_repo reject_protected_edit agent_decisions_rejected DECISIONS.md
+with_fresh_repo reject_protected_edit agent_machines_rejected MACHINES.md
+
+with_fresh_repo reject_rename rename_to_cases_rejected agents/cases/new.md
+with_fresh_repo reject_rename rename_within_facts_rejected knowledge/facts/b.md
+
+with_fresh_repo reject_invalid_fact owner_bad_fact_rejected owner '' 2026-10-29 2
+with_fresh_repo reject_invalid_fact fact_missing_machine_rejected agent '' 2026-10-29 2
+with_fresh_repo reject_invalid_fact fact_missing_checked_rejected agent m2 '' 2
+with_fresh_repo reject_invalid_fact fact_21_body_lines_rejected agent m2 2026-10-29 21
+
+with_fresh_repo reject_force_push force_push_rejected_agent agent
+with_fresh_repo reject_force_push force_push_rejected_owner owner
+
+with_fresh_repo create_conflict_branch conflict_branch_create_accepted_any_content otherhost accepted
+with_fresh_repo create_conflict_branch conflict_branch_wrong_host_rejected testhost rejected
+
+with_fresh_repo reject_wrong_identity wrong_author_rejected GIT_AUTHOR_EMAIL agent
+with_fresh_repo reject_wrong_identity wrong_committer_rejected GIT_COMMITTER_EMAIL owner
+
+invalid_project_reason='fact project must look like a repo directory name'
+with_fresh_repo reject_fact_project new_check_rejects_empty_project 'project:' "$invalid_project_reason"
+with_fresh_repo reject_fact_project new_check_rejects_bad_project 'project: ../x' "$invalid_project_reason"
+with_fresh_repo reject_fact_project new_check_rejects_two_project_lines $'project: a\nproject: b' \
+  'fact has more than one project line'
+
+require_no_failures

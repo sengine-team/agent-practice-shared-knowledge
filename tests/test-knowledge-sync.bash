@@ -3,31 +3,14 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SYNC="$ROOT/knowledge-sync/bin/knowledge-sync"
-HOOK_SRC="$ROOT/knowledge-server/hooks/pre-receive"
-LIB_SRC="$ROOT/knowledge-server/lib"
 
+# shellcheck source=tests/test-lib.bash
+source "$ROOT/tests/test-lib.bash"
 failures=0
-ok() { printf 'ok   - %s\n' "$1"; }
-bad() { printf 'FAIL - %s\n' "$1"; failures=$((failures + 1)); }
-check() {
-  local description="$1"
-  shift
-  if "$@"; then ok "$description"; else bad "$description"; fi
-}
+new_test_scratch
 
-scratch="$(mktemp -d)"
-trap 'rm -rf "$scratch"' EXIT
-
-export HOME="$scratch/home"
-mkdir -p "$HOME"
-export GIT_CONFIG_GLOBAL=/dev/null
-export GIT_CONFIG_SYSTEM=/dev/null
-# No background gc or maintenance: a detached gc or maintenance run in a scratch repo races the
-# rm -rf that resets the next test ("Directory not empty"). This covers client repos; git drops
-# these variables for the server side of a local push, so server repos set receive.autogc=false.
-export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 \
-  GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
-export GIT_TERMINAL_PROMPT=0
+isolated_git_home
+disable_git_maintenance
 OWNER_EMAIL='sync@example.test'
 export GIT_AUTHOR_NAME='Synthetic Sync' GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
 export GIT_COMMITTER_NAME='Synthetic Sync' GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
@@ -53,26 +36,17 @@ fact() { # fact BODY_LINES [TAG]
 }
 
 fresh() {
-  rm -rf "$server" "$A" "$B" "$stubs" "$calls"
+  rm -rf "$B" "$stubs" "$calls"
   mkdir -p "$stubs"
   PATH="$stubs:$ORIG_PATH"
   stub notify-send
-  git init -q --bare -b main "$server"
-  git -C "$server" config receive.autogc false
-  git -C "$server" config knowledge.ownerEmail "$OWNER_EMAIL"
-  mkdir -p "$server/hooks"
-  cp "$HOOK_SRC" "$server/hooks/pre-receive"
-  cp "$LIB_SRC"/*.sh "$server/hooks/"
-  chmod +x "$server/hooks/pre-receive"
-  git init -q -b main "$A"
-  git -C "$A" remote add origin "file://$server"
+  reset_managed_fixture "$ROOT" "$server" "$A" "$OWNER_EMAIL"
   mkdir -p "$A/knowledge/facts" "$A/knowledge/inbox" "$A/agents/cases" "$A/agents/machines"
   fact 3 >"$A/knowledge/facts/a.md"
   echo seed >"$A/knowledge/inbox/i.md"
   echo seed >"$A/agents/AGENTS.md"
   echo seed >"$A/agents/machines/testhost.md"
-  git -C "$A" add -A
-  git -C "$A" commit -q -m seed
+  commit_fixture "$A" seed
   KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
   git clone -q "file://$server" "$B"
   git -C "$B" config knowledge.regenerateInstructions true
@@ -87,9 +61,6 @@ stub() { # stub NAME  (body on stdin) -> records "NAME args" in $calls
   chmod +x "$stubs/$1"
 }
 
-commit() { # commit DIR MSG
-  git -C "$1" add -A && git -C "$1" commit -q -m "$2"
-}
 sync() { # sync DIR
   code=0
   "$SYNC" --config "$managed_config" --repo "$1" >"$scratch/sync.out" 2>&1 || code=$?
@@ -106,34 +77,32 @@ conflict_has_msg() {
 }
 alerted() { grep -q '^notify-send ' "$calls" 2>/dev/null; }
 
-t() { fresh; "$1"; }
-
 push_local_fact() {
-  fact 2 x >"$B/knowledge/facts/b.md"; commit "$B" "fact b"
+  fact 2 x >"$B/knowledge/facts/b.md"; commit_fixture "$B" "fact b"
   sync "$B"
   check "${FUNCNAME[0]}" server_has_msg "fact b"
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
 }
 pull_remote_fact() {
-  fact 2 x >"$A/knowledge/facts/b.md"; commit "$A" "fact b"
+  fact 2 x >"$A/knowledge/facts/b.md"; commit_fixture "$A" "fact b"
   git -C "$A" push -q origin main >/dev/null 2>&1
   sync "$B"
   check "${FUNCNAME[0]}" test -f "$B/knowledge/facts/b.md"
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
 }
 non_ff_retries_after_rebase() {
-  fact 2 x >"$A/knowledge/facts/a2.md"; commit "$A" "fact a2"
+  fact 2 x >"$A/knowledge/facts/a2.md"; commit_fixture "$A" "fact a2"
   git -C "$A" push -q origin main >/dev/null 2>&1
-  fact 2 y >"$B/knowledge/facts/b.md"; commit "$B" "fact b"
+  fact 2 y >"$B/knowledge/facts/b.md"; commit_fixture "$B" "fact b"
   # B has not fetched: it must rebase onto A's commit and push.
   sync "$B"
   check "${FUNCNAME[0]} both on main" bash -c "git -C '$server' log main --format=%s | grep -qx 'fact a2' && git -C '$server' log main --format=%s | grep -qx 'fact b'"
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
 }
 rebase_conflict_moves_commits_to_conflict_branch() {
-  echo A >>"$A/knowledge/inbox/i.md"; commit "$A" "inbox A"
+  echo A >>"$A/knowledge/inbox/i.md"; commit_fixture "$A" "inbox A"
   git -C "$A" push -q origin main >/dev/null 2>&1
-  echo B >>"$B/knowledge/inbox/i.md"; commit "$B" "inbox B"
+  echo B >>"$B/knowledge/inbox/i.md"; commit_fixture "$B" "inbox B"
   sync "$B"
   check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
   check "${FUNCNAME[0]} commit on conflict branch" conflict_has_msg "inbox B"
@@ -144,7 +113,7 @@ rebase_conflict_moves_commits_to_conflict_branch() {
 
 managed_recovery_keeps_head_changed_during_backup() {
   printf 'local rule\n' >"$B/agents/AGENTS.md"
-  commit "$B" "local rules"
+  commit_fixture "$B" "local rules"
   local original
   original="$(git -C "$B" rev-parse HEAD)"
   cat >"$B/.git/hooks/pre-push" <<'HOOK'
@@ -163,9 +132,9 @@ HOOK
   check "managed recovery saves only the original head" test "$(git -C "$server" rev-parse "$(conflict_ref)")" = "$original"
 }
 hook_reject_keeps_allowed_commits() {
-  fact 2 x >"$B/knowledge/facts/f1.md"; commit "$B" "fact one"
-  echo more >>"$B/agents/AGENTS.md"; commit "$B" "rules edit"
-  fact 2 z >"$B/knowledge/facts/f2.md"; commit "$B" "fact two"
+  fact 2 x >"$B/knowledge/facts/f1.md"; commit_fixture "$B" "fact one"
+  echo more >>"$B/agents/AGENTS.md"; commit_fixture "$B" "rules edit"
+  fact 2 z >"$B/knowledge/facts/f2.md"; commit_fixture "$B" "fact two"
   sync "$B"
   check "${FUNCNAME[0]} fact one on main" server_has_msg "fact one"
   check "${FUNCNAME[0]} fact two on main" server_has_msg "fact two"
@@ -176,8 +145,8 @@ hook_reject_keeps_allowed_commits() {
   check "${FUNCNAME[0]} B main equals server" test "$(git -C "$B" rev-parse HEAD)" = "$(server_main)"
 }
 invalid_fact_does_not_block_good_fact() {
-  fact 2 x >"$B/knowledge/facts/good.md"; commit "$B" "good fact"
-  printf 'no frontmatter\n' >"$B/knowledge/facts/bad.md"; commit "$B" "bad fact"
+  fact 2 x >"$B/knowledge/facts/good.md"; commit_fixture "$B" "good fact"
+  printf 'no frontmatter\n' >"$B/knowledge/facts/bad.md"; commit_fixture "$B" "bad fact"
   sync "$B"
   check "${FUNCNAME[0]} good on main" server_has_msg "good fact"
   check "${FUNCNAME[0]} bad not on main" bash -c "! git -C '$server' log main --format=%s | grep -qx 'bad fact'"
@@ -185,7 +154,7 @@ invalid_fact_does_not_block_good_fact() {
   check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
 }
 untracked_files_exit_2_untouched() {
-  echo A >"$A/knowledge/inbox/new.md"; commit "$A" "inbox new"
+  echo A >"$A/knowledge/inbox/new.md"; commit_fixture "$A" "inbox new"
   git -C "$A" push -q origin main >/dev/null 2>&1
   echo mine >"$B/knowledge/inbox/new.md"
   sync "$B"
@@ -211,7 +180,7 @@ while read -r old new ref; do
 done <<<"$input"
 HOOK
   chmod +x "$server/hooks/pre-receive"
-  fact 2 x >"$B/knowledge/facts/f.md"; commit "$B" "poison"
+  fact 2 x >"$B/knowledge/facts/f.md"; commit_fixture "$B" "poison"
   sync "$B"
   check "${FUNCNAME[0]} two branches" test "$(conflict_ref | wc -l)" -eq 2
   check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
@@ -221,8 +190,8 @@ HOOK
 long_offline_rebase() {
   local i
   for i in $(seq 1 30); do
-    fact 1 "a$i" >"$A/knowledge/facts/a-$i.md"; commit "$A" "A fact $i"
-    fact 1 "b$i" >"$B/knowledge/facts/b-$i.md"; commit "$B" "B fact $i"
+    fact 1 "a$i" >"$A/knowledge/facts/a-$i.md"; commit_fixture "$A" "A fact $i"
+    fact 1 "b$i" >"$B/knowledge/facts/b-$i.md"; commit_fixture "$B" "B fact $i"
   done
   git -C "$A" push -q origin main >/dev/null 2>&1
   sync "$B"
@@ -230,7 +199,7 @@ long_offline_rebase() {
   check "${FUNCNAME[0]} 60 fact commits" test "$(git -C "$server" log main --format=%s | grep -c ' fact ')" -eq 60
 }
 offline_exit_2_nothing_lost() {
-  fact 2 x >"$B/knowledge/facts/b.md"; commit "$B" "fact b"
+  fact 2 x >"$B/knowledge/facts/b.md"; commit_fixture "$B" "fact b"
   local head
   head="$(git -C "$B" rev-parse HEAD)"
   git -C "$B" remote set-url origin "file://$scratch/nonexistent.git"
@@ -239,7 +208,7 @@ offline_exit_2_nothing_lost() {
   check "${FUNCNAME[0]} HEAD unchanged" test "$(git -C "$B" rev-parse HEAD)" = "$head"
 }
 offline_after_fetch_push_fails_exit_2() {
-  fact 2 x >"$B/knowledge/facts/b.md"; commit "$B" "fact b"
+  fact 2 x >"$B/knowledge/facts/b.md"; commit_fixture "$B" "fact b"
   local head
   head="$(git -C "$B" rev-parse HEAD)"
   git -C "$B" remote set-url --push origin "file://$scratch/nonexistent.git"
@@ -255,11 +224,11 @@ dirty_tree_exit_2() {
 }
 runs_installer_when_rules_change() {
   stub install-agent-instructions
-  echo rules >>"$A/agents/AGENTS.md"; commit "$A" "rules"
+  echo rules >>"$A/agents/AGENTS.md"; commit_fixture "$A" "rules"
   KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
   sync "$B"
   check "${FUNCNAME[0]} called unattended" grep -q '^install-agent-instructions ||1$' "$calls"
-  echo host >>"$A/agents/machines/testhost.md"; commit "$A" "host rules"
+  echo host >>"$A/agents/machines/testhost.md"; commit_fixture "$A" "host rules"
   KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
   : >"$calls"
   sync "$B"
@@ -267,14 +236,14 @@ runs_installer_when_rules_change() {
 }
 no_installer_when_only_facts_change() {
   stub install-agent-instructions
-  fact 2 x >"$A/knowledge/facts/b.md"; commit "$A" "fact b"
+  fact 2 x >"$A/knowledge/facts/b.md"; commit_fixture "$A" "fact b"
   git -C "$A" push -q origin main >/dev/null 2>&1
   sync "$B"
   check "${FUNCNAME[0]}" test ! -s "$calls"
   check "${FUNCNAME[0]} synced" test -f "$B/knowledge/facts/b.md"
 }
 no_installer_installed_is_fine() {
-  echo rules >>"$A/agents/AGENTS.md"; commit "$A" "rules"
+  echo rules >>"$A/agents/AGENTS.md"; commit_fixture "$A" "rules"
   KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
   sync "$B"
   check "${FUNCNAME[0]}" test "$code" -eq 0
@@ -336,7 +305,7 @@ recording_notify() { # notify-send stub that records every argument
 no_alert_for_inbox_proposals() {
   # knowledge-auto-approve handles the inbox and alerts when it cannot; a sync stays quiet.
   recording_notify
-  echo two >"$A/knowledge/inbox/j.md"; commit "$A" "second proposal"
+  echo two >"$A/knowledge/inbox/j.md"; commit_fixture "$A" "second proposal"
   KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
   : >"$calls"
   KNOWLEDGE_HOSTNAME=testhost sync "$B"
@@ -346,7 +315,7 @@ no_alert_for_inbox_proposals() {
 host_from_settings_without_env() {
   # A change to the configured host's machine file triggers the opted-in installer.
   stub install-agent-instructions
-  echo host >"$A/agents/machines/config-host-x.md"; commit "$A" "config host rules"
+  echo host >"$A/agents/machines/config-host-x.md"; commit_fixture "$A" "config host rules"
   KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
   jq '.host = "config-host-x"' "$managed_config" >"$scratch/selected-host.json"
   : >"$calls"
@@ -355,8 +324,8 @@ host_from_settings_without_env() {
 }
 
 symlink_commit_set_aside_once() {
-  fact 2 x >"$B/knowledge/facts/good.md"; commit "$B" "good fact"
-  ln -s ../facts/good.md "$B/knowledge/inbox/link.md"; commit "$B" "inbox link"
+  fact 2 x >"$B/knowledge/facts/good.md"; commit_fixture "$B" "good fact"
+  ln -s ../facts/good.md "$B/knowledge/inbox/link.md"; commit_fixture "$B" "inbox link"
   sync "$B"
   check "${FUNCNAME[0]} good on main" server_has_msg "good fact"
   check "${FUNCNAME[0]} link on conflict" conflict_has_msg "inbox link"
@@ -367,8 +336,8 @@ copy_like_commit_kept_as_hook_sees_it() {
   # Modify a.md and add c.md holding a.md's old content: -C would call c.md a copy (refused),
   # the hook's -M sees an add and a modify (allowed). The client must agree with the hook.
   cp "$B/knowledge/facts/a.md" "$B/knowledge/facts/c.md"
-  fact 3 changed >"$B/knowledge/facts/a.md"; commit "$B" "copy-like"
-  echo more >>"$B/agents/AGENTS.md"; commit "$B" "rules edit"
+  fact 3 changed >"$B/knowledge/facts/a.md"; commit_fixture "$B" "copy-like"
+  echo more >>"$B/agents/AGENTS.md"; commit_fixture "$B" "rules edit"
   sync "$B"
   check "${FUNCNAME[0]} copy-like on main" server_has_msg "copy-like"
   check "${FUNCNAME[0]} rules edit on conflict" conflict_has_msg "rules edit"
@@ -389,7 +358,7 @@ fetch_times_out_exit_2() {
   check "${FUNCNAME[0]} within the timeout" test "$((SECONDS - start))" -lt 10
 }
 push_times_out_exit_2() {
-  fact 2 x >"$B/knowledge/facts/b.md"; commit "$B" "fact b"
+  fact 2 x >"$B/knowledge/facts/b.md"; commit_fixture "$B" "fact b"
   local head
   head="$(git -C "$B" rev-parse HEAD)"
   slow_ssh "$B"
@@ -402,9 +371,9 @@ push_times_out_exit_2() {
 }
 
 held_lock_exits_0_untouched() {
-  echo A >"$A/knowledge/inbox/new.md"; commit "$A" "inbox new"
+  echo A >"$A/knowledge/inbox/new.md"; commit_fixture "$A" "inbox new"
   git -C "$A" push -q origin main >/dev/null 2>&1
-  fact 2 x >"$B/knowledge/facts/b.md"; commit "$B" "fact b"
+  fact 2 x >"$B/knowledge/facts/b.md"; commit_fixture "$B" "fact b"
   local head server_before lock_fd
   head="$(git -C "$B" rev-parse HEAD)"
   server_before="$(server_main)"
@@ -422,9 +391,9 @@ held_lock_exits_0_untouched() {
   check "${FUNCNAME[0]} runs once the lock is free" server_has_msg "fact b"
 }
 untracked_file_appearing_after_start_check_is_kept() {
-  echo A >"$A/knowledge/inbox/new.md"; commit "$A" "inbox new"
+  echo A >"$A/knowledge/inbox/new.md"; commit_fixture "$A" "inbox new"
   git -C "$A" push -q origin main >/dev/null 2>&1
-  fact 2 x >"$B/knowledge/facts/b.md"; commit "$B" "fact b"
+  fact 2 x >"$B/knowledge/facts/b.md"; commit_fixture "$B" "fact b"
   local head
   head="$(git -C "$B" rev-parse HEAD)"
   # The fetch creates the file, after knowledge-sync's start check has passed.
@@ -439,9 +408,9 @@ untracked_file_appearing_after_start_check_is_kept() {
   check "${FUNCNAME[0]} no rebase left" test ! -d "$B/.git/rebase-merge" -a ! -d "$B/.git/rebase-apply"
 }
 untracked_file_outside_knowledge_is_kept() {
-  echo A >"$A/notes.txt"; commit "$A" "notes"
+  echo A >"$A/notes.txt"; commit_fixture "$A" "notes"
   KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
-  fact 2 x >"$B/knowledge/facts/b.md"; commit "$B" "fact b"
+  fact 2 x >"$B/knowledge/facts/b.md"; commit_fixture "$B" "fact b"
   echo mine >"$B/notes.txt"
   local head
   head="$(git -C "$B" rev-parse HEAD)"
@@ -478,7 +447,7 @@ installer_gets_repo_and_runs_on_decisions() {
   printf '#!/usr/bin/env bash\nprintf "install-agent-instructions repo=%%s unattended=%%s\\n" "${KNOWLEDGE_REPO-}" "${KNOWLEDGE_UNATTENDED-}" >>"%s"\n' "$calls" >"$stubs/install-agent-instructions"
   chmod +x "$stubs/install-agent-instructions"
   mkdir -p "$A/knowledge/decisions"
-  echo "Use Yazi." >"$A/knowledge/decisions/use-yazi.md"; commit "$A" "decision"
+  echo "Use Yazi." >"$A/knowledge/decisions/use-yazi.md"; commit_fixture "$A" "decision"
   KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
   : >"$calls"
   sync "$B"
@@ -491,16 +460,21 @@ hosted_sync() {
   "$SYNC" --config "$hosted_config" --repo "$1" --sync manual --branch shared --remote backup >"$scratch/sync.out" 2>&1 || code=$?
 }
 
-hosted_round_trip_and_conflict() {
-  rm -rf "$server" "$A" "$B" "$calls"
-  stub install-agent-instructions
+reset_hosted_fixture() {
+  rm -rf "$server" "$A" "$B"
   git init -q --bare -b shared "$server"
   git init -q -b shared "$A"
   git -C "$A" remote add backup "file://$server"
+}
+
+hosted_round_trip_and_conflict() {
+  rm -f "$calls"
+  stub install-agent-instructions
+  reset_hosted_fixture
   mkdir -p "$A/knowledge/facts" "$A/agents"
   echo initial >"$A/agents/AGENTS.md"
   touch "$A/knowledge/facts/.gitkeep"
-  commit "$A" seed
+  commit_fixture "$A" seed
 
   hosted_sync "$A"
   if [ "$code" -ne 0 ]; then
@@ -511,9 +485,9 @@ hosted_round_trip_and_conflict() {
   check "hosted bootstrap uses selected branch" test "$(git -C "$server" rev-parse shared)" = "$(git -C "$A" rev-parse HEAD)"
   git clone -q -o backup "file://$server" "$B"
   echo right >>"$A/agents/AGENTS.md"
-  commit "$A" right
+  commit_fixture "$A" right
   fact 2 >"$B/knowledge/facts/left.md"
-  commit "$B" left
+  commit_fixture "$B" left
   local left
   left="$(git -C "$B" rev-parse HEAD)"
   hosted_sync "$A"
@@ -525,10 +499,10 @@ hosted_round_trip_and_conflict() {
   check "hosted rule changes skip instruction generation" test ! -e "$calls"
 
   echo next-right >>"$A/agents/AGENTS.md"
-  commit "$A" next-right
+  commit_fixture "$A" next-right
   hosted_sync "$A"
   echo next-left >>"$B/agents/AGENTS.md"
-  commit "$B" next-left
+  commit_fixture "$B" next-left
   left="$(git -C "$B" rev-parse HEAD)"
   hosted_sync "$B"
   check "hosted conflict exits 2" test "$code" -eq 2
@@ -546,18 +520,15 @@ hosted_round_trip_and_conflict() {
 }
 
 hosted_retries_when_remote_moves_during_push() {
-  rm -rf "$server" "$A" "$B"
-  git init -q --bare -b shared "$server"
-  git init -q -b shared "$A"
-  git -C "$A" remote add backup "file://$server"
+  reset_hosted_fixture
   echo seed >"$A/seed"
-  commit "$A" seed
+  commit_fixture "$A" seed
   hosted_sync "$A"
   git clone -q -o backup "file://$server" "$B"
   echo A >"$A/a"
-  commit "$A" concurrent
+  commit_fixture "$A" concurrent
   echo B >"$B/b"
-  commit "$B" local
+  commit_fixture "$B" local
   local before
   before="$(git -C "$B" rev-parse HEAD)"
   cat >"$B/.git/hooks/pre-push" <<'HOOK'
@@ -582,7 +553,7 @@ hosted_rejection_keeps_commit_and_reason() {
   printf '#!/usr/bin/env bash\nprintf "knowledge: fixture push declined\\n" >&2\nexit 1\n' >"$server/hooks/pre-receive"
   chmod +x "$server/hooks/pre-receive"
   fact 2 >"$B/knowledge/facts/unpushed.md"
-  commit "$B" unpushed
+  commit_fixture "$B" unpushed
   before="$(git -C "$B" rev-parse HEAD)"
   hosted_sync "$B"
   hosted_sync "$B"
@@ -598,7 +569,7 @@ hosted_refuses_unrelated_history_and_unavailable_remote() {
   git init -q -b shared "$unrelated"
   git -C "$unrelated" remote add backup "file://$server"
   echo unrelated >"$unrelated/different"
-  commit "$unrelated" independent
+  commit_fixture "$unrelated" independent
   head="$(git -C "$unrelated" rev-parse HEAD)"
   hosted_sync "$unrelated"
   check "hosted refuses unrelated history on selected branch" test "$code" -eq 2
@@ -612,18 +583,16 @@ hosted_refuses_unrelated_history_and_unavailable_remote() {
 
 hosted_checks_distinct_push_destination() {
   local destination="$scratch/push.git" head seed divergent
-  rm -rf "$server" "$A" "$B" "$destination"
-  git init -q --bare -b shared "$server"
+  reset_hosted_fixture
+  rm -rf "$destination"
   git init -q --bare -b shared "$destination"
-  git init -q -b shared "$A"
-  git -C "$A" remote add backup "file://$server"
   echo seed >"$A/seed"
-  commit "$A" seed
+  commit_fixture "$A" seed
   seed="$(git -C "$A" rev-parse HEAD)"
   git -C "$A" push -q backup shared
   git clone -q "file://$server" "$B"
   echo fetch >"$A/fetch"
-  commit "$A" upstream
+  commit_fixture "$A" upstream
   head="$(git -C "$A" rev-parse HEAD)"
   git -C "$A" push -q backup shared
   git -C "$A" remote set-url --push backup "file://$destination"
@@ -638,7 +607,7 @@ hosted_checks_distinct_push_destination() {
   check "hosted leaves a behind push destination untouched" test "$(git -C "$destination" rev-parse shared)" = "$seed"
 
   echo push >"$B/push"
-  commit "$B" divergent
+  commit_fixture "$B" divergent
   divergent="$(git -C "$B" rev-parse HEAD)"
   git -C "$B" push -q "file://$destination" shared
   hosted_sync "$A"
@@ -681,11 +650,8 @@ for fn in push_local_fact pull_remote_fact non_ff_retries_after_rebase \
   fetch_times_out_exit_2 push_times_out_exit_2 held_lock_exits_0_untouched \
   untracked_file_appearing_after_start_check_is_kept untracked_file_outside_knowledge_is_kept \
   stuck_alert_every_third_exit_2 installer_gets_repo_and_runs_on_decisions; do
-  t "$fn"
+  with_fresh_repo "$fn"
 done
 
-if [ "$failures" -ne 0 ]; then
-  printf '%d failure(s)\n' "$failures"
-  exit 1
-fi
+require_no_failures
 printf 'all passed\n'
