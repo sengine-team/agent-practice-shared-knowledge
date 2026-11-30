@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS meta (
 CHUNK_SIZE = 32
 _SNAPSHOT_FORMAT = "1"
 _UNPUBLISH = "DELETE FROM meta WHERE key = 'commit'"
+_SET_META = "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)"
 _BUMP_GENERATION = (
     "INSERT INTO meta (key, value) VALUES ('generation', '1') "
     "ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1"
@@ -268,14 +269,8 @@ class Index:
             [
                 ("DELETE FROM facts", ()),
                 (_UNPUBLISH, ()),
-                (
-                    "INSERT OR REPLACE INTO meta (key, value) VALUES ('model', ?)",
-                    (model,),
-                ),
-                (
-                    "INSERT OR REPLACE INTO meta (key, value) VALUES ('snapshot_format', ?)",
-                    (_SNAPSHOT_FORMAT,),
-                ),
+                (_SET_META, ("model", model)),
+                (_SET_META, ("snapshot_format", _SNAPSHOT_FORMAT)),
             ],
         )
 
@@ -316,26 +311,15 @@ class Index:
     def _publish_refresh(
         self, conn: sqlite3.Connection, commit: str, plan: _RefreshPlan
     ) -> None:
-        self._write(
-            conn,
-            [
-                *[
-                    ("DELETE FROM facts WHERE slug = ?", (slug,))
-                    for slug in plan.to_remove
-                ],
-                *[
-                    (
-                        "UPDATE facts SET project = ? WHERE slug = ?",
-                        (fact.project, fact.slug),
-                    )
-                    for fact in plan.to_retag
-                ],
-                (
-                    "INSERT OR REPLACE INTO meta (key, value) VALUES ('commit', ?)",
-                    (commit,),
-                ),
-            ],
+        statements: list[tuple[str, tuple[object, ...]]] = [
+            ("DELETE FROM facts WHERE slug = ?", (slug,)) for slug in plan.to_remove
+        ]
+        statements.extend(
+            ("UPDATE facts SET project = ? WHERE slug = ?", (fact.project, fact.slug))
+            for fact in plan.to_retag
         )
+        statements.append((_SET_META, ("commit", commit)))
+        self._write(conn, statements)
 
     @staticmethod
     def _write(
