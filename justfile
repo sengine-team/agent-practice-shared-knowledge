@@ -9,7 +9,7 @@ default:
     @just --list --unsorted
 
 # Full gate; run before every commit
-ci: test docgraph (sprawl "--full" "--strict" "--no-update")
+ci: test agentic-docs (sprawl "--full" "--strict" "--no-update")
 
 # test-mcp runs before test-bash: uv creates knowledge-mcp/.venv, whose python
 # tests/test-knowledge-project-names.bash uses to run the MCP server.
@@ -67,12 +67,16 @@ test-bash:
       exit 1
     fi
 
+# Compatibility aliases for existing callers
+alias docgraph := agentic-docs
+alias docgraph-reindex := agentic-docs-reindex
+
 # Check documentation and links in strict mode
-docgraph:
+agentic-docs:
     agentic-docs check --strict --summary
 
 # Rebuild the local documentation index
-docgraph-reindex:
+agentic-docs-reindex:
     agentic-docs reindex
 
 # Report growth findings in observe mode. Pass --full to include slower checks.
