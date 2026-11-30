@@ -4,7 +4,7 @@ set dotenv-filename := ".env.just"
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-SPRAWL := 'agent-practice-sprawl'
+SPRAWL := 'sprawl'
 
 # List recipes
 default:
@@ -97,15 +97,14 @@ _test-bash:
       exit 1
     fi
 
-
 # Check documentation and links in strict mode
-agent-practice-docs:
-    agent-practice-docs check --strict --summary
+docgraph:
+    agentic-docs check --strict --summary
 
 # Rebuild the local documentation index
-agent-practice-docs-reindex:
-    agent-practice-docs reindex
+docgraph-reindex:
+    agentic-docs reindex
 
 # Report growth findings in observe mode. Pass --full to include slower checks.
-agent-practice-sprawl *ARGS:
+sprawl *ARGS:
     {{ SPRAWL }} check {{ ARGS }}
