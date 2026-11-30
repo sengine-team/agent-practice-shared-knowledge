@@ -3,6 +3,7 @@
 compile_authorized_keys() {
   local directory="$1" repository="$2" agent_addresses="$3" approver_addresses="$4" require_owner_pin="$5"
   local pub name host restriction role type blob options line
+  command -v ssh-keygen >/dev/null || fail "ssh-keygen is required to validate enrolled public keys"
   shopt -s nullglob
   local -a key_lines=()
   local -A enrolled=()
@@ -31,6 +32,9 @@ compile_authorized_keys() {
       *) fail "$name.pub does not start with a known key type" ;;
     esac
     [[ "$blob" =~ ^[A-Za-z0-9+/]+=*$ ]] || fail "invalid public key in $name.pub"
+    if ! printf '%s %s\n' "$type" "$blob" | ssh-keygen -l -f - >/dev/null 2>&1; then
+      fail "invalid public key in $name.pub"
+    fi
     [ -z "${enrolled[$blob]-}" ] || fail "duplicate public key in $name.pub"
     enrolled[$blob]=1
     options=restrict

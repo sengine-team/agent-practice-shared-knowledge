@@ -610,6 +610,47 @@ hosted_refuses_unrelated_history_and_unavailable_remote() {
   check "hosted unavailable remote preserves local commit" test "$(git -C "$unrelated" rev-parse HEAD)" = "$head"
 }
 
+hosted_checks_distinct_push_destination() {
+  local destination="$scratch/push.git" head seed divergent
+  rm -rf "$server" "$A" "$B" "$destination"
+  git init -q --bare -b shared "$server"
+  git init -q --bare -b shared "$destination"
+  git init -q -b shared "$A"
+  git -C "$A" remote add backup "file://$server"
+  echo seed >"$A/seed"
+  commit "$A" seed
+  seed="$(git -C "$A" rev-parse HEAD)"
+  git -C "$A" push -q backup shared
+  git clone -q "file://$server" "$B"
+  echo fetch >"$A/fetch"
+  commit "$A" upstream
+  head="$(git -C "$A" rev-parse HEAD)"
+  git -C "$A" push -q backup shared
+  git -C "$A" remote set-url --push backup "file://$destination"
+
+  hosted_sync "$A"
+  check "hosted detects an empty push destination" test "$code" -eq 2
+  check "hosted leaves an empty push destination untouched" test -z "$(git -C "$destination" for-each-ref)"
+
+  git -C "$B" push -q "file://$destination" shared
+  hosted_sync "$A"
+  check "hosted detects a behind push destination" test "$code" -eq 2
+  check "hosted leaves a behind push destination untouched" test "$(git -C "$destination" rev-parse shared)" = "$seed"
+
+  echo push >"$B/push"
+  commit "$B" divergent
+  divergent="$(git -C "$B" rev-parse HEAD)"
+  git -C "$B" push -q "file://$destination" shared
+  hosted_sync "$A"
+  check "hosted detects a divergent push destination" test "$code" -eq 2
+  check "hosted preserves the divergent tip" test "$(git -C "$destination" rev-parse shared)" = "$divergent"
+  check "hosted preserves the fetched tip locally" test "$(git -C "$A" rev-parse HEAD)" = "$head"
+
+  git -C "$A" push -q --force-with-lease="refs/heads/shared:$divergent" backup shared
+  hosted_sync "$A"
+  check "hosted accepts a matching push destination" test "$code" -eq 0
+}
+
 sync_off_explains_manual_setup() {
   code=0
   "$SYNC" --config "$hosted_config" --repo "$scratch/missing-checkout" >"$scratch/sync.out" 2>&1 || code=$?
@@ -625,6 +666,7 @@ if [ "$failures" -eq 0 ]; then
   hosted_rejection_keeps_commit_and_reason
   hosted_retries_when_remote_moves_during_push
   hosted_refuses_unrelated_history_and_unavailable_remote
+  hosted_checks_distinct_push_destination
 fi
 
 for fn in push_local_fact pull_remote_fact non_ff_retries_after_rebase \

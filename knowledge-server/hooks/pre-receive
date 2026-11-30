@@ -105,7 +105,8 @@ check_approver_commit() {
     "Reject "*) kind=reject id="${msg#Reject }" ;;
     *) reject "approver commit ${c:0:12} is not an approval or a rejection" ;;
   esac
-  [[ "$id" =~ ^[0-9]{8}-[a-z0-9][a-z0-9-]*$ ]] || reject "approver commit ${c:0:12} names a bad id"
+  # The hostname in a proposal ID can include uppercase letters and dots.
+  [[ "$id" =~ ^[0-9]{8}-[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || reject "approver commit ${c:0:12} names a bad id"
   inbox="knowledge/inbox/$id.md"
   prop="$tmp/proposal.$id"
   git cat-file blob "${parents[1]}:$inbox" >"$prop" 2>/dev/null ||

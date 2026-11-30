@@ -12,6 +12,18 @@ sync_retryable_push() {
   grep -Eiq '^!.*(\[rejected\].*\((non-fast-forward|fetch first|stale info)\)|\[remote rejected\].*\((failed to update ref|incorrect old value provided)\))' <<<"$1"
 }
 
+# Read the destination through the configured push transport, without updating refs or running a hook.
+sync_verify_push_tip() {
+  local head="$1" output
+  [[ $fetch_url != "$push_url" ]] || return 0
+  if ! output="$(sync_push "$head" --dry-run --no-verify 2>&1)" ||
+    ! grep -Fqx -- $'=\t'"$head:$branch_ref"$'\t[up to date]' <<<"$output"; then
+    ak_git_report_remote_output <<<"$output"
+    die "could not confirm $branch at the push destination for $remote matches the fetched tip"
+  fi
+  sync_require_unchanged "$head"
+}
+
 # A failed fetch can mean an empty hosted remote. Check both URLs before attempting to seed it.
 sync_require_empty_remote() {
   local fetch_output="$1" refs
@@ -78,18 +90,20 @@ sync_run() {
 
     head="$(git rev-parse HEAD)"
     sync_require_unchanged "$head"
-    if git merge-base --is-ancestor "$head" "$upstream" || push_output="$(sync_push "$head" 2>&1)"; then
-      sync_finish "$recovered"
-      return "$?"
+    if git merge-base --is-ancestor "$head" "$upstream"; then
+      sync_verify_push_tip "$head"
+    elif ! push_output="$(sync_push "$head" 2>&1)"; then
+      if sync_retryable_push "$push_output"; then continue; fi
+      if [[ $transport == managed ]] && grep -q '^remote: knowledge: ' <<<"$push_output"; then
+        sync_managed_recover hook "server rejected a push" "$head" "$upstream" "$recovered"
+        recovered=1
+        continue
+      fi
+      ak_git_report_remote_output <<<"$push_output"
+      die "push failed for $remote/$branch"
     fi
-    if sync_retryable_push "$push_output"; then continue; fi
-    if [[ $transport == managed ]] && grep -q '^remote: knowledge: ' <<<"$push_output"; then
-      sync_managed_recover hook "server rejected a push" "$head" "$upstream" "$recovered"
-      recovered=1
-      continue
-    fi
-    ak_git_report_remote_output <<<"$push_output"
-    die "push failed for $remote/$branch"
+    sync_finish "$recovered"
+    return "$?"
   done
   ak_git_report_remote_output <<<"$push_output"
   die "$branch kept moving; retry knowledge-sync"

@@ -50,7 +50,8 @@ knowledge-sync
 knowledge-remember show peer-copy | grep -Fx 'The peer has the guide.'
 [[ $(git -C "$repo" rev-parse HEAD) == "$(git -C "$scratch/peer" rev-parse HEAD)" ]]
 mkdir "$scratch/enrollment"
-printf '%s\n' 'ssh-ed25519 AAAAfixture' >"$scratch/enrollment/owner.pub"
+ssh-keygen -q -t ed25519 -N '' -f "$scratch/owner"
+cp "$scratch/owner.pub" "$scratch/enrollment/owner.pub"
 printf '%s\n' 'owner_email=test@example.invalid' >"$scratch/server.conf"
 "$release/knowledge-server/install-server.sh" --no-account --root "$scratch/server" \
   --keys "$scratch/enrollment" --config "$scratch/server.conf"

@@ -36,8 +36,15 @@ repo="$fakeroot/var/lib/knowledge-git/knowledge.git"
 akeys="$fakeroot/var/lib/knowledge-git/.ssh/authorized_keys"
 keys="$scratch/keys"
 mkdir -p "$keys"
-echo 'ssh-ed25519 AAAAagentkey agent@demo-client' >"$keys/demo-client.pub"
-echo 'ssh-ed25519 AAAAownerkey owner@x' >"$keys/owner.pub"
+ssh-keygen -q -t ed25519 -N '' -C agent@demo-client -f "$scratch/agent"
+ssh-keygen -q -t ed25519 -N '' -C owner@x -f "$scratch/owner"
+ssh-keygen -q -t ed25519 -N '' -C approver@demo-client -f "$scratch/approver"
+cp "$scratch/agent.pub" "$keys/demo-client.pub"
+cp "$scratch/owner.pub" "$keys/owner.pub"
+read -r agent_type agent_blob _ <"$scratch/agent.pub"
+read -r approver_type approver_blob _ <"$scratch/approver.pub"
+# Synthetic public security key with an Ed25519 public point and the standard ssh: application.
+security_key='sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIJUlqvbPolT6h4QaNFHlLOD7TvNCVCAOs11q37l7C1vDAAAABHNzaDo='
 
 conf="$scratch/server.conf"
 base_conf="$scratch/base.conf"
@@ -71,7 +78,7 @@ authorized_keys_agent_line() {
   local want='restrict,command="knowledge-shell agent demo-client knowledge.git"'
   [ "$(grep -c 'knowledge-shell agent demo-client' "$akeys")" = 1 ] || return 1
   local line
-  line="$(grep -F -- "$want " "$akeys")" && grep -qF 'AAAAagentkey' <<<"$line"
+  line="$(grep -F -- "$want " "$akeys")" && [ "$line" = "$want $agent_type $agent_blob" ]
 }
 
 authorized_keys_owner_line() {
@@ -101,24 +108,24 @@ with_owner() {
 }
 
 owner_pin_adds_verify_required() {
-  with_owner 'sk-ssh-ed25519@openssh.com AAAAskownerkey owner@x' true || return 1
-  grep -qxF 'restrict,verify-required,command="knowledge-shell owner owner knowledge.git" sk-ssh-ed25519@openssh.com AAAAskownerkey' "$akeys" || return 1
+  with_owner "$security_key owner@x" true || return 1
+  grep -qxF "restrict,verify-required,command=\"knowledge-shell owner owner knowledge.git\" $security_key" "$akeys" || return 1
   # Agents never get it: their keys are plain files on unattended machines.
   ! grep 'knowledge-shell agent' "$akeys" | grep -q verify-required
 }
 
 owner_pin_false_is_touch_only() {
-  with_owner 'sk-ssh-ed25519@openssh.com AAAAskownerkey owner@x' false || return 1
+  with_owner "$security_key owner@x" false || return 1
   ! grep -q verify-required "$akeys"
 }
 
 owner_pin_needs_security_key() {
-  ! with_owner 'ssh-ed25519 AAAAownerkey owner@x' true || return 1
+  ! with_owner "$(cat "$scratch/owner.pub")" true || return 1
   grep -q 'owner_requires_pin=true needs a security key' "$scratch/install.out"
 }
 
 bad_pin_setting_rejected() {
-  ! with_owner 'sk-ssh-ed25519@openssh.com AAAAskownerkey owner@x' maybe || return 1
+  ! with_owner "$security_key owner@x" maybe || return 1
   grep -q 'owner_requires_pin must be true or false' "$scratch/install.out"
 }
 
@@ -312,8 +319,16 @@ install_fails_keeping_state() { # install_fails_keeping_state NAME CONTENT
 bad_key_file_name_rejected() { install_fails_keeping_state 'Bad_Name.pub' 'ssh-ed25519 AAAA x'; }
 key_with_leading_options_rejected() { install_fails_keeping_state 'h.pub' 'command="x" ssh-ed25519 AAAA x'; }
 no_keys_fails() { install_fails_keeping_state 'unused' ''; }
+malformed_public_key_keeps_installed_settings() {
+  install_fails_keeping_state 'owner.pub' 'ssh-ed25519 AAAA owner@x' &&
+    grep -q 'invalid public key in owner.pub' "$scratch/install.out"
+}
+mismatched_key_type_keeps_installed_settings() {
+  install_fails_keeping_state 'owner.pub' "ssh-rsa $approver_blob owner@x" &&
+    grep -q 'invalid public key in owner.pub' "$scratch/install.out"
+}
 duplicate_enrollment_keeps_installed_settings() {
-  install_fails_keeping_state 'second-client.pub' 'ssh-ed25519 AAAAagentkey second-client@demo' &&
+  install_fails_keeping_state 'second-client.pub' "$agent_type $agent_blob second-client@demo" &&
     grep -q 'duplicate public key in second-client.pub' "$scratch/install.out"
 }
 
@@ -379,12 +394,12 @@ install_never_chowns_home_recursively() {
 }
 
 authorized_keys_approver_line() {
-  echo 'ssh-ed25519 AAAAapproverkey approver@demo-client' >"$keys/approver-demo-client.pub"
+  cp "$scratch/approver.pub" "$keys/approver-demo-client.pub"
   cp "$conf" "$scratch/conf.saved" 2>/dev/null || : >"$scratch/conf.saved"
   echo 'approver_from=192.0.2.42' >>"$conf"
   local rc=0
   run_install || rc=1
-  grep -qxF 'restrict,from="192.0.2.42",command="knowledge-shell approver demo-client knowledge.git" ssh-ed25519 AAAAapproverkey' "$akeys" || rc=1
+  grep -qxF "restrict,from=\"192.0.2.42\",command=\"knowledge-shell approver demo-client knowledge.git\" $approver_type $approver_blob" "$akeys" || rc=1
   # Without an address the installer refuses an approver key.
   cp "$scratch/conf.saved" "$conf"
   ! run_install || rc=1
@@ -398,6 +413,7 @@ for name in creates_bare_repo_with_hooks authorized_keys_agent_line authorized_k
   post_receive_noop_without_mirror git_shell_reaches_repo \
   git_shell_refuses_non_git_command git_shell_refuses_wrong_repo bad_key_file_name_rejected \
   key_with_leading_options_rejected no_keys_fails duplicate_enrollment_keeps_installed_settings \
+  malformed_public_key_keeps_installed_settings mismatched_key_type_keeps_installed_settings \
   print_plan_changes_nothing \
   plan_roots_everything_but_the_object_store plan_never_gives_the_account_home_or_keys \
   plan_modes_not_writable_by_account no_account_install_applies_plan_modes \

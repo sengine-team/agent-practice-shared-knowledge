@@ -40,9 +40,9 @@ A="$scratch/A"
 code=0
 out=""
 
-proposal() { # proposal ID TARGET [DIFF_OLD DIFF_NEW]
-  local id="$1" target="$2"
-  printf -- '---\nkind: proposal\nid: %s\ntarget: %s\nmachine: m1\ndate: 2026-10-29\nsession: s\nonboarding: true\ncases: []\n---\n' "$id" "$target"
+proposal() { # proposal ID TARGET [DIFF_OLD DIFF_NEW [MACHINE]]
+  local id="$1" target="$2" machine="${5:-m1}"
+  printf -- '---\nkind: proposal\nid: %s\ntarget: %s\nmachine: %s\ndate: 2026-10-29\nsession: s\nonboarding: true\ncases: []\n---\n' "$id" "$target" "$machine"
   printf '## Change\n```diff\n'
   if [ "$#" -ge 4 ]; then
     printf -- '--- a/%s\n+++ b/%s\n@@ -1 +1 @@\n-%s\n+%s\n' "$target" "$target" "$3" "$4"
@@ -444,6 +444,21 @@ approver_role_pushes_approvals() {
   check "${FUNCNAME[0]} local in step" test "$(git -C "$A" rev-parse HEAD)" = "$before"
 }
 
+approver_handles_dotted_mixed_case_host() {
+  local good=20261029-Office-Node.Example-good other=20261029-Office-Node.Example-other
+  proposal "$good" agents/AGENTS.md "old line" "new line" Office-Node.Example >"$A/knowledge/inbox/$good.md"
+  proposal "$other" agents/AGENTS.md "old line" "other line" Office-Node.Example >"$A/knowledge/inbox/$other.md"
+  commit_inbox
+
+  KNOWLEDGE_ROLE=approver run approve "$good"
+  check "approver can approve a dotted mixed-case host ID" test "$code" -eq 0
+  check "approval applies the patch on the server" test "$(git -C "$server" show main:agents/AGENTS.md)" = 'new line'
+
+  KNOWLEDGE_ROLE=approver run reject "$other" 'not now'
+  check "approver can reject a dotted mixed-case host ID" test "$code" -eq 0
+  check "rejection moves the proposal on the server" git -C "$server" cat-file -e "main:knowledge/rejected/$other.md"
+}
+
 approver_push() { # approver_push -> status of pushing local main with the approver role
   KNOWLEDGE_ROLE=approver KNOWLEDGE_HOST=testhost git -C "$A" push -q origin main >"$scratch/push" 2>&1
 }
@@ -547,7 +562,7 @@ review_uses_configured_remote_and_branch() {
 }
 
 review_refuses_push_to_stale_destination() {
-  local stale="$scratch/stale.git" before
+  local stale="$scratch/stale.git" before racing_tip
   rm -rf "$stale"
   git clone -q --bare "$server" "$stale"
   printf 'Another file.\n' >"$A/other"
@@ -555,15 +570,28 @@ review_refuses_push_to_stale_destination() {
   before="$(git -C "$A" rev-parse HEAD)"
   git -C "$A" remote set-url --push origin "file://$stale"
   run approve 20261029-m1-good
-  check "review push requires the exact parent at destination" test "$code" -eq 1
+  check "review fails sync when its push destination is behind" test "$code" -eq 2
   check "review does not publish intervening commits" test "$(git -C "$stale" rev-parse main)" = "$(git -C "$A" rev-parse "$before^")"
-  check "review restores the pre-approval commit" test "$(git -C "$A" rev-parse HEAD)" = "$before"
+
+  git -C "$A" push -q origin main
+  racing_tip="$(git -C "$stale" commit-tree "$before^{tree}" -p "$before" -m 'concurrent push')"
+  cat >"$A/.git/hooks/pre-push" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+# Advance the destination after the review push reads its tip.
+git --git-dir="$DESTINATION" update-ref refs/heads/main "$RACING_TIP"
+HOOK
+  chmod +x "$A/.git/hooks/pre-push"
+  DESTINATION="$stale" RACING_TIP="$racing_tip" run approve 20261029-m1-good
+  check "review push requires the exact parent at destination" test "$code" -eq 1
+  check "review keeps the competing destination tip" test "$(git -C "$stale" rev-parse main)" = "$racing_tip"
+  check "review restores the pre-approval commit after losing the race" test "$(git -C "$A" rev-parse HEAD)" = "$before"
 }
 
 for fn in review_uses_configured_remote_and_branch review_refuses_push_to_stale_destination approve_syncs_under_its_own_lock approve_refuses_while_locked approve_refuses_extra_local_commit \
   reset_after_failed_push_keeps_untracked_files failed_push_preserves_new_head approve_allows_decision_target \
   approve_skill_without_decision_refused approve_skill_decision_with_block_marker_refused \
-  approve_skill_existing_decision_refused approver_role_pushes_approvals approver_refuses_tampered_commits \
+  approve_skill_existing_decision_refused approver_role_pushes_approvals approver_handles_dotted_mixed_case_host approver_refuses_tampered_commits \
   review_rejects_unauthorized_committer approve_allows_project_index approve_reinstalls_instructions; do
   t "$fn"
 done
