@@ -9,8 +9,8 @@ Agent Knowledge gives your agents a shared way to find and record verified facts
 machines. This repository supplies the commands, server tools and plugins. Facts stay in a separate
 Git checkout, normally `machine-configuration-common` on the current fleet.
 
-A project tag helps Agent Knowledge rank your facts. Agentic Docs indexes this repository's own
-documentation using [its repository configuration](agentic-docs.toml).
+A project tag helps Agent Knowledge rank your facts. Agent Practice Docs indexes this repository's own
+documentation using [its repository configuration](agent-practice-docs.toml).
 
 - [Install or try a release](docs/install.md) for the command line and agent plugins.
 - [Use the commands](knowledge-sync/README.md) for search, fact writing and proposal review.
@@ -19,7 +19,7 @@ documentation using [its repository configuration](agentic-docs.toml).
 - [See what the plugin provides](plugin/README.md) and [check Grok support](docs/grok-support.md).
 
 Run `just ci` to lint and test Bash and Python and check the documentation and Sprawl reports.
-Run `just agentic-docs` for the strict documentation check. Run `just` to list recipes. The [agent guidance](AGENTS.md),
+Run `just agent-practice-docs` for the strict documentation check. Run `just` to list recipes. The [agent guidance](AGENTS.md),
 [original design](docs/design/2026-11-09-agent-knowledge-design.md) and
 [original build plan](docs/plans/2026-11-09-agent-knowledge-build.md) explain the repository's
 structure and history.
