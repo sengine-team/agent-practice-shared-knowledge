@@ -1,11 +1,13 @@
 ---
 kind: reference
 status: active
-last_verified: 2026-11-29
+last_verified: 2026-12-02
 ---
-# Agent Knowledge
+# Agent Practice Shared Knowledge
 
-Agent Knowledge records verified facts as Markdown in your own Git checkout. Write and search offline, or sync with GitHub, another Git host, or a managed server. Local setup requires no agent plugin or background service.
+Agent Practice Shared Knowledge records verified facts as Markdown in your own Git checkout. Write and search offline, or sync with GitHub, another Git host, or a managed server. Local setup requires no agent plugin or background service.
+
+It was called Agent Knowledge until 2026-12-02. The `knowledge-*` commands, the MCP tool names, the plugin id `agent-knowledge` and the install folder `~/.local/share/agent-knowledge/` keep that name.
 
 Start with the [installation guide](docs/install.md) for the first fact, versioned settings, hosted sync, and migration. The [command reference](knowledge-sync/README.md) explains updates and project-ranked search.
 
