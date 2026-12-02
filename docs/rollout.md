@@ -39,13 +39,14 @@ Checked from omarchy-main on 2026-12-02 unless a line says otherwise.
   pkexec tries on 2026-12-02 reached the omarchy-main seat and were withdrawn after about 25 s
   without a touch. Rerun step 3 with the owner at the seat, and do nothing else that asks for a
   touch while it waits.
-- Step 6: the removal commit is still uncommitted in
-  `/home/ntw/machine-configuration-common-agent-knowledge`, whose branch dates from 2026-11-09. The
-  common repo has since added `knowledge-sync/bin/knowledge-auto-approve`,
-  `knowledge-nightly-review`, `knowledge-owner-ssh`, their units, renamed owner keys and the tests
-  `test-knowledge-auto-approve.bash` and `test-knowledge-owner-ssh.bash`. Redo the removal on the
-  current `origin/main` so it deletes those too, and push it with `knowledge-owner-ssh`, which
-  replaced the 0407 key command shown in step 6.
+- Step 6: the removal is redone on the common repo's `origin/main` of 2026-12-02 (038c4eb) and
+  committed locally as ad143fd, with the owner identity, on branch
+  `work/knowledge-removal-20261202` in `/home/ntw/machine-configuration-common-knowledge-removal`.
+  It also removes the files the common repo added after 2026-11-09. Not pushed. The common repo's
+  `tests/test-knowledge-content.bash` fails `agents_md_under_120_lines` (151 lines) on `origin/main`
+  too, so that failure is not from the removal. Push after step 3, rebased onto the latest
+  `origin/main`, with `GIT_SSH_COMMAND=knowledge-owner-ssh`. The old worktree
+  `/home/ntw/machine-configuration-common-agent-knowledge` is superseded.
 - Step 7: the proposal is not in `knowledge/inbox/`. Proposals are now approved automatically
   within 5 minutes, so finish every box in step 7 before submitting it.
 - Step 8: none of the facts listed in [backfill.md](backfill.md) has a `project:` tag yet.
