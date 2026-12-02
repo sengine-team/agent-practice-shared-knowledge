@@ -1,7 +1,7 @@
 ---
 kind: runbook
 status: active
-last_verified: 2026-11-27
+last_verified: 2026-12-02
 ---
 # Roll out agent-knowledge
 
@@ -18,29 +18,39 @@ depend on. Finish the checks for all four machines before removing code from the
 
 ## Where the rollout stands
 
-Steps 6, 7 and 8 have not run. Release 0.1.2 is live, and the old code is still in the common repo.
-Checked on omarchy-main on 2026-11-27 unless a line says otherwise.
+Release 0.1.4 is live on all four machines. Step 3 for 0.1.4 and steps 6, 7 and 8 have not run.
+Checked from omarchy-main on 2026-12-02 unless a line says otherwise.
 
-- All four machines link to release 0.1.2 (tag `v0.1.2`, commit 5976ebf). The shared fact
-  `agent-knowledge-four-host-client-links` records this, checked on 2026-11-14.
-- On omarchy-main, the Claude and Codex plugins are at 0.1.2, and the `knowledge-sync`,
-  `knowledge-auto-approve` and `knowledge-nightly-review` timers are listed.
-- Steps 3 and 4 ran on omarchy-basement on 2026-11-10.
-- Not rechecked since 2026-11-10: the Codex `/hooks` approval on omarchy-main and
-  omarchy-legion-laptop, step 5 on omarchy-asus-l203m, and Grok, which does not have the plugin.
-- Step 6: the removal commit is still prepared and uncommitted in
-  `/home/ntw/machine-configuration-common-agent-knowledge`. The common repo still has its own
-  `knowledge-sync/`.
-- On 2026-11-27, the automatic approval and nightly review units still ran tools from the common
-  checkout. The branch `run/20261127-port-common-knowledge` ports those tools and related server
-  changes. Before step 6, ship that work and add a runbook to install, verify and roll back those
-  jobs. The shared fact
-  `agent-knowledge-common-repo-drift-20261127` records the check.
-- Step 7: the proposal is not in `knowledge/inbox/`. Its text is in
-  [proposal/agents-md-knowledge-skill.md](proposal/agents-md-knowledge-skill.md).
+- 0.1.4 is tag `v0.1.4` on branch `release/0.1`: 0.1.3 plus the seven common-repo commits made
+  after the split. `main` has moved on to the 0.2.0 design, which no machine runs yet.
+- On all four machines, `knowledge-sync`, `knowledge-review`, `knowledge-remember`, `knowledge-mcp`
+  and `knowledge-owner-ssh` link into `~/.local/share/agent-knowledge/0.1.4`, the receipt reads
+  0.1.4, `knowledge-sync` exits 0 and search works. The shared fact
+  `agent-knowledge-four-host-client-links` records this.
+- On omarchy-main, `knowledge-auto-approve` and `knowledge-nightly-review` and their timers now run
+  from 0.1.4. No machine runs code from the common repo's `knowledge-sync/` any more.
+- Claude and Codex plugins are 0.1.4 on all four machines. Codex asks once with `/hooks` for the
+  changed hook: on omarchy-basement the installer said so on 2026-12-02. Grok has no plugin.
+- Step 4: basement's `knowledge-semantic.service` runs from the 0.1.4 checkout. It ran from 0.1.0
+  before.
+- Step 3 for 0.1.4 has not run. Basement's live hooks still match the common repo's copy, installed
+  on 2026-12-01. The check before step 3 passed on 2026-12-02: the planned `authorized_keys` and
+  `server.conf` match the live ones. 0.1.4 changes only `pre-receive` and `fact-check.sh`. Two
+  pkexec tries on 2026-12-02 reached the omarchy-main seat and were withdrawn after about 25 s
+  without a touch. Rerun step 3 with the owner at the seat, and do nothing else that asks for a
+  touch while it waits.
+- Step 6: the removal commit is still uncommitted in
+  `/home/ntw/machine-configuration-common-agent-knowledge`, whose branch dates from 2026-11-09. The
+  common repo has since added `knowledge-sync/bin/knowledge-auto-approve`,
+  `knowledge-nightly-review`, `knowledge-owner-ssh`, their units, renamed owner keys and the tests
+  `test-knowledge-auto-approve.bash` and `test-knowledge-owner-ssh.bash`. Redo the removal on the
+  current `origin/main` so it deletes those too, and push it with `knowledge-owner-ssh`, which
+  replaced the 0407 key command shown in step 6.
+- Step 7: the proposal is not in `knowledge/inbox/`. Proposals are now approved automatically
+  within 5 minutes, so finish every box in step 7 before submitting it.
 - Step 8: none of the facts listed in [backfill.md](backfill.md) has a `project:` tag yet.
-- Step 9: the release checkouts for 0.1.0, 0.1.1 and 0.1.2 are all kept under
-  `~/.local/share/agent-knowledge/`.
+- Step 9: earlier release checkouts and the `~/knowledge-before-0.1.4` backups are kept on every
+  machine.
 
 Before step 6, run both checks above Step 6 again on all four machines.
 
