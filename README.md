@@ -15,7 +15,10 @@ Start with the [installation guide](docs/install.md) for the first fact, version
 
 ## Development
 
-Run `just ci` for code and repository checks. Run `just agent-practice-docs` for the strict documentation check. Run `just package` to create a distributable archive from the current commit. The [local-first implementation plan](docs/plans/2026-11-29-local-first.md) describes the architecture and acceptance checks. The [original rollout](docs/rollout.md) records the deployment history of earlier releases.
+Run `just ci` or `just check` for code and repository checks. Run `just agent-practice-docs` for the strict documentation check. Run `just package` or `just build` to create a distributable archive from the current commit. The [local-first implementation plan](docs/plans/2026-11-29-local-first.md) describes the architecture and acceptance checks. The [original rollout](docs/rollout.md) records the deployment history of earlier releases.
+
+Run `just test-mcp` or `just test-semantic` to check a Python package. Pass pytest
+arguments to select tests, such as `just test-mcp -k 'protocol or real_cli'`.
 
 The [module map](agent-practice-sprawl.toml) lists which files own configuration, checkout setup, record validation, fact writes, proposal review, and Git sync. The managed server reads operator settings and enrollment during installation. Its receive hook uses the same record validators as the client.
 
@@ -30,3 +33,5 @@ BUILD_SCRATCH_ROOT=/mnt/build-scratch
 ```
 
 Run `just test`. Each invocation prints its private directory and holds a directory lock until it exits. Nested recipes share that directory. Pytest creates its fixtures there, and the disk’s cleanup job can reclaim it after the run. The same setting works with `just ci`, `just package`, and `just test-release`. Archives stay in `dist/`. Virtual environments and persistent caches keep their normal locations. To bypass scratch for one run, use `env -u BUILD_SCRATCH_ROOT just --no-dotenv test`.
+
+Run `just clean` to remove this project's marked, unlocked runs from the configured scratch root.

@@ -10,7 +10,7 @@ source = [
   "knowledge-sync/bin/*", "knowledge-sync/lib/*.jq",
   "plugin/hooks/session-start",
   "plugin/mcp/knowledge-mcp",
-  "scripts/build-plugin", "scripts/package-release",
+  "scripts/build-plugin", "scripts/package-release", "scripts/clean-build-scratch",
 ]
 tests = ["tests/**", "**/tests/**", "**/test_*.py", "**/*_test.py", "**/*.test.*", "**/*.spec.*"]
 generated = []
@@ -55,10 +55,17 @@ consumers = []
 # source lines plus 15%, following the existing project convention.
 [[module]]
 name = "release"
-paths = ["install.sh", "scripts/package-release", "scripts/with-build-scratch.sh"]
+paths = ["install.sh", "scripts/package-release"]
 budget_lines = 130
 reason = "Package and install the CLI archive, including its user receipt."
 owns = "Build the portable archive and install its local commands."
+
+[[module]]
+name = "build-scratch"
+paths = ["scripts/with-build-scratch.sh", "scripts/clean-build-scratch"]
+budget_lines = 55
+reason = "47 measured lines plus 15%, rounded up."
+owns = "Create, lock, and reclaim private scratch directories for builds and tests."
 
 [[module]]
 name = "server-setup"

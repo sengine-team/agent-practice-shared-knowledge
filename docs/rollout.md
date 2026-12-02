@@ -47,7 +47,8 @@ Before step 6, run both checks above Step 6 again on all four machines.
 ## Steps
 
 The examples below use the original rollout's version and paths. For a new checkout, follow the
-[install manual](install.md#get-a-release-checkout) and use the selected tag throughout.
+[install manual’s release checkout instructions](install.md#preconditions) and use the selected tag
+throughout.
 
 ## Before you start: make a release checkout
 

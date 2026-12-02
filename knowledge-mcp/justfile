@@ -1,8 +1,8 @@
-set dotenv-filename := ".env.just"
-
 # knowledge-mcp task runner. `just` lists the recipes; `just ci` is the full gate.
 
+set dotenv-filename := ".env.just"
 set shell := ["bash", "-euo", "pipefail", "-c"]
+set positional-arguments
 
 # List recipes
 default:
@@ -17,10 +17,13 @@ lint:
 typecheck:
     uv run basedpyright
 
-# Run the tests
-test:
-    @../scripts/with-build-scratch.sh uv run pytest
+# agent-practice-builds: pytest
+test *ARGS:
+    @../scripts/with-build-scratch.sh uv run pytest "$@"
 
 # Full gate; run before every commit
 ci:
     @../scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv lint typecheck test
+
+# Run the same gate locally
+alias check := ci

@@ -1,7 +1,6 @@
-set dotenv-filename := ".env.just"
-
 # agent-knowledge task runner. `just` lists the recipes; `just ci` is the full gate.
 
+set dotenv-filename := ".env.just"
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 SPRAWL := 'agent-practice-sprawl'
@@ -14,18 +13,24 @@ default:
 ci:
     @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv _ci
 
-_ci: _test agent-practice-docs (agent-practice-sprawl "--full" "--strict" "--no-update")
+# Run the same gate locally
+alias check := ci
 
-# test-mcp runs before test-bash: uv creates knowledge-mcp/.venv, whose python
-# tests/test-knowledge-project-names.bash uses to run the MCP server.
+# Run the full gate inside the existing scratch directory
+_ci: _test agent-practice-docs (agent-practice-sprawl "--full" "--strict")
+
 # Package the checked-in runtime and user manuals
 package:
     @scripts/with-build-scratch.sh scripts/package-release
+
+# Build the release archive
+alias build := package
 
 # Test the committed archive in a fresh, disposable home
 test-release:
     @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv _test-release
 
+# Install and test the packaged archive in a disposable home
 _test-release:
     bash tests/release-smoke.bash "$(scripts/package-release)"
 
@@ -33,6 +38,7 @@ _test-release:
 test:
     @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv _test
 
+# Run test-mcp before the Bash tests, which use knowledge-mcp/.venv
 _test: lint-bash test-semantic test-mcp _test-bash
 
 # ShellCheck every Bash file, and shfmt the files written in this repo
@@ -46,7 +52,8 @@ lint-bash:
       tests/test-knowledge-build-scratch.bash)
     # Bash files written in this repo: ShellCheck and shfmt -i 2 -ci. Add each new file here.
     new_bash=(plugin/hooks/session-start plugin/mcp/knowledge-mcp knowledge-mcp/bin/knowledge-mcp
-      scripts/build-plugin scripts/package-release scripts/with-build-scratch.sh tests/release-smoke.bash install.sh
+      scripts/build-plugin scripts/package-release scripts/with-build-scratch.sh scripts/clean-build-scratch
+      tests/release-smoke.bash install.sh
       knowledge-sync/bin/agent-knowledge knowledge-sync/lib/config.sh "${new_tests[@]}")
     client_libs=(knowledge-sync/lib/knowledge-remember-*.sh knowledge-sync/lib/adopt.sh
       knowledge-sync/lib/git-checkout.sh knowledge-sync/lib/local-*.sh
@@ -72,17 +79,20 @@ lint-bash:
     if [ -n "$out" ]; then printf 'shfmt would reformat:\n%s\n' "$out"; exit 1; fi
 
 # Lint, type check and test knowledge-semantic
-test-semantic:
-    @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv -f knowledge-semantic/justfile lint typecheck test
+[positional-arguments]
+test-semantic *ARGS:
+    @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv -f knowledge-semantic/justfile lint typecheck test "$@"
 
 # Lint, type check and test knowledge-mcp
-test-mcp:
-    @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv -f knowledge-mcp/justfile lint typecheck test
+[positional-arguments]
+test-mcp *ARGS:
+    @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv -f knowledge-mcp/justfile lint typecheck test "$@"
 
 # Run every tests/test-knowledge-*.bash, even after one fails, then name the failed ones
 test-bash:
     @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv _test-bash
 
+# Collect Bash suite failures before returning a failing status
 _test-bash:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -107,5 +117,10 @@ agent-practice-docs-reindex:
     agent-practice-docs reindex
 
 # Report growth findings in observe mode. Pass --full to include slower checks.
+[positional-arguments]
 agent-practice-sprawl *ARGS:
-    {{ SPRAWL }} check {{ ARGS }}
+    {{ SPRAWL }} check --no-update "$@"
+
+# Remove this project's unlocked, marked scratch runs.
+clean:
+    @scripts/clean-build-scratch agent-knowledge

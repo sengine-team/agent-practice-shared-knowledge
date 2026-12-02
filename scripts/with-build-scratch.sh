@@ -13,5 +13,6 @@ run=$(mktemp -d -- "$root/agent-knowledge.XXXXXXXX") || {
 export TMPDIR="$run"
 # Nested recipes share this run. Only the outer flock process holds the lock.
 unset BUILD_SCRATCH_ROOT
+export JUST_NO_DOTENV=1
 printf 'Build scratch: %s\n' "$run" >&2
-exec flock --exclusive --close -- "$run" "$@"
+exec flock --exclusive --close -- "$run" sh -ec ": > \"\$1/.build-scratch-run\"; shift; exec \"\$@\"" sh "$run" "$@"
