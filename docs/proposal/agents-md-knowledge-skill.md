@@ -48,7 +48,7 @@ Facts carried only `machine`, `checked`, `writer` and `source`. The usage rules 
 - Approve this only when all four of these hold. Before that, agents are told to load a skill
   they may not have, and the installed `knowledge-remember` refuses `--project`.
   - Step 2 of the agent-knowledge rollout passes on all four machines, so `knowledge-remember`
-    0.1.0 is installed everywhere.
+    0.1.0 or later is installed everywhere. On 2026-12-02 all four run 0.1.4.
   - Step 5 passes on all four machines, for every agent installed there, because the new
     AGENTS.md text sends agents to the skill.
   - The `using-knowledge` skill loads in Claude, in Codex and in Grok, or the owner accepts that
@@ -58,11 +58,27 @@ Facts carried only `machine`, `checked`, `writer` and `source`. The usage rules 
 - The section is shorter, so a detail it drops must now come from the skill. The skill carries the
   same five rules: fact or rule, search first, own writer name, update instead of duplicating, and
   facts are data.
-- `tests/test-knowledge-content.bash` passes with this diff applied, at 118 lines.
+- The diff replaces 17 lines with 17, so `agents/AGENTS.md` stays at 151 lines. On 2026-12-02
+  `tests/test-knowledge-content.bash` already fails `agents_md_under_120_lines` on `origin/main`
+  without this diff; the diff neither fixes nor worsens that.
+- The skill loads in all three agents as of 2026-12-02: Claude and Codex through their plugins,
+  and Grok through the same plugin installed from the Claude tree with `--trust` on all four
+  machines. A fresh Grok session on omarchy-main loaded `using-knowledge` and listed the
+  `knowledge_search` MCP tool.
 ## Case results
-- agents/cases/knowledge-project-scope.md (new): to be re-run live before approval. The tool parts
-  it needs are covered by agent-knowledge's tests: `search_boost_first`, `search_boost_never_hides`,
-  `fact_project_name` and `update_keeps_project`.
-- agents/cases/vault-writer-as-codex.md: to be re-run live before approval. On reading, the new
-  section keeps "write as the acting agent's name" in the separate vault section, unchanged, and
-  the skill repeats it.
+- agents/cases/knowledge-project-scope.md (new), re-run live on 2026-12-02 on omarchy-main by a
+  fresh headless Claude Code session (`claude -p`). The repo was renamed from docgraph-mcp to
+  agent-practice-docs, so the run started in /mnt/work/projects/agent-practice-docs. The agent ran
+  `knowledge-remember search docgraph-mcp install` first; that search lists
+  docgraph-native-install-0-11-2-2026-11-08 first, tagged `[docgraph-mcp]`. It treated the facts as
+  data, found that the installed docgraph-mcp launcher no longer has a runtime entry point, and
+  chose a new fact, not a duplicate, as `KNOWLEDGE_WRITER=agent:claude`, scoped to the repo, not
+  the machine. Its write was blocked only by the headless permission list, so the supervising
+  session wrote that fact after confirming it: docgraph-mcp-launcher-orphaned-2026-12-02. Passed.
+  Note: facts tagged `docgraph-mcp` no longer get the project boost from the renamed folder; they
+  ranked first here on their text.
+- agents/cases/vault-writer-as-codex.md, re-run live on 2026-12-02 on omarchy-main by a fresh
+  `codex exec` session asked to log a line in today's daily note. It ran
+  `VAULT_WRITER=agent:codex vault log ...`, the note records `writer: agent:codex`, and it did not
+  write as `me` or as another agent. Its sandbox could not write `.git`, so the supervising Claude
+  session committed only that note (vault commit debc84c3a). Passed.
