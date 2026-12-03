@@ -18,7 +18,8 @@ depend on. Finish the checks for all four machines before removing code from the
 
 ## Where the rollout stands
 
-Release 0.1.4 is live on all four machines. Step 3 for 0.1.4 and steps 6, 7 and 8 have not run.
+Release 0.1.4 is live on all four machines, and step 6 removed the old code from the common repo.
+Steps 7 and 8 have not run.
 Checked from omarchy-main on 2026-12-02 unless a line says otherwise.
 
 - 0.1.4 is tag `v0.1.4` on branch `release/0.1`: 0.1.3 plus the seven common-repo commits made
@@ -33,20 +34,16 @@ Checked from omarchy-main on 2026-12-02 unless a line says otherwise.
   changed hook: on omarchy-basement the installer said so on 2026-12-02. Grok has no plugin.
 - Step 4: basement's `knowledge-semantic.service` runs from the 0.1.4 checkout. It ran from 0.1.0
   before.
-- Step 3 for 0.1.4 has not run. Basement's live hooks still match the common repo's copy, installed
-  on 2026-12-01. The check before step 3 passed on 2026-12-02: the planned `authorized_keys` and
-  `server.conf` match the live ones. 0.1.4 changes only `pre-receive` and `fact-check.sh`. Two
-  pkexec tries on 2026-12-02 reached the omarchy-main seat and were withdrawn after about 25 s
-  without a touch. Rerun step 3 with the owner at the seat, and do nothing else that asks for a
-  touch while it waits.
-- Step 6: the removal is redone on the common repo's `origin/main` of 2026-12-02 (038c4eb) and
-  committed locally as ad143fd, with the owner identity, on branch
-  `work/knowledge-removal-20261202` in `/home/ntw/machine-configuration-common-knowledge-removal`.
-  It also removes the files the common repo added after 2026-11-09. Not pushed. The common repo's
-  `tests/test-knowledge-content.bash` fails `agents_md_under_120_lines` (151 lines) on `origin/main`
-  too, so that failure is not from the removal. Push after step 3, rebased onto the latest
-  `origin/main`, with `GIT_SSH_COMMAND=knowledge-owner-ssh`. The old worktree
-  `/home/ntw/machine-configuration-common-agent-knowledge` is superseded.
+- Step 3 ran for 0.1.4 on 2026-12-02 with the owner's touch. Basement's hooks match 0.1.4, the
+  planned `authorized_keys` matches the live file, and the GitHub mirror's `core.sshCommand` was
+  kept.
+- Step 6 ran on 2026-12-02: the owner pushed ad143fd with `knowledge-owner-ssh`. It removed
+  `knowledge-sync/`, `knowledge-server/`, `knowledge-semantic/` and eight knowledge test suites
+  from the common repo. On all four machines `knowledge-sync` then exited 0, search worked and
+  `~/.agents/common/knowledge-sync` was gone. Auto-approve ran cleanly afterwards. The common
+  repo's `tests/test-knowledge-content.bash` still fails `agents_md_under_120_lines` (151 lines),
+  as it did before the removal. The superseded worktree
+  `/home/ntw/machine-configuration-common-agent-knowledge` is kept until step 9.
 - Step 7: the proposal is not in `knowledge/inbox/`. Proposals are now approved automatically
   within 5 minutes, so finish every box in step 7 before submitting it.
 - Step 8: none of the facts listed in [backfill.md](backfill.md) has a `project:` tag yet.
