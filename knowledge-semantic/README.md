@@ -5,9 +5,9 @@ last_verified: 2026-11-29
 ---
 # knowledge-semantic
 
-The optional semantic service searches a local Agent Knowledge checkout by meaning.
+The optional semantic service searches a local Agent Practice Shared Knowledge checkout by meaning.
 It listens on `127.0.0.1:8765` by default and loads the model you supply. The CLI
-starts using the service when you enable it in your Agent Knowledge config.
+starts using the service when you enable it in your Agent Practice Shared Knowledge config.
 
 ## Install for the current user
 
@@ -41,7 +41,7 @@ address. Use network access controls if other machines can reach it. Pass
 
 ## Enable semantic queries in the CLI
 
-Set these fields in the `semantic` object in your Agent Knowledge config to
+Set these fields in the `semantic` object in your Agent Practice Shared Knowledge config to
 enable the local endpoint.
 
 ```json

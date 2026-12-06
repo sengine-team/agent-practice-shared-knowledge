@@ -68,7 +68,7 @@ links, the timer and the semantic service all point into that checkout, so leave
 For an offline release checkout on the machine with the source repository:
 
 ```bash
-cd /mnt/work/projects/agent-knowledge
+cd /mnt/work/projects/agent-practice-shared-knowledge
 cat VERSION
 git tag -l 'v*'
 git worktree add ~/.local/share/agent-knowledge/0.1.0 v0.1.0
@@ -78,7 +78,7 @@ To install without GitHub access, make a bundle on omarchy-main, then copy and c
 other machine:
 
 ```bash
-git -C /mnt/work/projects/agent-knowledge bundle create /tmp/agent-knowledge-0.1.0.bundle v0.1.0
+git -C /mnt/work/projects/agent-practice-shared-knowledge bundle create /tmp/agent-knowledge-0.1.0.bundle v0.1.0
 scp /tmp/agent-knowledge-0.1.0.bundle omarchy-basement:/tmp/
 # On the other machine:
 git clone --branch v0.1.0 /tmp/agent-knowledge-0.1.0.bundle ~/.local/share/agent-knowledge/0.1.0
@@ -666,7 +666,7 @@ order, and stop at the first failure:
 ```bash
 cd ~/.agents/common
 git status --short
-cp /mnt/work/projects/agent-knowledge/docs/proposal/knowledge-project-scope.md agents/cases/knowledge-project-scope.md
+cp /mnt/work/projects/agent-practice-shared-knowledge/docs/proposal/knowledge-project-scope.md agents/cases/knowledge-project-scope.md
 flock -w 30 "$(git rev-parse --git-dir)/knowledge.lock" bash -c 'git add -- "$1" && git commit -q -m "$2" -- "$1"' _ \
   agents/cases/knowledge-project-scope.md 'agents/cases: add knowledge-project-scope'
 knowledge-sync; echo "exit $?"
@@ -674,7 +674,7 @@ knowledge-sync; echo "exit $?"
 retag docgraph-native-install-0-11-2-2026-11-08 docgraph-mcp
 (cd /mnt/work/projects/docgraph-mcp && knowledge-remember index --project docgraph-mcp)
 # Re-run both cases live, then write the results into the proposal and commit it.
-cd /mnt/work/projects/agent-knowledge
+cd /mnt/work/projects/agent-practice-shared-knowledge
 ! grep -q 'to be re-run' docs/proposal/agents-md-knowledge-skill.md &&
   KNOWLEDGE_WRITER=agent:claude knowledge-remember propose agents-md-knowledge-skill --target agents/AGENTS.md --case agents/cases/knowledge-project-scope.md --case agents/cases/vault-writer-as-codex.md --session '<harness and id>' <docs/proposal/agents-md-knowledge-skill.md
 ```

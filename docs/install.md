@@ -3,7 +3,7 @@ kind: runbook
 status: active
 last_verified: 2026-11-29
 ---
-# Install and configure Agent Knowledge
+# Install and configure Agent Practice Shared Knowledge
 
 ## Trigger
 

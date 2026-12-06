@@ -5,7 +5,7 @@ last_verified: 2026-11-29
 ---
 # knowledge-sync
 
-Agent Knowledge records each verified fact as Markdown in a separate Git checkout.
+Agent Practice Shared Knowledge records each verified fact as Markdown in a separate Git checkout.
 Use the local commands offline. Enable sync to share commits through a Git remote.
 Follow the [installation guide](../docs/install.md) to choose a checkout and inspect the effective settings.
 
