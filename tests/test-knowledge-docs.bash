@@ -198,11 +198,11 @@ rollout_submits_proposal_before_step7() {
   local p="$ROOT/docs/proposal/agents-md-knowledge-skill.md" results risk c
   results="$(section "$p" '## Case results' | tr '\n' ' ' | tr -s ' ')"
   for c in agents/cases/knowledge-project-scope.md agents/cases/vault-writer-as-codex.md; do
-    check "${FUNCNAME[0]} proposal: $c to be re-run live" \
-      has_re "${c//./\\.}( \\(new\\))?: to be re-run live before approval" "$results"
+    check "${FUNCNAME[0]} proposal: $c re-run live" \
+      has_re "${c//./\\.}( \\(new\\))?, re-run live on [0-9]{4}-[0-9]{2}-[0-9]{2}" "$results"
   done
-  check "${FUNCNAME[0]} proposal: both cases marked to be re-run" \
-    test "$(grep -o 'to be re-run live before approval' <<<"$results" | wc -l)" -eq 2
+  check "${FUNCNAME[0]} proposal: no case left to be re-run" \
+    test "$(grep -c 'to be re-run' "$p")" -eq 0
   risk="$(section "$p" '## Risk' | tr '\n' ' ' | tr -s ' ')"
   check "${FUNCNAME[0]} proposal risk states the step 2 gate" has 'Step 2 of the agent-knowledge rollout passes on all four machines' "$risk"
   check "${FUNCNAME[0]} proposal risk states the Grok choice" has 'Grok cannot load it' "$risk"
