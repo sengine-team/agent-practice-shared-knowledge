@@ -96,6 +96,19 @@ test-bash:
 _test-bash:
     #!/usr/bin/env bash
     set -euo pipefail
+    # Version-manager shims (mise, asdf) write their own state under the isolated HOME and
+    # XDG directories the suites create, and may install tools. Run the suites without them.
+    clean_path=()
+    IFS=: read -ra entries <<<"$PATH"
+    for d in "${entries[@]}"; do
+      case "$d" in */shims) ;; *) clean_path+=("$d") ;; esac
+    done
+    PATH="$(IFS=:; printf '%s' "${clean_path[*]-}")"
+    export PATH
+    for tool in bash git jq; do
+      command -v "$tool" >/dev/null ||
+        { printf '%s is only reachable through a version-manager shim; the Bash suites run without shims.\n' "$tool" >&2; exit 1; }
+    done
     failed=()
     for t in tests/test-knowledge-*.bash; do
       echo "== $t"

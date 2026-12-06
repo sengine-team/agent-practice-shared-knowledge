@@ -81,7 +81,7 @@ no_jq_path() { # no_jq_path -> a PATH dir holding every command beside the tools
     mkdir -p "$d"
     # The directories come from where this machine keeps the tools, not a fixed /usr/bin:/bin.
     for c in bash git timeout env sed awk grep cat sort head cut tr mktemp date dirname basename; do
-      p="$(command -v "$c" 2>/dev/null)" || continue
+      p="$(real_command "$c" 2>/dev/null)" || continue
       [ -x "$p" ] || continue
       dir="$(dirname "$(readlink -f "$p" 2>/dev/null || printf '%s' "$p")")"
       dirs+=("$(dirname "$p")")

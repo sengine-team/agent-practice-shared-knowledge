@@ -81,3 +81,12 @@ capture_cli() {
 not() {
   ! "$@"
 }
+
+real_command() { # NAME -> first NAME on PATH outside version-manager shims, which search PATH again
+  local c
+  while IFS= read -r c; do
+    [[ $c == /* && ${c%/*} != */shims ]] && printf '%s\n' "$c" && return 0
+  done < <(type -aP -- "$1")
+  printf 'real_command: no %s outside shims\n' "$1" >&2
+  return 1
+}

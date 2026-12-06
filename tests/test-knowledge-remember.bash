@@ -1034,7 +1034,7 @@ semantic_failures_fall_back_to_keywords() {
   # jq is now a required dependency for resolving the config.
   local nojq="$scratch/nojq-path"
   mkdir -p "$nojq"
-  for tool in awk bash dirname readlink uname; do ln -s "$(command -v "$tool")" "$nojq/$tool"; done
+  for tool in awk bash dirname readlink uname; do ln -s "$(real_command "$tool")" "$nojq/$tool"; done
   code=0
   PATH="$nojq" "$REMEMBER" --repo "$A" search zebra > /dev/null 2>"$scratch/err" || code=$?
   check "${FUNCNAME[0]} missing jq reports configuration error" test "$code" -eq 2

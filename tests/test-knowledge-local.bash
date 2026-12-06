@@ -54,7 +54,7 @@ check 'repeat keeps the initial commit' test "$(git -C "$repo" rev-list --count 
 
 # Move the settings after the resolver reads them but before setup can publish.
 cp -- "$config" "$scratch/config-before"
-REAL_JQ="$(command -v jq)"
+REAL_JQ="$(real_command jq)"
 export REAL_JQ
 export TEST_RACING_CONFIG="$config" TEST_RACING_MARKER="$scratch/raced"
 cat >"$scratch/guard/jq" <<'JQ'
@@ -89,7 +89,7 @@ check 'keyword search finds project fact' grep -Fxq 'guide-location [example]: T
 no_sqlite="$scratch/no-sqlite"
 mkdir "$no_sqlite"
 for tool in bash dirname readlink git uname jq realpath mktemp grep basename awk cat rm; do
-  ln -s "$(command -v "$tool")" "$no_sqlite/$tool"
+  ln -s "$(real_command "$tool")" "$no_sqlite/$tool"
 done
 run env PATH="$no_sqlite" "$remember" search --project example guide
 check 'search without SQLite succeeds' test "$code" -eq 0
