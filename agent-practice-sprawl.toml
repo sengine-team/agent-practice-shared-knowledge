@@ -11,6 +11,7 @@ source = [
   "plugin/hooks/session-start",
   "plugin/mcp/knowledge-mcp",
   "scripts/build-plugin", "scripts/package-release", "scripts/clean-build-scratch",
+  "scripts/check-diagrams",
 ]
 tests = ["tests/**", "**/tests/**", "**/test_*.py", "**/*_test.py", "**/*.test.*", "**/*.spec.*"]
 generated = []
@@ -66,6 +67,13 @@ paths = ["scripts/with-build-scratch.sh", "scripts/clean-build-scratch"]
 budget_lines = 55
 reason = "47 measured lines plus 15%, rounded up."
 owns = "Create, lock, and reclaim private scratch directories for builds and tests."
+
+[[module]]
+name = "diagrams"
+paths = ["scripts/check-diagrams"]
+budget_lines = 82
+reason = "71 measured lines plus 15%, rounded up."
+owns = "Render docs/diagrams from PlantUML and check the committed SVGs match."
 
 [[module]]
 name = "server-setup"

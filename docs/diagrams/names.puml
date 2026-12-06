@@ -4,7 +4,7 @@
 ' hosts: external agent hosts, MCP and hooks
 !$hostsLabel = "Agent hosts"
 ' knowledge: product
-!$knowledgeLabel = "Agent Knowledge"
+!$knowledgeLabel = "Agent Practice Shared Knowledge"
 ' cli: Bash CLI, UI
 !$cliLabel = "Knowledge commands"
 ' adapter: plugin, MCP API and hook
@@ -17,6 +17,6 @@
 !$remoteLabel = "Git remote"
 ' semantic: optional service, Python API
 !$semanticLabel = "Semantic search"
-!$localLabel = "Agent Knowledge on the user’s machine"
+!$localLabel = "Shared Knowledge on the user’s machine"
 !$searchHostLabel = "Optional semantic deployment"
 !$indexedFactsLabel = "Checkout on search host"

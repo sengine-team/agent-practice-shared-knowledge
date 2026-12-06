@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Render the PlantUML sources in docs/diagrams and compare them with the committed SVGs.
+# Usage: scripts/check-diagrams [--write]
+#   --write  re-render the SVGs in place and record the renderer versions.
+# The SVG bytes depend on the PlantUML and Graphviz versions, so --write records both in
+# docs/diagrams/render-versions.txt. The check compares bytes only when both match; otherwise,
+# or without PlantUML, it reports what it could not check and does not fail.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+dir="$root/docs/diagrams"
+versions="$dir/render-versions.txt"
+write=false
+case "${1-}" in
+  --write) write=true ;;
+  '') ;;
+  *)
+    printf 'usage: %s [--write]\n' "$0" >&2
+    exit 2
+    ;;
+esac
+
+renderer_versions() {
+  printf 'plantuml %s\n' "$(plantuml -version 2>/dev/null | sed -n 's/^PlantUML version \([^ ]*\).*/\1/p' | head -n 1)"
+  printf 'graphviz %s\n' "$(dot -V 2>&1 | sed -n 's/.*graphviz version \([^ ]*\).*/\1/p' | head -n 1)"
+}
+
+if ! command -v plantuml >/dev/null; then
+  if $write; then
+    printf 'check-diagrams: plantuml is not on PATH. Install PlantUML to render docs/diagrams.\n' >&2
+    exit 1
+  fi
+  printf 'check-diagrams: not checked. plantuml is not on PATH.\n' >&2
+  exit 0
+fi
+
+# Diagrams are the files with @startuml; names.puml is only included by them.
+sources=()
+for f in "$dir"/*.puml; do
+  if grep -q '^@startuml' "$f"; then sources+=("${f##*/}"); fi
+done
+if [ "${#sources[@]}" -eq 0 ]; then
+  printf 'check-diagrams: no diagrams with @startuml in %s\n' "$dir" >&2
+  exit 1
+fi
+
+if $write; then
+  (cd "$dir" && plantuml -nometadata -tsvg "${sources[@]}")
+  renderer_versions >"$versions"
+  printf 'Rendered %s with %s\n' "${sources[*]}" "$(tr '\n' ' ' <"$versions")"
+  exit 0
+fi
+
+(cd "$dir" && plantuml -checkonly "${sources[@]}")
+
+have="$(renderer_versions)"
+want="$(cat -- "$versions" 2>/dev/null || true)"
+if [ "$have" != "$want" ]; then
+  printf 'check-diagrams: sources parse. SVGs not compared: they were rendered with\n%s\nand this machine has\n%s\n' \
+    "${want:-no recorded versions}" "$have" >&2
+  exit 0
+fi
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+cp -- "$dir"/*.puml "$work/"
+(cd "$work" && plantuml -nometadata -tsvg "${sources[@]}")
+stale=()
+for s in "${sources[@]}"; do
+  svg="${s%.puml}.svg"
+  if ! cmp -s "$work/$svg" "$dir/$svg"; then stale+=("docs/diagrams/$svg"); fi
+done
+if [ "${#stale[@]}" -gt 0 ]; then
+  printf 'check-diagrams: out of date with their sources:\n' >&2
+  printf '  %s\n' "${stale[@]}" >&2
+  printf 'Run just diagrams, then commit the SVGs and render-versions.txt.\n' >&2
+  exit 1
+fi
+printf 'Diagrams match their sources: %s\n' "${sources[*]}"

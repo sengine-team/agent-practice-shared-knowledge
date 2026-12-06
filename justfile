@@ -17,7 +17,7 @@ ci:
 alias check := ci
 
 # Run the full gate inside the existing scratch directory
-_ci: _test agent-practice-docs (agent-practice-sprawl "--full" "--strict")
+_ci: _test diagrams-check agent-practice-docs (agent-practice-sprawl "--full" "--strict")
 
 # Package the checked-in runtime and user manuals
 package:
@@ -53,6 +53,7 @@ lint-bash:
     # Bash files written in this repo: ShellCheck and shfmt -i 2 -ci. Add each new file here.
     new_bash=(plugin/hooks/session-start plugin/mcp/knowledge-mcp knowledge-mcp/bin/knowledge-mcp
       scripts/build-plugin scripts/package-release scripts/with-build-scratch.sh scripts/clean-build-scratch
+      scripts/check-diagrams
       tests/release-smoke.bash install.sh
       knowledge-sync/bin/agent-knowledge knowledge-sync/lib/config.sh "${new_tests[@]}")
     client_libs=(knowledge-sync/lib/knowledge-remember-*.sh knowledge-sync/lib/adopt.sh
@@ -120,6 +121,14 @@ _test-bash:
       exit 1
     fi
 
+
+# Re-render docs/diagrams/*.svg from their PlantUML sources
+diagrams:
+    scripts/check-diagrams --write
+
+# Check that docs/diagrams/*.svg match their PlantUML sources
+diagrams-check:
+    scripts/check-diagrams
 
 # Check documentation and links in strict mode
 agent-practice-docs:

@@ -2,7 +2,7 @@
 !include <C4/C4_Context>
 !include names.puml
 skinparam backgroundColor white
-title Agent Knowledge system context
+title Agent Practice Shared Knowledge system context
 Person(person, $personLabel, "Records and finds verified facts")
 System_Ext(hosts, $hostsLabel, "Selected assistants use the local installation")
 System(knowledge, $knowledgeLabel, "Stores facts locally and searches them offline", $link="container.svg")
