@@ -1,7 +1,7 @@
 ---
 kind: reference
 status: active
-last_verified: 2026-11-29
+last_verified: 2026-12-07
 ---
 # agent-knowledge plugin
 
@@ -56,6 +56,12 @@ grok mcp doctor knowledge
 
 Grok's SessionStart delivery to the model remains unverified. Pass the current
 project's name as `project` to `knowledge_index` to list its facts.
+
+Antigravity (`agy`) loads the plugin directly (including the `using-knowledge` skill and `SessionStart` hook):
+
+```sh
+agy plugin install /path/to/agent-practice-shared-knowledge/plugin
+```
 
 ## Use the configured facts
 
