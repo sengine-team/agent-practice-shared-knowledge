@@ -1,0 +1,11 @@
+{
+  "agent-knowledge": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "bash ./hooks/session-start",
+        "timeout": 10
+      }
+    ]
+  }
+}
