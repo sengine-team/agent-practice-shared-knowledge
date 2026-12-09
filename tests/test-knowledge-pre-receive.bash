@@ -357,7 +357,11 @@ configured_branch_and_role_identity() {
   check "legacy branch is refused" rejected
 }
 
-for name in configured_branch_and_role_identity agent_fact_add_accepted agent_inbox_change_accepted agent_case_add_accepted \
+unset_branch_follows_rename_to_master() { # no knowledge.branch: the rules follow HEAD to master
+  git -C "$server" branch -m main master; fact m2 2026-10-29 5 >"$work/knowledge/facts/b.md"; commit add
+  push agent testhost main:master; check "${FUNCNAME[0]} master accepted" accepted
+  push owner testhost HEAD:refs/heads/main; check "${FUNCNAME[0]} main refused" rejected; }
+for name in unset_branch_follows_rename_to_master configured_branch_and_role_identity agent_fact_add_accepted agent_inbox_change_accepted agent_case_add_accepted \
   agent_fact_with_token_rejected owner_private_key_rejected conflict_branch_with_token_rejected \
   redacted_mentions_accepted \
   agent_non_md_fact_rejected \

@@ -399,6 +399,9 @@ for name in creates_bare_repo_with_hooks authorized_keys_agent_line authorized_k
   check_fresh_install "$name" "$name"
 done
 
+rerun_refuses_branch_the_repo_lacks() { # a stale branch=main must not point HEAD away from master
+  run_install && git -C "$repo" fetch -q "$ROOT" HEAD:master && git -C "$repo" symbolic-ref HEAD refs/heads/master && ! run_install && grep -q 'has no main; set branch=master' "$scratch/install.out"; }
+check_fresh_install rerun_refuses_branch_the_repo_lacks rerun_refuses_branch_the_repo_lacks
 check_fresh_install bad_key_file_name_rejected install_fails_keeping_state Bad_Name.pub 'ssh-ed25519 AAAA x'
 check_fresh_install key_with_leading_options_rejected install_fails_keeping_state h.pub 'command="x" ssh-ed25519 AAAA x'
 check_fresh_install no_keys_fails install_fails_keeping_state unused ''
