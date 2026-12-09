@@ -29,7 +29,12 @@ case "$role" in
   *) reject "KNOWLEDGE_ROLE must be agent, approver or owner" ;;
 esac
 
-branch="$(git config --local --get knowledge.branch || printf '%s' main)"
+# The managed branch is knowledge.branch. Unset, it is the branch HEAD names when that is main or
+# master, else main, so renaming main to master in the bare repo moves every rule with it.
+if ! branch="$(git config --local --get knowledge.branch)"; then
+  branch="$(git symbolic-ref --short -q HEAD)" || branch=main
+  case "$branch" in main | master) ;; *) branch=main ;; esac
+fi
 branch_ref="refs/heads/$branch"
 case "$branch" in conflict/*) reject "the managed branch cannot be under conflict/" ;; esac
 git check-ref-format "$branch_ref" || reject "invalid managed branch"

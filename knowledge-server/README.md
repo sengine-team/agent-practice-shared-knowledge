@@ -66,6 +66,16 @@ Run `knowledge-sync` to check the connection. To schedule sync, install the
 The service invokes `~/.local/bin/knowledge-sync` with the user's configuration.
 [User units](../knowledge-sync/systemd/)
 
+### Rename the branch from main to master
+
+The installer records the branch as `knowledge.branch` in the repo config. A repo without that
+setting uses the branch its `HEAD` names when that is `main` or `master`. To rename, set
+`branch=master` in the settings file, run `git branch -m main master` in the bare repo, and rerun
+the installer. The installer refuses to point `HEAD` at a branch the repo lacks while its current
+branch holds commits. A client still set to `main` then stops with exit 2 and names the two steps
+that follow the rename: `git branch -m main master` in the checkout, then
+`agent-knowledge setup --branch master`.
+
 Managed clients can save rejected or conflicting commits to a server conflict branch.
 Set `knowledge.regenerateInstructions` to `true` in the checkout's local Git config
 if sync and review should also invoke `install-agent-instructions` after a rule

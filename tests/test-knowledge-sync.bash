@@ -638,7 +638,10 @@ if [ "$failures" -eq 0 ]; then
   hosted_checks_distinct_push_destination
 fi
 
-for fn in push_local_fact pull_remote_fact non_ff_retries_after_rebase \
+managed_rename_says_how_to_follow() { # the selected branch is a setting, so the sync stops and says how
+  git -C "$server" branch -m main master; sync "$B"; check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
+  check "${FUNCNAME[0]} says how" grep -qF 'run git branch -m main master, then agent-knowledge setup --branch master' "$scratch/sync.out"; }
+for fn in managed_rename_says_how_to_follow push_local_fact pull_remote_fact non_ff_retries_after_rebase \
   rebase_conflict_moves_commits_to_conflict_branch managed_recovery_keeps_head_changed_during_backup hook_reject_keeps_allowed_commits \
   invalid_fact_does_not_block_good_fact untracked_files_exit_2_untouched two_recoveries_two_branches \
   long_offline_rebase offline_exit_2_nothing_lost offline_after_fetch_push_fails_exit_2 \

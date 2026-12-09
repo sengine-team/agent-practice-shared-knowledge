@@ -99,6 +99,14 @@ else
   if [ "$(git -c "safe.directory=$repo" --git-dir="$repo" rev-parse --is-bare-repository)" != true ]; then
     fail "$repo is not a bare Git repository"
   fi
+  # Refuse to point HEAD away from a branch that holds commits to one that does not, such as a
+  # server.conf still saying main after the repo's branch was renamed to master.
+  current="$(git -c "safe.directory=$repo" --git-dir="$repo" symbolic-ref --short -q HEAD)" || current=""
+  if [ -n "$current" ] && [ "$current" != "$branch" ] &&
+    git -c "safe.directory=$repo" --git-dir="$repo" rev-parse -q --verify "refs/heads/$current" >/dev/null &&
+    ! git -c "safe.directory=$repo" --git-dir="$repo" rev-parse -q --verify "refs/heads/$branch" >/dev/null; then
+    fail "$repo is on branch $current and has no $branch; set branch=$current in the settings file"
+  fi
   git -c "safe.directory=$repo" --git-dir="$repo" symbolic-ref HEAD "refs/heads/$branch"
 fi
 

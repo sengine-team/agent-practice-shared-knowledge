@@ -5,7 +5,12 @@
 set -euo pipefail
 
 git_dir="${GIT_DIR:-.}"
-branch="$(git config --local --get knowledge.branch || printf '%s' main)"
+# The managed branch is knowledge.branch. Unset, it is the branch HEAD names when that is main or
+# master, else main, so renaming main to master in the bare repo moves every rule with it.
+if ! branch="$(git config --local --get knowledge.branch)"; then
+  branch="$(git symbolic-ref --short -q HEAD)" || branch=main
+  case "$branch" in main | master) ;; *) branch=main ;; esac
+fi
 touch_mirror=0
 while read -r _old _new ref; do
   case "$ref" in

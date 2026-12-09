@@ -24,6 +24,15 @@ sync_verify_push_tip() {
   sync_require_unchanged "$head"
 }
 
+# A remote that has main where master is selected, or the reverse, renamed its default branch.
+# Say how to follow it; the selected branch is a setting, so the sync does not switch on its own.
+sync_require_branch_not_renamed() {
+  local other
+  case "$branch" in main) other=master ;; master) other=main ;; *) return 0 ;; esac
+  grep -Fqx -- "refs/heads/$other" <<<"$(cut -f2 <<<"$1")" || return 0
+  die "$remote has $other but no $branch, so its default branch was renamed. In $repo run git branch -m $branch $other, then agent-knowledge setup --branch $other"
+}
+
 # A failed fetch can mean an empty hosted remote. Check both URLs before attempting to seed it.
 sync_require_empty_remote() {
   local fetch_output="$1" refs
@@ -35,6 +44,7 @@ sync_require_empty_remote() {
     ak_git_report_remote_output <<<"$fetch_output"
     die "could not fetch $branch from $remote"
   fi
+  sync_require_branch_not_renamed "$refs"
   [[ $transport != managed ]] || die "$remote has no $branch; the server operator must seed it"
   [[ -z $refs ]] || die "$remote has other refs but no $branch; select its branch or adopt its checkout"
   if [[ $fetch_url == "$push_url" ]]; then return 0; fi
