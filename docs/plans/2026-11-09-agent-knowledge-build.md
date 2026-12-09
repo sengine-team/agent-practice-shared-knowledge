@@ -1,7 +1,7 @@
 ---
 kind: plan
 status: implemented
-last_verified: 2026-11-27
+last_verified: 2026-12-09
 ---
 # agent-knowledge Implementation Plan
 
@@ -9,13 +9,19 @@ Status: implemented. Released as v0.1.0 on 2026-11-10; the rollout is tracked in
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Move the knowledge tooling into this repo with its history, add an optional `project:` key to facts, and ship it as a Claude/Codex plugin with an MCP server, a skill and a SessionStart hook.
-
-**Architecture:** The Bash CLI (`knowledge-remember`) stays the one implementation. The MCP server is a stdlib-only Python program that runs the CLI as a subprocess, so it needs no network or package install at session start. The plugin bundles the CLI, its libraries, the MCP server, the skill and the hook, built from one tagged commit.
-
-**Tech Stack:** Bash 5 (ShellCheck, shfmt), Python 3.13 stdlib for the MCP server, the existing uv project for `knowledge-semantic` (ruff, basedpyright strict, pytest), sqlite3 FTS5, jq, curl.
-
 **Spec:** `docs/design/2026-11-09-agent-knowledge-design.md`
+
+## Goal
+
+Move the knowledge tooling into this repo with its history, add an optional `project:` key to facts, and ship it as a Claude/Codex plugin with an MCP server, a skill and a SessionStart hook.
+
+## Architecture
+
+The Bash CLI (`knowledge-remember`) stays the one implementation. The MCP server is a stdlib-only Python program that runs the CLI as a subprocess, so it needs no network or package install at session start. The plugin bundles the CLI, its libraries, the MCP server, the skill and the hook, built from one tagged commit.
+
+## Tech Stack
+
+Bash 5 (ShellCheck, shfmt), Python 3.13 stdlib for the MCP server, the existing uv project for `knowledge-semantic` (ruff, basedpyright strict, pytest), sqlite3 FTS5, jq, curl.
 
 ## Global Constraints
 
@@ -30,6 +36,22 @@ Status: implemented. Released as v0.1.0 on 2026-11-10; the rollout is tracked in
 - The SessionStart hook never touches the network and always exits 0.
 - Python follows `writing-python`, Bash follows `writing-bash`, prose follows `writing-docs`.
 - Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+
+## Complexity budget
+
+Recorded retroactively for this implemented `v0.1.0` plan, which predated `agent-practice-sprawl` plan checks.
+
+| Item | Budget | Planned | Over by | Reason |
+|---|---|---|---|---|
+| New modules or packages | 6 | 2 | 0 | Added knowledge-mcp and plugin; moved existing sync, server, and semantic directories |
+| New external services or daemons | 0 | 0 | 0 | Reused the moved knowledge-semantic service |
+| New protocols or wire formats | 0 | 0 | 0 | Used standard MCP JSON-RPC 2.0 and existing fact frontmatter |
+| New abstraction layers or wrappers around a framework | 0 | 0 | 0 | Stdlib Python MCP server wraps the existing Bash CLI |
+| New lines, estimated | unset | 6093 | 0 | Measured insertions from import baseline b4b5d1e through v0.1.0 release 55700d4 |
+
+## Library search
+
+not needed: this implemented plan moved existing shell and Python tooling and added a stdlib-only MCP wrapper with no new runtime dependencies.
 
 ## Decisions made here
 

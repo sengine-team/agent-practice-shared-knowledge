@@ -1,7 +1,7 @@
 ---
 kind: spec
 status: implemented
-last_verified: 2026-11-27
+last_verified: 2026-12-09
 ---
 # agent-knowledge: shared agent knowledge as its own tool, with project scope and a plugin
 
@@ -121,3 +121,7 @@ The fix is to move the code into this repo, add project scope, and ship it as a 
 - Whether the CLI stays Bash or the MCP server wraps it from Python.
 - The repo layout, the release and versioning scheme, and the install script.
 - The exact MCP tool names and the hook's output format.
+
+## Adversarial Review
+
+This specification was approved by the owner on 2026-11-09 (commit `e7e74ac`) and implemented before `agent-practice-docs` required an `Adversarial Review` section on specs. No standalone pre-build adversarial review was recorded; implementation and rollout were reviewed across three review rounds (`dea28ac`, `c873f06`, `55700d4`) before the `v0.1.0` release on 2026-11-10.
