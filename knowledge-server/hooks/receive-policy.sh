@@ -1,0 +1,125 @@
+# shellcheck shell=bash
+# Policy checks for knowledge-server/hooks/pre-receive.
+
+check_identity() { # commit
+  local c="$1" ae ce
+  ae="$(git log -1 --format=%ae "$c")"
+  ce="$(git log -1 --format=%ce "$c")"
+  [ "$ae" = "$identity" ] || reject "commit ${c:0:12} has an unauthorized author email for $role"
+  [ "$ce" = "$identity" ] || reject "commit ${c:0:12} has an unauthorized committer email for $role"
+}
+
+check_agent_commit() { # commit
+  local msg
+  msg="$(agent_commit_violation "$1")" || reject "${msg:-commit ${1:0:12} is not allowed}"
+}
+
+changed_paths() { # commit: NUL-delimited paths, using the destination of renames and copies
+  git diff-tree --root -r -z --no-commit-id --name-only --diff-filter=d --diff-merges=first-parent -M "$1"
+}
+
+check_facts() { # newrev commit
+  local new="$1" c="$2" p n=0 msg
+  while IFS= read -r -d '' p; do
+    # A fact is knowledge/facts/*.md; other files there (.gitkeep) are not checked, and
+    # agent_path_allowed keeps agents from adding them.
+    case "$p" in
+      knowledge/facts/*.md)
+        n=$((n + 1))
+        git show "$new:$p" >"$tmp/fact.$n" 2>/dev/null || continue
+        msg="$(fact_check "$tmp/fact.$n")" || reject "invalid fact $p: $msg"
+        ;;
+    esac
+  done < <(changed_paths "$c")
+}
+
+check_secrets() { # commit: refuse a credential in any file the commit adds or changes
+  local c="$1" p n=0 msg
+  while IFS= read -r -d '' p; do
+    n=$((n + 1))
+    git cat-file blob "$c:$p" >"$tmp/secret.$n" 2>/dev/null || continue
+    grep -Iq . "$tmp/secret.$n" || continue # binary or empty
+    msg="$(secret_scan "$tmp/secret.$n" "$p")" ||
+      reject "commit ${c:0:12}: $msg. Remove it and push again"
+  done < <(changed_paths "$c")
+}
+
+stage_approver_skill_decision() { # commit parent id prop target index
+  local c="$1" parent="$2" id="$3" prop="$4" target="$5" index="$6" dec blob body
+  dec="knowledge/decisions/$id.md"
+  ! git cat-file -e "$parent:$dec" 2>/dev/null || reject "$dec already exists"
+  blob="$(git rev-parse -q --verify "$c:$dec")" || reject "approval of $id does not add $dec"
+  git cat-file blob "$blob" >"$tmp/decision.$id"
+  [ "$(proposal_fm "$tmp/decision.$id" id)" = "$id" ] &&
+    [ "$(proposal_fm "$tmp/decision.$id" target)" = "$target" ] ||
+    reject "$dec does not carry the proposal's id and target"
+  body="$(awk 'NR == 1 && $0 == "---" { fm = 1; next } fm { if ($0 == "---") fm = 0; next } { print }' "$tmp/decision.$id")"
+  [ "$body" = "$(proposal_section "$prop" Decision)" ] || reject "$dec is not the proposal's ## Decision text"
+  GIT_INDEX_FILE="$index" git update-index --add --cacheinfo "100644,$blob,$dec"
+}
+
+stage_approver_diff() { # commit id prop target index
+  local c="$1" id="$2" prop="$3" target="$4" index="$5" d problem
+  d="$tmp/diff.$id"
+  proposal_diff "$prop" >"$d"
+  [ -s "$d" ] || reject "proposal $id has no diff"
+  problem="$(proposal_diff_problem "$d" "$target")" || reject "proposal $id: $problem"
+  GIT_INDEX_FILE="$index" git apply --cached -p1 "$d" 2>/dev/null ||
+    reject "proposal $id's diff does not apply to the parent of ${c:0:12}"
+}
+
+stage_approver_rejection() { # commit parent id prop index
+  local c="$1" parent="$2" id="$3" prop="$4" index="$5" path blob
+  path="knowledge/rejected/$id.md"
+  ! git cat-file -e "$parent:$path" 2>/dev/null || reject "$path already exists"
+  blob="$(git rev-parse -q --verify "$c:$path")" || reject "rejection of $id does not add $path"
+  git cat-file blob "$blob" >"$tmp/rejected.$id"
+  # The rejected file is the proposal, unchanged, then a ## Rejected section with the reason.
+  cmp -s -n "$(wc -c <"$prop")" "$prop" "$tmp/rejected.$id" ||
+    reject "$path does not start with the proposal, unchanged"
+  printf '\n## Rejected\n\n' >"$tmp/rejected-head"
+  tail -c +"$(($(wc -c <"$prop") + 1))" "$tmp/rejected.$id" | head -c "$(wc -c <"$tmp/rejected-head")" |
+    cmp -s - "$tmp/rejected-head" ||
+    reject "$path does not add a ## Rejected section after the proposal"
+  GIT_INDEX_FILE="$index" git update-index --add --cacheinfo "100644,$blob,$path"
+}
+
+# check_approver_commit COMMIT: an approver key may push only commits that knowledge-review makes:
+# "Approve ID" applies exactly the proposal's diff (or, for a skill: target, adds its decision
+# file) and removes the proposal; "Reject ID" moves the proposal to knowledge/rejected/ with a
+# reason appended. The commit's tree must equal that change rebuilt from its parent.
+check_approver_commit() {
+  local c="$1" parents msg kind id inbox prop target index want got
+  read -r -a parents <<<"$(git rev-list --parents -n 1 "$c")"
+  [ "${#parents[@]}" -eq 2 ] || reject "approver commit ${c:0:12} must have exactly one parent"
+  msg="$(git log -1 --format=%s "$c")"
+  case "$msg" in
+    "Approve "*) kind=approve id="${msg#Approve }" ;;
+    "Reject "*) kind=reject id="${msg#Reject }" ;;
+    *) reject "approver commit ${c:0:12} is not an approval or a rejection" ;;
+  esac
+  # The hostname in a proposal ID can include uppercase letters and dots.
+  [[ "$id" =~ ^[0-9]{8}-[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || reject "approver commit ${c:0:12} names a bad id"
+  inbox="knowledge/inbox/$id.md"
+  prop="$tmp/proposal.$id"
+  git cat-file blob "${parents[1]}:$inbox" >"$prop" 2>/dev/null ||
+    reject "approver commit ${c:0:12}: no proposal $id in its parent"
+  [ "$(proposal_fm "$prop" id)" = "$id" ] || reject "proposal $inbox does not carry id $id"
+  index="$tmp/index.$id"
+  GIT_INDEX_FILE="$index" git read-tree "${parents[1]}"
+  printf '0 %s\t%s\n' "$ZERO" "$inbox" | GIT_INDEX_FILE="$index" git update-index --index-info
+  if [ "$kind" = approve ]; then
+    target="$(proposal_fm "$prop" target)"
+    proposal_target_allowed "$target" || reject "proposal $id targets $target, which no proposal may change"
+    if [[ "$target" == skill:* ]]; then
+      stage_approver_skill_decision "$c" "${parents[1]}" "$id" "$prop" "$target" "$index"
+    else
+      stage_approver_diff "$c" "$id" "$prop" "$target" "$index"
+    fi
+  else
+    stage_approver_rejection "$c" "${parents[1]}" "$id" "$prop" "$index"
+  fi
+  want="$(GIT_INDEX_FILE="$index" git write-tree)"
+  got="$(git rev-parse "$c^{tree}")"
+  [ "$want" = "$got" ] || reject "approver commit ${c:0:12} changes more than the $kind of $id"
+}

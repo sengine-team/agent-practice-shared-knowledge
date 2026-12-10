@@ -52,6 +52,8 @@ creates_bare_repo_with_hooks() {
     cmp -s "$ROOT/knowledge-server/hooks/$f" "$repo/hooks/$f" &&
       [ "$(stat -c %a "$repo/hooks/$f")" = 755 ] || return 1
   done
+  cmp -s "$ROOT/knowledge-server/hooks/receive-policy.sh" "$repo/hooks/receive-policy.sh" &&
+    [ "$(stat -c %a "$repo/hooks/receive-policy.sh")" = 644 ] || return 1
   for f in fact-check.sh agent-paths.sh secret-scan.sh proposal.sh; do
     cmp -s "$ROOT/knowledge-server/lib/$f" "$repo/hooks/$f" &&
       [ "$(stat -c %a "$repo/hooks/$f")" = 644 ] || return 1
@@ -323,7 +325,7 @@ plan_roots_everything_but_the_object_store() {
   local p
   for p in "$H" "$H/.ssh" "$H/.ssh/authorized_keys" "$H/git-shell-commands" \
     "$H/git-shell-commands/knowledge-shell" "$repo/hooks" "$repo/hooks/pre-receive" \
-    "$repo/hooks/post-receive" "$repo/hooks/fact-check.sh" "$repo/hooks/agent-paths.sh" \
+    "$repo/hooks/post-receive" "$repo/hooks/receive-policy.sh" "$repo/hooks/fact-check.sh" "$repo/hooks/agent-paths.sh" \
     "$repo/hooks/secret-scan.sh" "$repo/hooks/proposal.sh" \
     "$repo/config"; do
     [ "$(plan_owner "$p")" = root:root ] || { echo "not root-owned: $p" >&2; return 1; }

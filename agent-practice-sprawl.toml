@@ -108,6 +108,13 @@ reason = "Shared record validators run on the client and at receive time."
 owns = "Validate fact and proposal content and the paths each role can write."
 
 [[module]]
+name = "knowledge-server-receive-validation"
+paths = ["knowledge-server/hooks/receive-policy.sh"]
+budget_lines = 134
+reason = "116 measured lines plus 15%, rounded up."
+owns = "Validate pushed commit identities, secrets, facts, agent paths, and approver trees."
+
+[[module]]
 name = "knowledge-server"
 paths = ["knowledge-server/**"]
 budget_lines = 276

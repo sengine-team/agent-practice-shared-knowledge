@@ -53,6 +53,7 @@ repo="$root$home/$repo_name"
 ssh_dir="$root$home/.ssh"
 mirror_dir="$root$home/mirror-key"
 hook_scripts=(pre-receive post-receive)
+hook_support=(receive-policy.sh)
 hook_libs=(fact-check.sh agent-paths.sh secret-scan.sh proposal.sh)
 
 # ownership_plan: one "OWNER:GROUP MODE PATH [-R]" line per entry, applied in order, so a later
@@ -70,7 +71,7 @@ ownership_plan() {
   for f in "${hook_scripts[@]}"; do
     printf '%s\t%s\t%s\n' root:root 0755 "$repo/hooks/$f"
   done
-  for f in "${hook_libs[@]}"; do
+  for f in "${hook_libs[@]}" "${hook_support[@]}"; do
     printf '%s\t%s\t%s\n' root:root 0644 "$repo/hooks/$f"
   done
   printf '%s\t%s\t%s\n' root:root 0644 "$repo/config"
@@ -112,6 +113,9 @@ fi
 
 for f in "${hook_scripts[@]}"; do
   install -m 755 "$here/hooks/$f" "$repo/hooks/$f"
+done
+for f in "${hook_support[@]}"; do
+  install -m 644 "$here/hooks/$f" "$repo/hooks/$f"
 done
 for f in "${hook_libs[@]}"; do
   install -m 644 "$here/lib/$f" "$repo/hooks/$f"
