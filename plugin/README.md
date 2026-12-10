@@ -32,11 +32,14 @@ provides the skill and hook. Register the MCP launcher by its destination path.
 ```sh
 codex plugin marketplace add "$markets/codex"
 codex plugin add agent-knowledge@agent-knowledge-local
+agent-ops trust-codex-hooks --plugin agent-knowledge@agent-knowledge-local
 codex mcp add knowledge -- "$markets/codex/plugins/agent-knowledge/mcp/knowledge-mcp"
 codex mcp get knowledge
 ```
 
-In a new Codex session, use `/hooks` to approve the SessionStart hook. If you move the
+Each install changes the hooks' content hash, so `agent-ops trust-codex-hooks` trusts the
+SessionStart hook again; without it, new Codex sessions stop at "Hooks need review". Run it
+after every reinstall. If a session still asks, approve the hook with `/hooks`. If you move the
 marketplace directory, update the marketplace and the MCP registration to point to
 the new paths. To remove the Codex MCP registration, run `codex mcp remove knowledge`.
 
