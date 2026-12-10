@@ -159,6 +159,27 @@ check_local_recovery() {
   check "local recovery leaves both main tips equal" test "$(git -C "$B" rev-parse HEAD)" = "$(server_main)"
 }
 
+local_only_rejection_wording() (
+  # shellcheck source=knowledge-sync/lib/sync-managed.sh
+  source "$ROOT/knowledge-sync/lib/sync-managed.sh"
+  local prefix='remote: knowledge: commit abcdef123456'
+  check "0.2.0 author rejection stays local" sync_managed_local_only_rejection \
+    "$prefix has an unauthorized author email for agent"
+  check "0.2.0 committer rejection stays local" sync_managed_local_only_rejection \
+    "$prefix has an unauthorized committer email for agent"
+  check "0.2.0 secret rejection stays local" sync_managed_local_only_rejection \
+    "$prefix: private.md looks like a private key. Remove it and push again"
+  check "0.1.4 author rejection stays local" sync_managed_local_only_rejection \
+    "$prefix has author wrong@example.test, expected sync@example.test"
+  check "0.1.4 committer rejection stays local" sync_managed_local_only_rejection \
+    "$prefix has committer wrong@example.test, expected sync@example.test"
+  check "0.1.4 secret rejection stays local" sync_managed_local_only_rejection \
+    "$prefix: private.md looks like a private key. The repo mirrors to GitHub; remove it and push again"
+  check "path rejection can use a conflict branch" not sync_managed_local_only_rejection \
+    "$prefix: agents may not make change M to agents/AGENTS.md"
+  require_no_failures
+)
+
 identity_rejection_keeps_original_locally() {
   fact 2 x >"$B/knowledge/facts/committer.md"
   GIT_COMMITTER_EMAIL=wrong@example.test commit_fixture "$B" "wrong committer"
@@ -675,6 +696,7 @@ sync_off_explains_manual_setup() {
   check "off mode explains manual setup" grep -q 'agent-knowledge setup --sync manual' "$scratch/sync.out"
 }
 
+local_only_rejection_wording
 sync_off_explains_manual_setup
 fresh
 hosted_round_trip_and_conflict

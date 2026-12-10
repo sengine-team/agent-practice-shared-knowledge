@@ -110,7 +110,9 @@ sync_managed_replay() {
 }
 
 sync_managed_local_only_rejection() {
-  grep -Eq '^remote: knowledge: commit [[:xdigit:]]{12}( has an unauthorized (author|committer) email for |: .*\. Remove it and push again)' <<<"$1"
+  grep -Eq \
+    -e '^remote: knowledge: commit [[:xdigit:]]{12} has (an unauthorized (author|committer) email for |(author|committer) .*, expected .+)' \
+    -e '^remote: knowledge: commit [[:xdigit:]]{12}: .*\. (Remove|The repo mirrors to GitHub; remove) it and push again' <<<"$1"
 }
 
 sync_managed_recover() {
