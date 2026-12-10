@@ -43,6 +43,16 @@ budget_lines = 6190
 reason = "Set by sprawl init 2026-11-27: current size plus 15%. Owner to review. Raised from 6178 on 2026-12-06 for real_command in tests/test-lib.bash, which keeps version-manager shims out of the suites."
 
 [[module]]
+name = "knowledge-mcp-protocol"
+paths = ["knowledge-mcp/knowledge_mcp/protocol.py"]
+tests = ["knowledge-mcp/tests/test_protocol.py"]
+budget_lines = 434
+reason = "377 measured lines (127 source and 250 test) plus 15%, rounded up."
+owns = "Frame newline-delimited JSON-RPC 2.0 MCP requests and responses over stdio."
+capabilities = []
+consumers = ["knowledge_mcp"]
+
+[[module]]
 name = "knowledge_mcp"
 paths = ["knowledge-mcp/knowledge_mcp/**", "knowledge-mcp/**"]
 budget_lines = 523
@@ -50,6 +60,16 @@ reason = "Set by sprawl init 2026-11-27: current size plus 15%. Owner to review.
 owns = "The MCP server that exposes the knowledge commands as tools"
 capabilities = ["subprocess"]
 consumers = []
+
+[[module]]
+name = "knowledge-semantic-http"
+paths = ["knowledge-semantic/knowledge_semantic/server.py"]
+tests = ["knowledge-semantic/tests/test_server.py"]
+budget_lines = 612
+reason = "532 measured lines (204 source and 328 test) plus 15%, rounded up."
+owns = "Serve the semantic search and health HTTP endpoints and throttle background index refreshes."
+capabilities = ["network"]
+consumers = ["knowledge_semantic"]
 
 [[module]]
 name = "knowledge_semantic"
@@ -84,6 +104,13 @@ reason = "71 measured lines plus 15%, rounded up."
 owns = "Render docs/diagrams from PlantUML and check the committed SVGs match."
 
 [[module]]
+name = "server-setup-enrollment"
+paths = ["knowledge-server/setup/enrollment.sh"]
+budget_lines = 61
+reason = "53 measured lines plus 15%, rounded up."
+owns = "Validate enrolled operator and host public keys and compile authorized_keys."
+
+[[module]]
 name = "server-setup"
 paths = ["knowledge-server/install-server.sh", "knowledge-server/setup/**", "knowledge-server/server.conf", "knowledge-server/keys/**"]
 budget_lines = 257
@@ -96,6 +123,13 @@ paths = ["knowledge-server/lib/**"]
 budget_lines = 235
 reason = "Shared record validators run on the client and at receive time."
 owns = "Validate fact and proposal content and the paths each role can write."
+
+[[module]]
+name = "knowledge-server-receive-validation"
+paths = ["knowledge-server/hooks/receive-policy.sh"]
+budget_lines = 134
+reason = "116 measured lines plus 15%, rounded up."
+owns = "Validate pushed commit identities, secrets, facts, agent paths, and approver trees."
 
 [[module]]
 name = "knowledge-server"
@@ -121,6 +155,13 @@ reason = "Bootstrap, diagnose or explicitly adopt the user's selected checkout."
 owns = "Manage checkout setup, diagnosis and adoption."
 
 [[module]]
+name = "records-retrieval"
+paths = ["knowledge-sync/lib/knowledge-remember-read.sh"]
+budget_lines = 278
+reason = "241 measured lines plus 15%, rounded up."
+owns = "Look up facts, index and query local full-text search, and fuse semantic search results."
+
+[[module]]
 name = "records"
 paths = ["knowledge-sync/bin/knowledge-remember", "knowledge-sync/lib/knowledge-remember-*.sh"]
 budget_lines = 812
@@ -140,6 +181,13 @@ paths = ["knowledge-sync/lib/alert.sh", "knowledge-sync/lib/sync-managed*.sh"]
 budget_lines = 201
 reason = "Managed transport adds role-aware recovery and operator alerts."
 owns = "Recover managed-server conflicts and alert the operator."
+
+[[module]]
+name = "knowledge-sync-checkout"
+paths = ["knowledge-sync/lib/git-checkout.sh"]
+budget_lines = 51
+reason = "44 measured lines plus 15%, rounded up."
+owns = "Identify the selected Git worktree, lock cooperating writers, and guard remote Git calls."
 
 [[module]]
 name = "knowledge-sync"

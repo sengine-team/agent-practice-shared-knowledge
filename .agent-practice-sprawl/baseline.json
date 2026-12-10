@@ -21,7 +21,38 @@
     "boundary-edges": {},
     "boundary-edges-full": {},
     "clones": {},
-    "edges": {},
+    "edges": {
+      "knowledge-mcp-protocol -> knowledge_mcp : knowledge-mcp/knowledge_mcp/tools.py": {
+        "accepted": "2026-12-10",
+        "reason": "Existing protocol.py import of TOOL_DEFINITIONS, Json, and call_tool crosses new knowledge-mcp-protocol boundary (h-20261210-1443-40d6)",
+        "value": 1
+      },
+      "knowledge-semantic-http -> knowledge_semantic : knowledge-semantic/knowledge_semantic/embedder.py": {
+        "accepted": "2026-12-10",
+        "reason": "Existing server.py type import of Embedder crosses new knowledge-semantic-http boundary (h-20261210-1443-40d6)",
+        "value": 1
+      },
+      "knowledge-semantic-http -> knowledge_semantic : knowledge-semantic/knowledge_semantic/facts.py": {
+        "accepted": "2026-12-10",
+        "reason": "Existing server.py import of PROJECT_RE crosses new knowledge-semantic-http boundary (h-20261210-1443-40d6)",
+        "value": 1
+      },
+      "knowledge-semantic-http -> knowledge_semantic : knowledge-semantic/knowledge_semantic/index.py": {
+        "accepted": "2026-12-10",
+        "reason": "Existing server.py import of Index and head_commit crosses new knowledge-semantic-http boundary (h-20261210-1443-40d6)",
+        "value": 1
+      },
+      "knowledge_mcp -> knowledge-mcp-protocol : knowledge-mcp/knowledge_mcp/protocol.py": {
+        "accepted": "2026-12-10",
+        "reason": "Existing __main__.py import of serve crosses new knowledge-mcp-protocol boundary (h-20261210-1443-40d6)",
+        "value": 1
+      },
+      "knowledge_semantic -> knowledge-semantic-http : knowledge-semantic/knowledge_semantic/server.py": {
+        "accepted": "2026-12-10",
+        "reason": "Existing cli.py import of HTTP server entry points crosses new knowledge-semantic-http boundary (h-20261210-1443-40d6)",
+        "value": 1
+      }
+    },
     "exceptions": {},
     "fork-or-upstream": {},
     "functions": {

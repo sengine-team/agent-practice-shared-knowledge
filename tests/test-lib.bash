@@ -54,6 +54,7 @@ reset_managed_fixture() {
   git -C "$server_dir" config knowledge.ownerEmail "$owner_email"
   mkdir -p "$server_dir/hooks"
   cp "$source_root/knowledge-server/hooks/pre-receive" "$server_dir/hooks/pre-receive"
+  cp "$source_root/knowledge-server/hooks/receive-policy.sh" "$server_dir/hooks/receive-policy.sh"
   cp "$source_root"/knowledge-server/lib/*.sh "$server_dir/hooks/"
   chmod +x "$server_dir/hooks/pre-receive"
   git init -q -b main "$client_dir"

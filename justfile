@@ -76,7 +76,7 @@ lint-bash:
     shellcheck -ax tests/test-knowledge-remember.bash
     shellcheck -x knowledge-server/setup/*.sh
     if command -v shfmt >/dev/null; then shfmt=(shfmt); else shfmt=(uvx --from shfmt-py shfmt); fi
-    out="$("${shfmt[@]}" -l -i 2 -ci "${new_bash[@]}" "${client_libs[@]}" tests/test-lib.bash knowledge-server/setup/*.sh)"
+    out="$("${shfmt[@]}" -l -i 2 -ci "${new_bash[@]}" "${client_libs[@]}" tests/test-lib.bash knowledge-server/setup/*.sh knowledge-server/hooks/receive-policy.sh)"
     if [ -n "$out" ]; then printf 'shfmt would reformat:\n%s\n' "$out"; exit 1; fi
 
 # Lint, type check and test knowledge-semantic
