@@ -159,6 +159,13 @@ reason = "Managed transport adds role-aware recovery and operator alerts."
 owns = "Recover managed-server conflicts and alert the operator."
 
 [[module]]
+name = "knowledge-sync-checkout"
+paths = ["knowledge-sync/lib/git-checkout.sh"]
+budget_lines = 51
+reason = "44 measured lines plus 15%, rounded up."
+owns = "Identify the selected Git worktree, lock cooperating writers, and guard remote Git calls."
+
+[[module]]
 name = "knowledge-sync"
 paths = ["knowledge-sync/**"]
 budget_lines = 240
