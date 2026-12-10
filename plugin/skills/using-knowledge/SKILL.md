@@ -85,10 +85,24 @@ Give `## Change` (a diff), `## Failure`, `## Cause`, `## Risk` and `## Case resu
 the cases in `agents/cases/` that cover it, and add a case if none does. A `skill:` target also
 needs a `## Decision` section.
 
-## Keep local memory as a pointer
+## Route project knowledge through its owning division
 
-If your own memory holds a verified fact, write the shared fact too. If it holds an owner
-preference, write a proposal too. Keep only the pointer and project-local notes in local memory.
+- **Project workers** search shared facts and check the existing project record. Send verified
+  findings and scoped owner decisions to the owning division leader, with links to the evidence
+  and any existing record. Update the canonical record yourself when assigned and authorized.
+- **Division leaders** own project knowledge for their division. Reuse the existing project or
+  division record and link durable owner decisions. Consult those links before reopening a
+  question. If a durable rule is missing or needs to change, use the proposal process above.
+  Keep one-off approvals within their original scope.
+- **General Staff** keeps cross-division decisions and links to the owning divisions' records.
+  Carry a temporary directive with its scope and expiry. Route project details to the owning
+  division and open its linked record when needed. Keep division records out of the General
+  Staff startup context.
+
+Use links in agent-local memory when a canonical record exists. Link a current shared fact when
+it already covers the finding. Use the fact workflow to record a new shared finding or refresh
+a fact you were assigned to recheck. Keep personal details in the private vault. Use the proposal
+workflow for rules and preferences.
 
 ## MCP tools
 
