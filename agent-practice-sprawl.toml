@@ -104,6 +104,13 @@ reason = "71 measured lines plus 15%, rounded up."
 owns = "Render docs/diagrams from PlantUML and check the committed SVGs match."
 
 [[module]]
+name = "server-setup-enrollment"
+paths = ["knowledge-server/setup/enrollment.sh"]
+budget_lines = 61
+reason = "53 measured lines plus 15%, rounded up."
+owns = "Validate enrolled operator and host public keys and compile authorized_keys."
+
+[[module]]
 name = "server-setup"
 paths = ["knowledge-server/install-server.sh", "knowledge-server/setup/**", "knowledge-server/server.conf", "knowledge-server/keys/**"]
 budget_lines = 257
