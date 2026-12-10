@@ -34,6 +34,8 @@ if grep -q '^Environment=KNOWLEDGE_REPO=' "$unit"; then
   echo 'optional timer overrides the user config' >&2
   exit 1
 fi
+git -C "$XDG_DATA_HOME/agent-knowledge/facts" config user.name 'Test Writer'
+git -C "$XDG_DATA_HOME/agent-knowledge/facts" config user.email author@example.invalid
 printf 'Sample guide.\n' | "$bin/knowledge-remember" fact guide --writer agent:demo
 "$bin/knowledge-remember" show guide | grep -Fxq 'Sample guide.'
 

@@ -75,7 +75,7 @@ commit_proposal() { # commit_proposal PATH MESSAGE TMPFILE [CASE...]: preserve u
       die 2 "case $case_path must have Git mode 100644"
     fi
   done
-  if ! GIT_INDEX_FILE="$index" git -c user.useConfigOnly=true commit -q -m "$msg"; then
+  if ! GIT_INDEX_FILE="$index" ak_git_configured commit -q -m "$msg"; then
     rm -f "$index" "$path"
     die 1 "git commit failed for $path; cases and staging are unchanged"
   fi

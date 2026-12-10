@@ -52,7 +52,7 @@ commit_fact() { # commit_fact PATH MESSAGE TMPFILE: move TMPFILE to PATH and com
     die 1 "$path has uncommitted changes; commit or remove them first"
   fi
   publish_write_file "$tmp" "$path"
-  if ! { git add -- "$path" && git -c user.useConfigOnly=true commit -q -m "$msg" -- "$path"; }; then
+  if ! { git add -- "$path" && ak_git_configured commit -q -m "$msg" -- "$path"; }; then
     rollback_fact "$path" "$status"
     die 1 "git commit failed for $path; the checkout is as it was"
   fi

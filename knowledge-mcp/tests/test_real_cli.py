@@ -36,6 +36,12 @@ def data_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
     monkeypatch.setenv("GIT_TERMINAL_PROMPT", "0")
     for key in (
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_AUTHOR_DATE",
+        "GIT_COMMITTER_NAME",
+        "GIT_COMMITTER_EMAIL",
+        "GIT_COMMITTER_DATE",
         "KNOWLEDGE_CONFIG",
         "KNOWLEDGE_HOSTNAME",
         "KNOWLEDGE_REPO",
@@ -52,15 +58,9 @@ def data_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (repo / "knowledge" / "facts" / "sunshine-port.md").write_text(FACT)
     (repo / "agents" / "cases" / "case-one.md").write_text("# Case one\n")
     _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.name", "Owner")
+    _git(repo, "config", "user.email", "owner@example.invalid")
     _git(repo, "add", "-A")
-    identity = {
-        "GIT_AUTHOR_NAME": "Owner",
-        "GIT_AUTHOR_EMAIL": "owner@example.invalid",
-        "GIT_COMMITTER_NAME": "Owner",
-        "GIT_COMMITTER_EMAIL": "owner@example.invalid",
-    }
-    for key, value in identity.items():
-        monkeypatch.setenv(key, value)
     _git(repo, "commit", "-q", "-m", "seed")
 
     monkeypatch.setenv("KNOWLEDGE_REMEMBER", str(REAL_CLI))

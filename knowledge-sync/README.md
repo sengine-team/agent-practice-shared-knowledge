@@ -83,7 +83,7 @@ before sync can proceed. Each network operation has a bounded timeout.
 | Code | Meaning |
 | --- | --- |
 | 0 | Sync succeeded or another sync holds the lock. |
-| 1 | Managed conflict recovery saved commits for review. Inspect the named branch. |
+| 1 | Managed conflict recovery saved commits for review. Inspect the named Git ref. |
 | 2 | Sync could not complete. Read the diagnostic and address the checkout, settings, or remote. |
 
 ## The lock
@@ -97,3 +97,7 @@ keep unrelated changes in a separate worktree.
 A plain hosted remote relies on the permissions set by its operator. The optional managed
 server checks agent, approver, and owner pushes. An operator configures the relevant identities
 and keys separately. See the [server guide](../knowledge-server/README.md).
+
+Managed sync reports server rejections. For an identity or credential rejection, inspect the
+local ref that sync prints under `refs/knowledge-sync/conflict/`. It preserves the original
+commits while sync sets aside rejected changes.

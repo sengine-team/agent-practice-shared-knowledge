@@ -5,7 +5,7 @@ sync_managed_load_policy() {
   local name candidate found
   # shellcheck source=knowledge-sync/lib/alert.sh
   . "$here/../lib/alert.sh"
-  for name in agent-paths.sh fact-check.sh; do
+  for name in agent-paths.sh fact-check.sh secret-scan.sh; do
     found=false
     for candidate in "$here/../../knowledge-server/lib/$name" "$here/../lib/$name" "$here/$name"; do
       if [[ -f $candidate ]]; then
@@ -52,18 +52,15 @@ sync_managed_failure() {
 }
 
 sync_managed_commit_allowed() {
-  local commit="$1" header status path any=false
+  local commit="$1" author="$2" committer="$3" path any=false
+  [[ "$(git log -1 --format='%ae%n%ce' "$commit")" == "$author"$'\n'"$committer" ]] || return 1
   agent_commit_violation "$commit" >/dev/null && agent_diff "$commit" >"$tmp/diff" || return 1
-  while IFS= read -r -d '' header; do
+  while IFS= read -r -d '' _; do
     any=true
-    status="${header##* }"
     IFS= read -r -d '' path || return 1
-    case "$status:$path" in
-      D*:*) ;;
-      *:knowledge/facts/*.md)
-        git show "$commit:$path" >"$tmp/fact" && fact_check "$tmp/fact" >/dev/null || return 1
-        ;;
-    esac
+    git cat-file blob "$commit:$path" >"$tmp/blob" || return 1
+    if grep -Iq . "$tmp/blob"; then secret_scan "$tmp/blob" "$path" >/dev/null || return 1; fi
+    if [[ $path == knowledge/facts/*.md ]]; then fact_check "$tmp/blob" >/dev/null || return 1; fi
   done <"$tmp/diff"
   [[ $any == true ]]
 }
@@ -95,12 +92,12 @@ sync_managed_require_safe_target() {
 }
 
 sync_managed_replay() {
-  local commits="$1" saved="$2" commit picked=0 skipped=0
+  local commits="$1" saved="$2" author="$3" committer="$4" commit picked=0 skipped=0
   while IFS= read -r commit; do
     [[ -n $commit ]] || continue
-    if ! sync_managed_commit_allowed "$commit"; then
+    if ! sync_managed_commit_allowed "$commit" "$author" "$committer"; then
       skipped=$((skipped + 1))
-    elif git cherry-pick --allow-empty "$commit" >/dev/null 2>&1; then
+    elif ak_git_configured cherry-pick --allow-empty "$commit" >/dev/null 2>&1; then
       picked=$((picked + 1))
     else
       if ak_git_operation_active; then
@@ -112,33 +109,56 @@ sync_managed_replay() {
   printf '%d %d\n' "$picked" "$skipped"
 }
 
+sync_managed_local_only_rejection() {
+  grep -Eq '^remote: knowledge: commit [[:xdigit:]]{12}( has an unauthorized (author|committer) email for |: .*\. Remove it and push again)' <<<"$1"
+}
+
 sync_managed_recover() {
-  local mode="$1" reason="$2" original="$3" upstream="$4" recovered="$5" saved ref commits stats="0 0" picked skipped
+  local mode="$1" reason="$2" original="$3" upstream="$4" recovered="$5" rejection="${6-}"
+  local saved ref commits output author committer stats="0 0" picked skipped
   sync_require_unchanged "$original"
   sync_managed_require_safe_target "$upstream"
+  if [[ $mode == hook && $recovered == 0 ]]; then
+    if ! author="$(ak_git_configured var GIT_AUTHOR_IDENT)" || ! committer="$(ak_git_configured var GIT_COMMITTER_IDENT)"; then
+      die "configure the Git author and committer before replaying local commits"
+    fi
+    author="${author#*<}" committer="${committer#*<}"
+  fi
   commits="$(git rev-list --reverse --no-merges "$upstream..$original")"
   saved="conflict/$host/$(date +%Y%m%d-%H%M%S)"
   if ((recovered)); then saved="$saved-2"; fi
   ref="refs/heads/$saved"
-  ak_git_net git -c "remote.$remote.mirror=false" push -q --no-follow-tags \
-    "--force-with-lease=$ref:" -- "$remote" "$original:$ref" >/dev/null 2>&1 ||
-    die "could not push a conflict branch; local commits kept"
+  if ! sync_managed_local_only_rejection "$rejection" &&
+    ! output="$(LC_ALL=C ak_git_net git -c "remote.$remote.mirror=false" push -q --no-follow-tags \
+      "--force-with-lease=$ref:" -- "$remote" "$original:$ref" 2>&1)"; then
+    ak_git_report_remote_output <<<"$output"
+    sync_managed_local_only_rejection "$output" || die "could not push a conflict branch; local commits kept"
+    rejection="$output"
+  fi
+  if sync_managed_local_only_rejection "$rejection"; then
+    ref="refs/knowledge-sync/conflict/$original"
+    git update-ref "$ref" "$original" || die "could not save local commits in $ref; local commits kept"
+    saved="$ref locally"
+    printf 'knowledge-sync: saved the original commits locally in %s\n' "$ref" >&2
+  else
+    saved="$saved on the server"
+  fi
   sync_require_unchanged "$original"
   sync_managed_require_safe_target "$upstream"
   git reset -q --keep "$upstream" ||
     die "local commits saved to $saved, but resetting to $remote/$branch failed; local commits kept"
   if [[ $mode == hook && $recovered == 0 ]]; then
-    stats="$(sync_managed_replay "$commits" "$saved")" || exit 2
+    stats="$(sync_managed_replay "$commits" "$saved" "${author%%>*}" "${committer%%>*}")" || exit 2
   fi
   read -r picked skipped <<<"$stats"
   knowledge_alert "knowledge-sync-conflict-$host" "Knowledge sync on $host: $reason" \
-    "Local commits were saved to $saved on the server. Kept $picked, set aside $skipped. Review the branch and merge by hand."
+    "Local commits were saved to $saved. Kept $picked, set aside $skipped. Review the saved commits by hand."
 }
 
 sync_managed_rebase() {
   local start="$1" upstream="$2" recovered="$3" output unmerged
   sync_managed_require_safe_target "$upstream"
-  if output="$(git rebase -q --no-autostash "$upstream" 2>&1)"; then return 0; fi
+  if output="$(ak_git_configured rebase -q --no-autostash "$upstream" 2>&1)"; then return 0; fi
   unmerged="$(git diff --name-only --diff-filter=U)" || die "could not inspect the failed rebase"
   if [[ -d $git_dir/rebase-merge || -d $git_dir/rebase-apply ]]; then
     git rebase --abort >/dev/null 2>&1 || die "could not abort rebase"
