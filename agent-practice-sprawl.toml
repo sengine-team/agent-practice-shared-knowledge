@@ -43,6 +43,16 @@ budget_lines = 6190
 reason = "Set by sprawl init 2026-11-27: current size plus 15%. Owner to review. Raised from 6178 on 2026-12-06 for real_command in tests/test-lib.bash, which keeps version-manager shims out of the suites."
 
 [[module]]
+name = "knowledge-mcp-protocol"
+paths = ["knowledge-mcp/knowledge_mcp/protocol.py"]
+tests = ["knowledge-mcp/tests/test_protocol.py"]
+budget_lines = 434
+reason = "377 measured lines (127 source and 250 test) plus 15%, rounded up."
+owns = "Frame newline-delimited JSON-RPC 2.0 MCP requests and responses over stdio."
+capabilities = []
+consumers = ["knowledge_mcp"]
+
+[[module]]
 name = "knowledge_mcp"
 paths = ["knowledge-mcp/knowledge_mcp/**", "knowledge-mcp/**"]
 budget_lines = 523
