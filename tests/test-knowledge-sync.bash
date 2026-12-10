@@ -49,6 +49,8 @@ fresh() {
   commit_fixture "$A" seed
   KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
   git clone -q "file://$server" "$B"
+  git -C "$B" config user.name 'Synthetic Sync'
+  git -C "$B" config user.email "$OWNER_EMAIL"
   git -C "$B" config knowledge.regenerateInstructions true
   git -C "$A" branch -q --set-upstream-to=origin/main main 2>/dev/null || true
 }
@@ -95,7 +97,7 @@ non_ff_retries_after_rebase() {
   git -C "$A" push -q origin main >/dev/null 2>&1
   fact 2 y >"$B/knowledge/facts/b.md"; commit_fixture "$B" "fact b"
   # B has not fetched: it must rebase onto A's commit and push.
-  sync "$B"
+  GIT_COMMITTER_EMAIL=wrong@example.test sync "$B"
   check "${FUNCNAME[0]} both on main" bash -c "git -C '$server' log main --format=%s | grep -qx 'fact a2' && git -C '$server' log main --format=%s | grep -qx 'fact b'"
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
 }
@@ -143,6 +145,51 @@ hook_reject_keeps_allowed_commits() {
   check "${FUNCNAME[0]} alert recorded" alerted
   check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
   check "${FUNCNAME[0]} B main equals server" test "$(git -C "$B" rev-parse HEAD)" = "$(server_main)"
+  check "${FUNCNAME[0]} reports original rejection" grep -qF 'agents may not make change M to agents/AGENTS.md' "$scratch/sync.out"
+}
+
+check_local_recovery() {
+  local original="$1" reason="$2" saved="refs/knowledge-sync/conflict/$1"
+  sync "$B"
+  check "local recovery reports $reason" grep -qF "$reason" "$scratch/sync.out"
+  check "local recovery names the saved ref" grep -qF "$saved" "$scratch/sync.out"
+  check "local recovery saves the original tip" test "$(git -C "$B" rev-parse --verify -q "$saved")" = "$original"
+  check "local recovery creates no server conflict ref" test -z "$(conflict_ref)"
+  check "local recovery exits 1" test "$code" -eq 1
+  check "local recovery leaves both main tips equal" test "$(git -C "$B" rev-parse HEAD)" = "$(server_main)"
+}
+
+identity_rejection_keeps_original_locally() {
+  fact 2 x >"$B/knowledge/facts/committer.md"
+  GIT_COMMITTER_EMAIL=wrong@example.test commit_fixture "$B" "wrong committer"
+  fact 2 x >"$B/knowledge/facts/identity.md"
+  GIT_AUTHOR_EMAIL=wrong@example.test commit_fixture "$B" "wrong author"
+  fact 2 y >"$B/knowledge/facts/good.md"
+  commit_fixture "$B" "good fact"
+  check_local_recovery "$(git -C "$B" rev-parse HEAD)" "unauthorized author email"
+  check "identity recovery keeps good fact" server_has_msg "good fact"
+  check "identity recovery skips unauthorized author" not server_has_msg "wrong author"
+  check "identity recovery skips unauthorized committer" not server_has_msg "wrong committer"
+}
+
+secret_rejection_keeps_original_locally() {
+  fact 2 '-----BEGIN PRIVATE KEY-----' >"$B/knowledge/facts/private.md"
+  commit_fixture "$B" "credential marker"
+  fact 2 x >"$B/knowledge/facts/good.md"
+  commit_fixture "$B" "good fact"
+  check_local_recovery "$(git -C "$B" rev-parse HEAD)" "looks like a private key"
+  check "secret recovery keeps good fact" server_has_msg "good fact"
+  check "secret recovery skips credential marker" not server_has_msg "credential marker"
+  check "secret recovery output omits the marker" not grep -qF -- '-----BEGIN PRIVATE KEY-----' "$scratch/sync.out"
+}
+
+rebase_conflict_reports_backup_rejection() {
+  echo A >>"$A/knowledge/inbox/i.md"
+  commit_fixture "$A" "inbox A"
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  echo B >>"$B/knowledge/inbox/i.md"
+  GIT_COMMITTER_EMAIL=wrong@example.test commit_fixture "$B" "inbox B"
+  check_local_recovery "$(git -C "$B" rev-parse HEAD)" "unauthorized committer email"
 }
 invalid_fact_does_not_block_good_fact() {
   fact 2 x >"$B/knowledge/facts/good.md"; commit_fixture "$B" "good fact"
@@ -643,7 +690,9 @@ managed_rename_says_how_to_follow() { # the selected branch is a setting, so the
   check "${FUNCNAME[0]} says how" grep -qF 'run git branch -m main master, then agent-knowledge setup --branch master' "$scratch/sync.out"; }
 for fn in managed_rename_says_how_to_follow push_local_fact pull_remote_fact non_ff_retries_after_rebase \
   rebase_conflict_moves_commits_to_conflict_branch managed_recovery_keeps_head_changed_during_backup hook_reject_keeps_allowed_commits \
-  invalid_fact_does_not_block_good_fact untracked_files_exit_2_untouched two_recoveries_two_branches \
+  identity_rejection_keeps_original_locally secret_rejection_keeps_original_locally \
+  rebase_conflict_reports_backup_rejection invalid_fact_does_not_block_good_fact \
+  untracked_files_exit_2_untouched two_recoveries_two_branches \
   long_offline_rebase offline_exit_2_nothing_lost offline_after_fetch_push_fails_exit_2 \
   dirty_tree_exit_2 runs_installer_when_rules_change no_installer_when_only_facts_change \
   no_installer_installed_is_fine alert_falls_back_to_notify_send alert_never_fails \

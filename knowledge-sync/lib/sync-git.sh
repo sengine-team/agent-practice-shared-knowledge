@@ -104,12 +104,12 @@ sync_run() {
       sync_verify_push_tip "$head"
     elif ! push_output="$(sync_push "$head" 2>&1)"; then
       if sync_retryable_push "$push_output"; then continue; fi
+      ak_git_report_remote_output <<<"$push_output"
       if [[ $transport == managed ]] && grep -q '^remote: knowledge: ' <<<"$push_output"; then
-        sync_managed_recover hook "server rejected a push" "$head" "$upstream" "$recovered"
+        sync_managed_recover hook "server rejected a push" "$head" "$upstream" "$recovered" "$push_output"
         recovered=1
         continue
       fi
-      ak_git_report_remote_output <<<"$push_output"
       die "push failed for $remote/$branch"
     fi
     sync_finish "$recovered"

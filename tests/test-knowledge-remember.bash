@@ -32,6 +32,8 @@ stamp="$(date +%Y%m%d)"
 
 fresh() {
   reset_managed_fixture "$ROOT" "$server" "$A" "$OWNER_EMAIL"
+  git -C "$A" config user.name 'Configured Writer'
+  git -C "$A" config user.email "$OWNER_EMAIL"
   mkdir -p "$A/knowledge/facts" "$A/knowledge/inbox" "$A/agents/cases"
   printf -- '---\nkind: fact\nmachine: m1\nchecked: 2026-01-01\n---\nOld fact text.\n' >"$A/knowledge/facts/old-fact.md"
   printf 'case\n' >"$A/agents/cases/a-case.md"
@@ -205,6 +207,26 @@ fact_off_main_refused() {
   run fact side-fact --no-sync <<<"x"
   check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
   check "${FUNCNAME[0]} no file" test ! -e "$A/knowledge/facts/side-fact.md"
+}
+
+writes_use_configured_git_identity() {
+  local expected="Configured Writer <$OWNER_EMAIL>"
+  run fact configured --no-sync <<<"A fact."
+  check "fact uses configured identity" test "$(git -C "$A" log -1 --format='%an <%ae>%n%cn <%ce>')" = "$expected"$'\n'"$expected"
+  run propose configured --target agents/AGENTS.md --case agents/cases/a-case.md \
+    --no-sync < <(proposal_body)
+  check "proposal uses configured identity" test "$(git -C "$A" log -1 --format='%an <%ae>%n%cn <%ce>')" = "$expected"$'\n'"$expected"
+}
+
+writes_require_configured_git_identity() {
+  git -C "$A" config --unset user.email
+  run fact missing-identity --no-sync <<<"A fact."
+  check "fact refuses environment-only identity" test "$code" -eq 1
+  run propose missing-identity --target agents/AGENTS.md --case agents/cases/a-case.md \
+    --no-sync < <(proposal_body)
+  check "proposal refuses environment-only identity" test "$code" -eq 1
+  check "missing identity leaves no commits" test "$(commits)" -eq 1
+  check "missing identity leaves clean checkout" clean
 }
 
 writes_respect_sync_lock() {
@@ -1047,7 +1069,8 @@ for test_fn in \
   fact_update_preserves_ignored_draft fact_update_preserves_tracked_edits \
   fact_too_long_leaves_checkout_clean fact_leading_blank_lines_trimmed fact_empty_body_refused \
   fact_needs_writer fact_bad_slug_refused fact_commits_only_its_file fact_failed_commit_restores_checkout \
-  fact_off_main_refused writes_respect_sync_lock writes_preserve_active_merge \
+  fact_off_main_refused writes_use_configured_git_identity writes_require_configured_git_identity \
+  writes_respect_sync_lock writes_preserve_active_merge \
   propose_writes_inbox_and_is_accepted propose_needs_sections_and_cases \
   propose_commits_new_cases_only propose_refuses_bad_case_paths propose_refuses_modified_case \
   propose_accepts_private_case_permissions propose_refuses_executable_case \
