@@ -148,6 +148,13 @@ reason = "Bootstrap, diagnose or explicitly adopt the user's selected checkout."
 owns = "Manage checkout setup, diagnosis and adoption."
 
 [[module]]
+name = "records-retrieval"
+paths = ["knowledge-sync/lib/knowledge-remember-read.sh"]
+budget_lines = 278
+reason = "241 measured lines plus 15%, rounded up."
+owns = "Look up facts, index and query local full-text search, and fuse semantic search results."
+
+[[module]]
 name = "records"
 paths = ["knowledge-sync/bin/knowledge-remember", "knowledge-sync/lib/knowledge-remember-*.sh"]
 budget_lines = 812
