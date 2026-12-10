@@ -52,6 +52,16 @@ capabilities = ["subprocess"]
 consumers = []
 
 [[module]]
+name = "knowledge-semantic-http"
+paths = ["knowledge-semantic/knowledge_semantic/server.py"]
+tests = ["knowledge-semantic/tests/test_server.py"]
+budget_lines = 612
+reason = "532 measured lines (204 source and 328 test) plus 15%, rounded up."
+owns = "Serve the semantic search and health HTTP endpoints and throttle background index refreshes."
+capabilities = ["network"]
+consumers = ["knowledge_semantic"]
+
+[[module]]
 name = "knowledge_semantic"
 paths = ["knowledge-semantic/knowledge_semantic/**", "knowledge-semantic/**"]
 budget_lines = 934
