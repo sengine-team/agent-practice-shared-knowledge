@@ -29,6 +29,14 @@ pytest_timeout = false
 max_unpushed_commits = 30
 
 [[module]]
+name = "tests-records"
+paths = []
+tests = ["tests/test-knowledge-remember.bash", "tests/test-knowledge-review.bash"]
+budget_lines = 1712
+reason = "1488 measured test lines plus 15%, rounded up."
+owns = "Test fact and proposal recording, local search, and proposal review."
+
+[[module]]
 name = "tests"
 paths = ["tests/**", "**/tests/**", "**/test_*.py", "**/*_test.py", "**/*.test.*", "**/*.spec.*"]
 budget_lines = 6190
