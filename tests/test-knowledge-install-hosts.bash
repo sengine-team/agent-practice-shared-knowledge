@@ -79,7 +79,9 @@ for _ in first second; do
 done
 for h in claude codex; do [[ $(<"$STATE/$h-market") == "$markets/$h" && -f $STATE/$h-plugin ]]; done
 jq -e 'map(.repo_key)|sort==["new","other"]' "$STATE/grok-plugin" >/dev/null
-for h in codex grok; do [[ $(<"$STATE/$h-server") == "$markets/"*"/mcp/knowledge-mcp" ]]; done
+[[ $(<"$STATE/codex-server") == "$markets/codex/plugins/$name/mcp/knowledge-mcp" ]]
+[[ $(<"$STATE/grok-server") == "$markets/claude/plugins/$name/mcp/knowledge-mcp" ]]
+jq -e --arg p "$markets/agy/plugins/$name" 'any(.[]; .path == $p)' "$STATE/agy-plugin" >/dev/null
 [[ $(grep -c 'mcp add' "$STATE/log") == 2 ]]
 
 touch "$STATE/fail-trust"

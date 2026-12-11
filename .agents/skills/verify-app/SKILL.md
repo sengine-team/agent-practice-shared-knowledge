@@ -7,14 +7,14 @@ description: Verify fact recording, CLI and MCP retrieval, proposal review, Git 
 
 ## Doctor
 
-Check the tools and the documentation scaffolder from the repository root.
+Check the tools on the PATH the disposable fixture uses.
 
 ```bash
-for tool in bash git jq python3 agent-practice-docs; do command -v "$tool" || exit 1; done
-agent-practice-docs new feature doctor-probe --status draft --dry-run
+(export PATH=/usr/bin:/bin
+ for tool in bash git jq python3; do command -v "$tool" || exit 1; done
+ python3 -c 'import sys; sys.exit(sys.version_info < (3, 13))') || exit 1
 ```
 
-Use a feature-aware Agent Practice Docs executable if the probe reports an unknown kind.
 The runtime checks use local files and stdio. They require no running server.
 
 ## Launch
@@ -53,14 +53,14 @@ fixture knowledge-remember search --scope team:example --keyword guide | tee "$e
 fixture knowledge-remember show guide-location | tee "$evidence/show.log"
 grep -Fx 'guide-location [team:example]: The guide is in docs.' "$evidence/search.log"
 grep -Fx 'The guide is in docs.' "$evidence/show.log"
-if fixture knowledge-remember fact bad-scope --scope Team:ops <<< 'no' >"$evidence/bad-scope.log" 2>&1; then
-  printf 'Team:ops was accepted\n' >&2
-  exit 1
-fi
+status=0
+fixture knowledge-remember fact bad-scope --scope Team:ops <<< 'no' >"$evidence/bad-scope.log" 2>&1 || status=$?
+test "$status" -eq 2
 grep -Fx 'knowledge-remember: bad scope: Team:ops (expected KIND:NAME)' "$evidence/bad-scope.log"
 fixture knowledge-remember fact tower-guide --scope host:tower <<< 'The guide is on the tower.'
 fixture knowledge-remember search --scope host:tower --keyword guide | tee "$evidence/tower.log"
-grep -Fx 'tower-guide [host:tower]: The guide is on the tower.' "$evidence/tower.log"
+printf '%s\n' 'tower-guide [host:tower]: The guide is on the tower.' \
+  'guide-location [team:example]: The guide is in docs.' | diff - "$evidence/tower.log"
 ```
 
 For `feat.tool-search` and `feat.tool-read`, send one JSON-RPC message per line.
@@ -82,8 +82,7 @@ jq -se 'map(.id) == [1,2,3,4] and .[0].result.serverInfo.name == "agent-knowledg
   and (.[2].result.content[0].text | contains("writer:"))' "$evidence/mcp.jsonl"
 ```
 
-For `feat.audit`, `feat.decide`, `feat.exchange` and `feat.roles`, use the
-managed fixtures. Each suite creates fresh local Git remotes and checks both
+For proposal review, sync, role checks and all three host installation features, run the fixture suites. Each suite creates fresh local Git remotes and checks both
 the command result and the resulting records or refs.
 
 ```bash

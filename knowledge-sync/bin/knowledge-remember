@@ -71,7 +71,10 @@ caller_dir="$PWD"
 # The selected checkout owns its index and Git directory, including when called from a Git hook.
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 
-valid_project() { [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$ ]]; }
+valid_project() {
+  local LC_ALL=C
+  [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$ ]]
+}
 
 project_of() { # project_of DIR -> the main checkout's directory name; nothing outside a work tree
   local common gitdir top
@@ -126,7 +129,10 @@ fact_scope() {
        END { if (count > 1 || (count && (!closed || scope == ""))) exit 1; if (count) print scope }' "$1"
 }
 
-valid_scope() { [[ "$1" =~ ^[a-z]+:[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$ ]]; }
+valid_scope() {
+  local LC_ALL=C
+  [[ "$1" =~ ^[a-z]+:[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$ ]]
+}
 
 selected_scope() {
   if [[ $1 == --project ]]; then

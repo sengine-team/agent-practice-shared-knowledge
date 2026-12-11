@@ -13,7 +13,7 @@ Use the [verification skill](../../.agents/skills/verify-app/SKILL.md) to exerci
 | [MCP retrieval](mcp-retrieval.md) | Search, list and open facts through a stdio connection. | llm | mcp |
 | [Proposal review](proposal-review.md) | Audit recent facts and approve or reject a proposal. | human, llm | cli |
 | [Sync and roles](sync-and-roles.md) | Exchange commits and check which pushes each role accepts. | human, llm | cli, hook |
-| [Host install](host-install.md) | Preview, install, and remove the four-host installer without deleting facts. | human | cli |
+| [Host install](host-install.md) | Preview installation, register host plugins and remove them while preserving facts. | human | cli |
 
 ## Coverage
 

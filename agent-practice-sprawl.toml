@@ -17,6 +17,9 @@ tests = ["tests/**", "**/tests/**", "**/test_*.py", "**/*_test.py", "**/*.test.*
 generated = []
 vendor = []
 
+[sections.boundary]
+severity = "fail"
+
 [graph]
 # The launcher that puts knowledge_mcp on sys.path; it stays outside the package.
 loose = ["knowledge-mcp/run.py"]
@@ -57,7 +60,7 @@ name = "tests-semantic-index"
 paths = []
 tests = ["knowledge-semantic/tests/test_index.py"]
 budget_lines = 598
-reason = "520 measured test lines plus 15%, rounded up."
+reason = "524 measured lines. Retain the existing 598-line cap."
 owns = "Test index refresh and scoped semantic ranking."
 
 [[module]]
@@ -65,7 +68,7 @@ name = "tests-mcp-tools"
 paths = []
 tests = ["knowledge-mcp/tests/test_tools.py"]
 budget_lines = 506
-reason = "440 measured test lines plus 15%, rounded up."
+reason = "441 measured lines. Retain the existing 506-line cap."
 owns = "Test the MCP tool arguments and CLI calls."
 
 [[module]]
@@ -97,7 +100,7 @@ name = "tests-semantic-http"
 paths = []
 tests = ["knowledge-semantic/tests/test_server.py"]
 budget_lines = 411
-reason = "357 measured test lines plus 15%, rounded up."
+reason = "380 measured lines. Retain the existing 411-line cap."
 owns = "Test the semantic HTTP search and health routes."
 
 [[module]]
@@ -119,14 +122,14 @@ owns = "Test JSON-RPC framing and scope-selector errors."
 [[module]]
 name = "tests"
 paths = ["tests/**", "**/tests/**", "**/test_*.py", "**/*_test.py", "**/*.test.*", "**/*.spec.*"]
-budget_lines = 6190
-reason = "Set by sprawl init 2026-11-27: current size plus 15%. Owner to review. Raised from 6178 on 2026-12-06 for real_command in tests/test-lib.bash, which keeps version-manager shims out of the suites."
+budget_lines = 1748
+reason = "1520 measured lines plus 15%, rounded up."
 
 [[module]]
 name = "knowledge-mcp-protocol"
 paths = ["knowledge-mcp/knowledge_mcp/protocol.py"]
-budget_lines = 434
-reason = "377 measured lines (127 source and 250 test) plus 15%, rounded up."
+budget_lines = 197
+reason = "171 measured lines plus 15%, rounded up."
 owns = "Frame newline-delimited JSON-RPC 2.0 MCP requests and responses over stdio."
 capabilities = []
 consumers = ["knowledge_mcp"]
@@ -134,8 +137,8 @@ consumers = ["knowledge_mcp"]
 [[module]]
 name = "knowledge_mcp"
 paths = ["knowledge-mcp/knowledge_mcp/**", "knowledge-mcp/**"]
-budget_lines = 523
-reason = "Set by sprawl init 2026-11-27: current size plus 15%. Owner to review."
+budget_lines = 465
+reason = "404 measured lines plus 15%, rounded up."
 owns = "The MCP server that exposes the knowledge commands as tools"
 capabilities = ["subprocess"]
 consumers = []
@@ -150,28 +153,32 @@ consumers = ["knowledge_semantic"]
 
 [[module]]
 name = "semantic-contracts"
-paths = ["knowledge-semantic/knowledge_semantic/contracts.py"]
+# Keep the package marker with its public contracts so generated Python rules
+# can forbid the individual implementation modules without forbidding contracts.
+paths = ["knowledge-semantic/knowledge_semantic/contracts.py", "knowledge-semantic/knowledge_semantic/__init__.py"]
 budget_lines = 22
-reason = "19 measured lines plus 15%, rounded up."
+reason = "21 measured lines. Retain the existing 22-line cap."
 owns = "The shared KIND:NAME grammar and the focus a ranked search applies."
 consumers = ["knowledge_semantic", "knowledge-semantic-http"]
 
 [[module]]
 name = "knowledge-semantic-http"
 paths = ["knowledge-semantic/knowledge_semantic/server.py"]
-budget_lines = 612
-reason = "532 measured lines (204 source and 328 test) plus 15%, rounded up."
-owns = "Serve the semantic search and health HTTP endpoints and throttle background index refreshes."
+budget_lines = 228
+reason = "198 measured lines plus 15%, rounded up."
+owns = "Serve the semantic search and health HTTP endpoints."
 capabilities = ["network"]
+may_import = ["semantic-contracts"]
 consumers = ["knowledge_semantic"]
 
 [[module]]
 name = "knowledge_semantic"
 paths = ["knowledge-semantic/knowledge_semantic/**", "knowledge-semantic/**"]
-budget_lines = 934
-reason = "Set by sprawl init 2026-11-27: current size plus 15%. Owner to review."
+budget_lines = 932
+reason = "810 measured lines plus 15%, rounded up."
 owns = "The meaning-based search service over the facts"
 capabilities = ["database", "network", "subprocess"]
+may_import = ["knowledge-semantic-http", "semantic-contracts", "semantic-embedder", "settings"]
 consumers = []
 
 # Count specific owners before the parent path. New budgets use measured nonblank
@@ -179,8 +186,8 @@ consumers = []
 [[module]]
 name = "install-runtime"
 paths = ["scripts/install-runtime.sh"]
-budget_lines = 135
-reason = "Initial budget for publishing builds, migrating launchers, and recording install ownership."
+budget_lines = 124
+reason = "107 measured lines plus 15%, rounded up."
 owns = "Publish and remove the staged runtime and its CLI links."
 
 [[module]]
@@ -194,8 +201,8 @@ consumers = ["host-registration"]
 [[module]]
 name = "host-registration"
 paths = ["scripts/install-hosts.sh"]
-budget_lines = 215
-reason = "Initial budget for the four host protocols and registration ownership checks."
+budget_lines = 198
+reason = "172 measured lines plus 15%, rounded up."
 owns = "Register and remove host plugins, MCP servers, and hook trust."
 
 [[module]]
@@ -208,8 +215,8 @@ owns = "Build the portable source archive from the current commit."
 [[module]]
 name = "release"
 paths = ["install.sh"]
-budget_lines = 130
-reason = "Package and install the CLI archive, including its user receipt."
+budget_lines = 97
+reason = "84 measured lines plus 15%, rounded up."
 owns = "Build the portable archive and install its local commands."
 
 [[module]]
@@ -236,8 +243,8 @@ owns = "Validate enrolled operator and host public keys and compile authorized_k
 [[module]]
 name = "server-setup"
 paths = ["knowledge-server/install-server.sh", "knowledge-server/setup/**", "knowledge-server/server.conf", "knowledge-server/keys/**"]
-budget_lines = 257
-reason = "Operator provisioning and enrollment run only during server installation."
+budget_lines = 214
+reason = "186 measured lines plus 15%, rounded up."
 owns = "Provision the Git service and enrolled SSH roles."
 
 [[module]]
@@ -257,8 +264,8 @@ owns = "Validate pushed commit identities, secrets, facts, agent paths, and appr
 [[module]]
 name = "knowledge-server"
 paths = ["knowledge-server/**"]
-budget_lines = 276
-reason = "240 lines plus 15% after extracting setup and shared validators."
+budget_lines = 174
+reason = "151 measured lines plus 15%, rounded up."
 owns = "Authorize SSH Git sessions and check incoming pushes."
 capabilities = []
 consumers = []
@@ -280,15 +287,15 @@ owns = "Manage checkout setup, diagnosis and adoption."
 [[module]]
 name = "records-retrieval"
 paths = ["knowledge-sync/lib/knowledge-remember-read.sh"]
-budget_lines = 278
-reason = "241 measured lines plus 15%, rounded up."
+budget_lines = 274
+reason = "238 measured lines plus 15%, rounded up."
 owns = "Look up facts, index and query local full-text search, and fuse semantic search results."
 
 [[module]]
 name = "records"
 paths = ["knowledge-sync/bin/knowledge-remember", "knowledge-sync/lib/knowledge-remember-*.sh"]
-budget_lines = 812
-reason = "Group the established read and write commands with their transaction and index code."
+budget_lines = 600
+reason = "521 measured lines plus 15%, rounded up."
 owns = "Record facts and proposals and read and rank the local facts."
 
 [[module]]
@@ -324,15 +331,15 @@ consumers = ["knowledge-sync-checkout"]
 [[module]]
 name = "knowledge-sync-checkout"
 paths = ["knowledge-sync/lib/git-checkout.sh"]
-budget_lines = 51
-reason = "44 measured lines plus 15%, rounded up."
+budget_lines = 49
+reason = "42 measured lines plus 15%, rounded up."
 owns = "Identify the selected Git worktree, lock cooperating writers, and guard remote Git calls."
 
 [[module]]
 name = "knowledge-sync"
 paths = ["knowledge-sync/**"]
-budget_lines = 240
-reason = "Existing client budget retained for Git transport and its timer."
+budget_lines = 207
+reason = "180 measured lines plus 15%, rounded up."
 owns = "Coordinate checkout locks and synchronize the selected Git branch through its remote."
 capabilities = []
 consumers = []
@@ -340,8 +347,8 @@ consumers = []
 [[module]]
 name = "plugin"
 paths = ["plugin/**", "scripts/build-plugin"]
-budget_lines = 302
-reason = "262 measured lines plus 15% for packaging and plugin entry points."
+budget_lines = 290
+reason = "252 measured lines plus 15%, rounded up."
 owns = "Package and launch the agent integrations and their session hooks."
 
 [[module]]

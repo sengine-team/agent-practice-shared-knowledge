@@ -28,7 +28,7 @@ unset KNOWLEDGE_CONFIG KNOWLEDGE_REPO KNOWLEDGE_REMEMBER
 name100="$(printf 'a%.0s' {1..100})"
 name101="$(printf 'a%.0s' {1..101})"
 VALID=(a se-llm _dc-x a.b Proj_9 9lives a- "$name100")
-INVALID=(-x 'a b' ../x '' "$name101" .hidden a/b 'a:b' 'tab	x')
+INVALID=('café' -x 'a b' ../x '' "$name101" .hidden a/b 'a:b' 'tab	x')
 
 # label NAME -> a short printable label for test output
 label() {
@@ -45,7 +45,7 @@ label() {
 # verdict_fact_check NAME -> valid or invalid, from fact_check on a fact with that project line
 verdict_fact_check() {
   local f="$scratch/fact.md"
-  printf -- '---\nkind: fact\nmachine: m1\nchecked: 2026-01-01\nproject: %s\n---\nBody.\n' "$1" >"$f"
+  printf -- '---\nkind: fact\nmachine: m1\nchecked: 2026-01-01\n%s: %s\n---\nBody.\n' "${2:-project}" "$1" >"$f"
   if fact_check "$f" >/dev/null; then echo valid; else echo invalid; fi
 }
 
@@ -101,6 +101,17 @@ for name in sys.argv[2:]:
     print("valid" if PROJECT_RE.fullmatch(name) else "invalid")
 ' "$ROOT/knowledge-semantic" "$@"
 }
+
+# Exercise libc collation ranges when a locale with dictionary ordering exists.
+if locale -a | grep -ixE 'en_US\.utf-?8' >"$scratch/locale"; then
+  LC_ALL=$(head -n1 "$scratch/locale")
+  export LC_ALL
+fi
+
+for scope in 'téam:ops' 'Team:ops' 'team:café'; do
+  check "fact_check rejects $scope" test "$(verdict_fact_check "$scope" scope)" = invalid
+  check "index rejects $scope" test "$(verdict_index "$scope" --scope)" = invalid
+done
 
 names=("${VALID[@]}" "${INVALID[@]}")
 expected=()

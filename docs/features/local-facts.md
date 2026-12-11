@@ -31,13 +31,13 @@ to check the checkout and Git identity. Use `knowledge-remember` for reads and w
 
 ## Name a scope
 
-A scope is `KIND:NAME`. KIND is one or more lowercase letters. NAME starts with a letter, digit, or underscore, then up to 99 more of those characters, plus dots and hyphens.
+A scope is `KIND:NAME`. KIND is one or more lowercase ASCII letters. NAME starts with an ASCII letter, digit, or underscore, then up to 99 more of those characters, plus dots and hyphens.
 
 The usual kinds are host, division, team, project, domain, and topic. Any other lowercase kind is accepted. `Team:ops` and `host:../x` are rejected.
 
-The command exits 2 and prints `knowledge-remember: bad scope: Team:ops (expected KIND:NAME)`. A receive hook that stores a bad scope prints `fact scope must be KIND:NAME`.
+The command exits 2 and prints `knowledge-remember: bad scope: Team:ops (expected KIND:NAME)`. The receive hook rejects a fact with an invalid scope and reports `fact scope must be KIND:NAME`.
 
-`--project NAME` is the older spelling of `project:NAME`. Pass at most one of `--scope`, `--project`, and `--all`.
+`--project NAME` is the older spelling of `project:NAME`. Search accepts one of `--scope`, `--project`, or `--all`. A scoped search ranks matching facts first and keeps other matches. A scoped index lists only facts in that scope.
 
 ## Gotchas
 

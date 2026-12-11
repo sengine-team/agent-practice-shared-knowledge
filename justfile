@@ -76,7 +76,7 @@ lint-bash:
     done
     shellcheck -x "${moved_bash[@]}" "${new_bash[@]}"
     # Source the libraries through the entry points that supply their variables.
-    shellcheck -ax knowledge-sync/bin/{knowledge-remember,agent-knowledge,knowledge-sync,knowledge-review}
+    shellcheck -ax scripts/install-hosts.sh knowledge-sync/bin/{knowledge-remember,agent-knowledge,knowledge-sync,knowledge-review}
     # Check the shared test helpers with a caller that consumes their outputs.
     shellcheck -ax tests/test-knowledge-remember.bash
     shellcheck -x knowledge-server/setup/*.sh
@@ -143,7 +143,7 @@ agent-practice-docs:
 agent-practice-docs-reindex:
     agent-practice-docs reindex
 
-# Report growth findings in observe mode. Pass --full to include slower checks.
+# Check the enforced growth limits. Pass --full to include slower checks.
 [positional-arguments]
 agent-practice-sprawl *ARGS:
     {{ SPRAWL }} check --no-update "$@"

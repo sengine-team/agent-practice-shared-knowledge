@@ -7,7 +7,7 @@ surfaces: [cli]
 ---
 # Install commands for four hosts
 
-`./install.sh` installs the shared commands and can register the host commands `claude`, `codex`, `grok`, and `agy` from one release checkout.
+`./install.sh` installs the shared commands and can register plugins for the hosts `claude`, `codex`, `grok`, and `agy` from one release checkout.
 
 ## Sub-features
 
@@ -23,7 +23,7 @@ Run `./install.sh` from a release checkout. The flag list and the migration note
 
 1. With `codex` and `agy` on `PATH`, run `./install.sh --host codex,agy --dry-run`. The plan prints `install-hosts.sh install codex (plugin and MCP registration)` and the same line for `agy`, and it writes no files. A missing host command exits 1.
 2. In a disposable home, run `./install.sh --host none --setup`. The commands are installed, no host is registered, and setup creates the facts checkout and the settings file. `--cli-only` and `--user` install the commands without setup or host registration.
-3. In that same home, run `./install.sh --uninstall`. Command links and host registrations are removed. The facts checkout and the settings file remain.
+3. In that same home, run `./install.sh --uninstall`. This removes the installed command links. The default uninstall also removes owned registrations for detected hosts. The facts checkout and the settings file remain.
 
 ## Gotchas
 

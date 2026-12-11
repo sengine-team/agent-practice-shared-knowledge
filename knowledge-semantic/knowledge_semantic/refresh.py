@@ -52,7 +52,7 @@ class Service:
         self._clock: Callable[[], float] = settings.clock
         self._last_check: float | None = None
         self._refresh_lock: threading.Lock = threading.Lock()
-        self._worker_lock: threading.Lock = threading.Lock()
+        self._refresh_state_lock: threading.Lock = threading.Lock()
         self._worker: threading.Thread | None = None
 
     def _refresh_locked(self) -> None:
@@ -65,7 +65,8 @@ class Service:
         except Exception:
             log.exception("refresh failed; serving the current index")
         finally:
-            self._last_check = self._clock()
+            with self._refresh_state_lock:
+                self._last_check = self._clock()
 
     def refresh_now(self) -> None:
         """Check HEAD and model, refresh if either moved; waits for any refresh in progress."""
@@ -77,14 +78,14 @@ class Service:
 
         The caller keeps serving the current snapshot while the check or refresh runs.
         """
-        now = self._clock()
-        last = self._last_check
-        if last is not None and now - last <= self._check_interval:
-            return
-        with self._worker_lock:
-            self._last_check = now
+        with self._refresh_state_lock:
+            now = self._clock()
+            last = self._last_check
+            if last is not None and now - last <= self._check_interval:
+                return
             if self._worker is not None and self._worker.is_alive():
                 return
+            self._last_check = now
             self._worker = threading.Thread(
                 target=self.refresh_now, name="refresh-on-demand", daemon=True
             )

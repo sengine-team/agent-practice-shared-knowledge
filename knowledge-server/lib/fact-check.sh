@@ -6,7 +6,7 @@
 # Fails closed: if awk itself fails (unreadable or missing file), the fact is invalid.
 fact_check() {
   local file="${1:?file}" reason rc=0
-  reason="$(awk '
+  reason="$(LC_ALL=C awk '
     function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
     NR == 1 { if ($0 != "---") { print "fact has no frontmatter"; bad = 1; exit } ; state = 1; next }
     state == 1 {

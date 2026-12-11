@@ -7,8 +7,10 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, final
+from unittest.mock import Mock
 
 import pytest
 
@@ -26,7 +28,7 @@ from tests.fakes import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator, Iterator
 
 
 def test_service_requires_an_explicit_model(
@@ -280,6 +282,31 @@ def test_first_build_runs_in_background(
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def test_refresh_throttle_is_rechecked_under_the_state_lock(
+    repo: Path, tmp_path: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = Service(
+        repo,
+        Index(tmp_path / "race.sqlite"),
+        FakeEmbedder(),
+        RefreshPolicy(check_interval=10.0, clock=clock),
+    )
+    clock.now = 20.0
+    monkeypatch.setattr(service, "_last_check", 0.0)
+    worker_factory = Mock()
+
+    @contextmanager
+    def completed_competing_refresh() -> Generator[None]:
+        monkeypatch.setattr(service, "_last_check", clock.now)
+        yield
+
+    monkeypatch.setattr("knowledge_semantic.refresh.threading.Thread", worker_factory)
+    monkeypatch.setattr(service, "_refresh_state_lock", completed_competing_refresh())
+    service.ensure_fresh()
+
+    worker_factory.assert_not_called()
 
 
 def test_restart_with_new_model_and_same_head_reembeds(
