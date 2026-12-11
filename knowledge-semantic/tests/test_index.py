@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 import subprocess
 import sys
@@ -319,6 +320,27 @@ def test_search_result_has_project(repo: Path, tmp_path: Path) -> None:
     assert by_slug["gpu-vram"] is None
 
 
+def test_search_scope_is_exact_and_preserves_project_alias(
+    repo: Path, tmp_path: Path
+) -> None:
+    write_fact(repo, "host-tagged", "The GPU host fact.", scope="host:omarchy-main")
+    write_fact(repo, "project-tagged", "The GPU project fact.", project="omarchy-main")
+    commit_all(repo)
+    index = Index(tmp_path / "i.sqlite")
+    embedder = FakeEmbedder()
+    index.refresh(repo, embedder)
+
+    results = index.search("gpu", 10, embedder, scope="host:omarchy-main").results
+    by_slug = {result.slug: result for result in results}
+    assert by_slug["host-tagged"].scope == "host:omarchy-main"
+    assert by_slug["host-tagged"].project is None
+    assert by_slug["project-tagged"].scope == "project:omarchy-main"
+    assert by_slug["project-tagged"].project == "omarchy-main"
+
+    boosted = index.search("gpu", 1, embedder, scope="host:omarchy-main").results
+    assert boosted[0].slug == "host-tagged"
+
+
 def _slugs(
     index: Index, embedder: FakeEmbedder, k: int, project: str | None
 ) -> list[str]:
@@ -409,6 +431,80 @@ def test_unchanged_sha_with_wrong_project_is_retagged_without_embedding(
     assert by_slug["gpu-vram"] is None
 
 
+def test_unchanged_sha_with_wrong_scope_is_retagged_without_embedding(
+    repo: Path, tmp_path: Path
+) -> None:
+    write_fact(repo, "tagged", "Tagged fact.", scope="host:omarchy-main")
+    commit_all(repo)
+    path = tmp_path / "i.sqlite"
+    index = Index(path)
+    embedder = FakeEmbedder()
+    index.refresh(repo, embedder)
+    with closing(sqlite3.connect(path, isolation_level=None)) as conn:
+        conn.execute("UPDATE facts SET scope = 'host:wrong' WHERE slug = 'tagged'")
+    embedder.texts_embedded.clear()
+    write_fact(repo, "extra", "A new fact so the commit moves.")
+    commit_all(repo)
+
+    counts = index.refresh(repo, embedder)
+
+    assert counts == RefreshCounts(added=1, updated=0, removed=0, unchanged=4)
+    assert len(embedder.texts_embedded) == 1
+    results = index.search("tagged", 10, embedder).results
+    assert (
+        next(result for result in results if result.slug == "tagged").scope
+        == "host:omarchy-main"
+    )
+
+
+def test_scope_only_change_reuses_existing_vector(repo: Path, tmp_path: Path) -> None:
+    write_fact(repo, "tagged", "Tagged fact.", scope="host:omarchy-main")
+    commit_all(repo)
+    index = Index(tmp_path / "i.sqlite")
+    embedder = FakeEmbedder()
+    index.refresh(repo, embedder)
+    embedder.texts_embedded.clear()
+    write_fact(repo, "tagged", "Tagged fact.", scope="host:omarchy-basement")
+    commit_all(repo)
+
+    counts = index.refresh(repo, embedder)
+
+    assert counts == RefreshCounts(added=0, updated=0, removed=0, unchanged=4)
+    assert embedder.texts_embedded == []
+    result = next(
+        result
+        for result in index.search("tagged", 10, embedder).results
+        if result.slug == "tagged"
+    )
+    assert result.scope == "host:omarchy-basement"
+
+
+def test_first_line_only_change_reuses_existing_vector(
+    repo: Path, tmp_path: Path
+) -> None:
+    facts = repo / "knowledge" / "facts"
+    path = facts / "tagged.md"
+    path.write_bytes(b"---\nkind: fact\n---\n\r\nTagged fact.\n")
+    commit_all(repo)
+    index = Index(tmp_path / "i.sqlite")
+    embedder = FakeEmbedder()
+    index.refresh(repo, embedder)
+    embedder.texts_embedded.clear()
+    path.write_bytes(b"---\nkind: fact\n---\nTagged fact.\n")
+    commit_all(repo)
+
+    counts = index.refresh(repo, embedder)
+
+    assert counts == RefreshCounts(added=0, updated=0, removed=0, unchanged=4)
+    assert embedder.texts_embedded == []
+    result = next(
+        result
+        for result in index.search("tagged", 10, embedder).results
+        if result.slug == "tagged"
+    )
+    assert result.first == "Tagged fact."
+
+
 def test_old_db_gets_project_column(repo: Path, tmp_path: Path) -> None:
     write_fact(repo, "tagged", "Tagged fact.", project="proj-a")
     commit_all(repo)
@@ -433,6 +529,36 @@ def test_old_db_gets_project_column(repo: Path, tmp_path: Path) -> None:
     }
     assert by_slug["tagged"] == "proj-a"
     assert by_slug["gpu-vram"] is None
+
+
+def test_old_raw_sha_and_missing_scope_reuses_vectors(
+    repo: Path, tmp_path: Path
+) -> None:
+    write_fact(repo, "tagged", "Tagged fact.", project="proj-a")
+    commit_all(repo)
+    path = tmp_path / "i.sqlite"
+    index = Index(path)
+    embedder = FakeEmbedder()
+    index.refresh(repo, embedder)
+    facts_dir = repo / "knowledge" / "facts"
+    with closing(sqlite3.connect(path, isolation_level=None)) as conn:
+        for fact_path in facts_dir.glob("*.md"):
+            conn.execute(
+                "UPDATE facts SET sha = ? WHERE slug = ?",
+                (hashlib.sha256(fact_path.read_bytes()).hexdigest(), fact_path.stem),
+            )
+        conn.execute("ALTER TABLE facts DROP COLUMN scope")
+    embedder.texts_embedded.clear()
+
+    reopened = Index(path)
+    counts = reopened.refresh(repo, embedder)
+
+    assert counts == RefreshCounts(added=0, updated=0, removed=0, unchanged=4)
+    assert embedder.texts_embedded == []
+    assert reopened.search("tagged", 10, embedder).results[0].scope in {
+        None,
+        "project:proj-a",
+    }
 
 
 def _make_old_db(repo: Path, path: Path) -> None:

@@ -37,7 +37,7 @@ sync_readme_names_this_repo() {
   check "${FUNCNAME[0]} no longer calls itself the repo that holds the facts" \
     lacks 'checkout of this repo|Change this repo' "$README"
   local want
-  for want in --project --no-project --all 'show SLUG'; do
+  for want in --scope --no-scope --project --no-project --all 'show SLUG'; do
     check "${FUNCNAME[0]} documents $want" grep -qF -- "$want" "$README"
   done
 }
@@ -92,7 +92,7 @@ sync_readme_projects_explains_default() {
   # Joined into one line, so a phrase may wrap; matched without case, so it may start a sentence.
   s="$(section "$README" '### Projects' | tr '\n' ' ' | tr -s ' ' | tr '[:upper:]' '[:lower:]')"
   check "${FUNCNAME[0]} section found" test -n "$s"
-  for want in 'no project by default' 'most facts describe a machine' 'agents usually run inside some repo' \
+  for want in 'no scope by default' 'most facts describe a machine' 'agents usually run inside some repo' \
     'a missing tag only costs ranking' 'a wrong tag adds noise to every session in that project' \
     'knowledge-remember project'; do
     check "${FUNCNAME[0]} says $want" has "$want" "$s"
@@ -284,9 +284,9 @@ rollout_maps_folders_to_steps() {
 semantic_readme_cli_sends_no_project() {
   local r="$ROOT/knowledge-semantic/README.md"
   # shellcheck disable=SC2016 # backticks are literal Markdown in the expected text
-  check "${FUNCNAME[0]} says the CLI never sends project" grep -qF 'never sends `project`' "$r"
+  check "${FUNCNAME[0]} says the CLI never sends project" grep -qF 'never sends `project` or `scope`' "$r"
   check "${FUNCNAME[0]} sync README says the boost follows the merge" \
-    grep -qF 'never sends the' "$README"
+    grep -qF 'semantic results first, then applies the selected boost.' "$README"
 }
 
 sync_readme_covers_operations

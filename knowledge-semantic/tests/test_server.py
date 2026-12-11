@@ -357,6 +357,20 @@ def test_search_result_has_project(running: Running, repo: Path) -> None:
     assert other["project"] is None
 
 
+def test_search_result_has_scope(running: Running, repo: Path) -> None:
+    write_fact(repo, "tagged-host", "Tagged gpu host fact.", scope="host:omarchy-main")
+    commit_all(repo)
+    running.service.refresh_now()
+    _, body = running.get("/search?q=tagged+gpu+fact&k=10&scope=host%3Aomarchy-main")
+    results = body["results"]
+    assert is_obj_list(results)
+    first = results[0]
+    assert is_obj_dict(first)
+    assert first["slug"] == "tagged-host"
+    assert first["scope"] == "host:omarchy-main"
+    assert first["project"] is None
+
+
 def test_search_project_boost_never_hides(running: Running, repo: Path) -> None:
     write_fact(repo, "zzz-mine", "zebra giraffe lemur", project="mine")
     commit_all(repo)
@@ -393,3 +407,25 @@ def test_search_bad_project_400(running: Running, project: str) -> None:
 
 def test_search_underscore_project_ok(running: Running) -> None:
     assert running.get("/search?q=gpu&project=_dc-foo")[0] == 200
+
+
+@pytest.mark.parametrize("scope", ["Host%3Ademo", "host%3Abad%20name", "host%3A"])
+def test_search_bad_scope_400(running: Running, scope: str) -> None:
+    status, body = running.get(f"/search?q=gpu&scope={scope}")
+    assert status == 400
+    assert "scope" in str(body["error"])
+
+
+def test_search_rejects_project_and_scope_together(running: Running) -> None:
+    status, body = running.get("/search?q=gpu&project=demo&scope=host%3Ademo")
+    assert status == 400
+    assert "project and scope" in str(body["error"])
+
+
+@pytest.mark.parametrize(
+    "selector", ["project=one&project=two", "scope=host%3Aone&scope=host%3Atwo"]
+)
+def test_search_rejects_duplicate_selector(running: Running, selector: str) -> None:
+    status, body = running.get(f"/search?q=gpu&{selector}")
+    assert status == 400
+    assert "only be given once" in str(body["error"])

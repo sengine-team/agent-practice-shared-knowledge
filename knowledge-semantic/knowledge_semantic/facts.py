@@ -16,7 +16,9 @@ if TYPE_CHECKING:
 FACTS_SUBDIR = "knowledge/facts"
 GIT_TIMEOUT_SECONDS = 10
 PROJECT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
+SCOPE_RE = re.compile(r"[a-z]+:([A-Za-z0-9_][A-Za-z0-9._-]{0,99})")
 _PROJECT_KEY = "project:"
+_SCOPE_KEY = "scope:"
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,7 +27,9 @@ class Fact:
     body: str
     first: str
     sha: str
+    raw_sha: str
     project: str | None = None
+    scope: str | None = None
 
     @property
     def text(self) -> str:
@@ -33,49 +37,71 @@ class Fact:
         return self.slug.replace("-", " ") + "\n" + self.body
 
 
-def _frontmatter_project(lines: list[str]) -> str | None:
-    """The first `project:` line's value, or None when absent or not a valid name.
-
-    Trims spaces, tabs and carriage returns around the value, as fact-check.sh does,
-    so `project:name` and `project:  name ` both read as `name`.
-    """
-    for line in lines:
-        if line.startswith(_PROJECT_KEY):
-            value = line[len(_PROJECT_KEY) :].strip(" \t\r")
-            return value if PROJECT_RE.fullmatch(value) else None
-    return None
-
-
 def parse_fact(slug: str, raw: bytes) -> Fact:
+    lines = _lines(raw)
+    frontmatter, first_from = _frontmatter(lines)
+    body_lines = [line.removesuffix("\r") for line in lines]
+    scope: str | None = None
+    project: str | None = None
+    if frontmatter is not None:
+        body_lines = body_lines[first_from:]
+        scope, project = _metadata_scope(frontmatter)
+    body = "\n".join(body_lines).strip("\n")
+    return Fact(
+        slug=slug,
+        body=body,
+        first=_first_body_line(lines, first_from),
+        sha="body:" + hashlib.sha256(body.encode()).hexdigest(),
+        raw_sha=hashlib.sha256(raw).hexdigest(),
+        project=project,
+        scope=scope,
+    )
+
+
+def _lines(raw: bytes) -> list[str]:
     # Split on "\n" only and compare raw lines, as fact-check.sh does: `--- ` and
     # `---\r` are not fences.
     lines = raw.decode("utf-8", errors="replace").split("\n")
     if lines[-1] == "":
         lines.pop()
-    body_lines = [ln.removesuffix("\r") for ln in lines]
-    project: str | None = None
+    return lines
+
+
+def _frontmatter(lines: list[str]) -> tuple[list[str] | None, int]:
     # `first` mirrors first_body_line in knowledge-remember (awk): a line 1 of exactly
     # `---` opens frontmatter, the next exact `---` closes it, and without a close
     # there is no body line at all. The first line with a field (not only spaces and
     # tabs) is kept raw, minus a trailing "\r"; a "\r" line is not empty.
-    first_from = 0
-    if lines and lines[0] == "---":
-        close = next((i for i in range(1, len(lines)) if lines[i] == "---"), None)
-        if close is None:
-            first_from = len(lines)
-        else:
-            first_from = close + 1
-            body_lines = body_lines[close + 1 :]
-            project = _frontmatter_project(lines[1:close])
-    first = next((ln for ln in lines[first_from:] if ln.strip(" \t")), "")
-    first = first.removesuffix("\r")
-    return Fact(
-        slug=slug,
-        body="\n".join(body_lines).strip("\n"),
-        first=first,
-        sha=hashlib.sha256(raw).hexdigest(),
-        project=project,
+    if not lines or lines[0] != "---":
+        return None, 0
+    close = next(
+        (index for index in range(1, len(lines)) if lines[index] == "---"), None
     )
+    if close is None:
+        return None, len(lines)
+    return lines[1:close], close + 1
+
+
+def _metadata_scope(frontmatter: list[str]) -> tuple[str | None, str | None]:
+    metadata = [
+        line for line in frontmatter if line.startswith((_PROJECT_KEY, _SCOPE_KEY))
+    ]
+    if len(metadata) != 1:
+        return None, None
+    key, value = metadata[0].split(":", maxsplit=1)
+    value = value.strip(" \t\r")
+    if key == "scope" and SCOPE_RE.fullmatch(value):
+        return value, value.removeprefix("project:") if value.startswith(
+            "project:"
+        ) else None
+    if key == "project" and PROJECT_RE.fullmatch(value):
+        return f"project:{value}", value
+    return None, None
+
+
+def _first_body_line(lines: list[str], first_from: int) -> str:
+    first = next((line for line in lines[first_from:] if line.strip(" \t")), "")
+    return first.removesuffix("\r")
 
 
 def read_facts(repo: Path) -> list[Fact]:

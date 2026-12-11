@@ -122,12 +122,19 @@ def git(repo: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def write_fact(repo: Path, slug: str, line: str, project: str | None = None) -> None:
+def write_fact(
+    repo: Path,
+    slug: str,
+    line: str,
+    project: str | None = None,
+    scope: str | None = None,
+) -> None:
     facts = repo / "knowledge" / "facts"
     facts.mkdir(parents=True, exist_ok=True)
     tag = f"project: {project}\n" if project is not None else ""
+    scope_tag = f"scope: {scope}\n" if scope is not None else ""
     (facts / f"{slug}.md").write_text(
-        f"---\nkind: fact\nwriter: agent:test\n{tag}---\n{line}\nmore detail\n"
+        f"---\nkind: fact\nwriter: agent:test\n{tag}{scope_tag}---\n{line}\nmore detail\n"
     )
 
 

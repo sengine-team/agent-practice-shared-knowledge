@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, ClassVar, final, override
 from urllib.parse import SplitResult, parse_qs, urlsplit
 
-from knowledge_semantic.facts import PROJECT_RE
+from knowledge_semantic.facts import PROJECT_RE, SCOPE_RE
 from knowledge_semantic.index import IndexNotReadyError, head_commit
 
 if TYPE_CHECKING:
@@ -129,7 +129,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     @staticmethod
-    def _parse_search(query: str) -> tuple[str, int, str | None]:
+    def _parse_search(query: str) -> tuple[str, int, str | None, str | None]:
         params = parse_qs(query, keep_blank_values=True)
         q = params.get("q", [""])[0].strip()
         if not 1 <= len(q) <= MAX_QUERY_CHARS:
@@ -147,11 +147,24 @@ class Handler(BaseHTTPRequestHandler):
             raise BadRequestError(msg)
         project: str | None = None
         if "project" in params:
+            if len(params["project"]) != 1:
+                raise BadRequestError("project may only be given once")
             project = params["project"][0]
             if not PROJECT_RE.fullmatch(project):
                 msg = "project must match [A-Za-z0-9_][A-Za-z0-9._-]{0,99}"
                 raise BadRequestError(msg)
-        return q, k, project
+        scope: str | None = None
+        if "scope" in params:
+            if len(params["scope"]) != 1:
+                raise BadRequestError("scope may only be given once")
+            scope = params["scope"][0]
+            if not SCOPE_RE.fullmatch(scope):
+                msg = "scope must match [a-z]+:[A-Za-z0-9_][A-Za-z0-9._-]{0,99}"
+                raise BadRequestError(msg)
+        if project is not None and scope is not None:
+            msg = "project and scope cannot be used together"
+            raise BadRequestError(msg)
+        return q, k, project, scope
 
     @staticmethod
     def _health(service: Service) -> Reply:
@@ -164,13 +177,15 @@ class Handler(BaseHTTPRequestHandler):
         }
 
     def _search(self, service: Service, query: str) -> Reply:
-        q, k, project = self._parse_search(query)
+        q, k, project, scope = self._parse_search(query)
         log.info("search q_len=%d k=%d", len(q), k)
         if not service.search_slots.acquire(blocking=False):
             return 503, {"error": "busy"}
         try:
             service.ensure_fresh()
-            response = service.index.search(q, k, service.embedder, project=project)
+            response = service.index.search(
+                q, k, service.embedder, project=project, scope=scope
+            )
         finally:
             service.search_slots.release()
         return 200, {

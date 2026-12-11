@@ -22,6 +22,25 @@ INVALID_REQUEST = -32600
 METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
 INTERNAL_ERROR = -32603
+_SCOPE_SELECTOR_KEYS = frozenset({"scope", "project", "no_scope", "no_project"})
+_SEARCH_SELECTOR_KEYS = _SCOPE_SELECTOR_KEYS | {"all"}
+
+
+class _JsonObject(dict[str, Json]):
+    duplicate_keys: frozenset[str]
+
+    def __init__(self, pairs: list[tuple[str, Json]]) -> None:
+        super().__init__()
+        repeated: set[str] = set()
+        for key, value in pairs:
+            if key in self:
+                repeated.add(key)
+            self[key] = value
+        self.duplicate_keys = frozenset(repeated)
+
+
+def _decode(line: str) -> Json:
+    return json.loads(line, object_pairs_hook=_JsonObject)
 
 
 def _error(request_id: Json, code: int, message: str) -> dict[str, Json]:
@@ -56,6 +75,19 @@ def _tools_call(request_id: Json, params: dict[str, Json]) -> dict[str, Json]:
             INVALID_PARAMS,
             "tools/call needs a name and an arguments object",
         )
+    selector_keys = (
+        _SEARCH_SELECTOR_KEYS if name == "knowledge_search" else _SCOPE_SELECTOR_KEYS
+    )
+    duplicate_selectors: frozenset[str] = (
+        arguments.duplicate_keys & selector_keys
+        if isinstance(arguments, _JsonObject)
+        else frozenset()
+    )
+    if duplicate_selectors:
+        selectors = ", ".join(sorted(duplicate_selectors))
+        return _error(
+            request_id, INVALID_PARAMS, f"repeated scope selector: {selectors}"
+        )
     outcome = call_tool(name, arguments)
     if outcome is None:
         return _error(request_id, INVALID_PARAMS, f"unknown tool: {name}")
@@ -81,7 +113,7 @@ def _request_id(value: Json) -> str | int | None:
 def handle_message(line: str) -> dict[str, Json] | None:
     """Return the response for one input line, or None when none is owed."""
     try:
-        message: Json = json.loads(line)
+        message = _decode(line)
     except json.JSONDecodeError:
         return _error(None, PARSE_ERROR, "parse error")
     if not isinstance(message, dict):
@@ -115,7 +147,7 @@ def handle_message(line: str) -> dict[str, Json] | None:
 def _recover_id(line: str) -> str | int | None:
     """Best-effort request id from a line whose handler failed."""
     try:
-        message: Json = json.loads(line)
+        message = _decode(line)
     except (ValueError, RecursionError):
         return None
     if isinstance(message, dict):

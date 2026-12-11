@@ -18,7 +18,8 @@ def test_parse_strips_frontmatter_and_finds_first_line() -> None:
     assert fact.first == "First line."
     assert "kind" not in fact.body
     assert fact.body.splitlines()[-1] == "Second."
-    assert fact.sha == hashlib.sha256(raw).hexdigest()
+    assert fact.sha == "body:" + hashlib.sha256(b"First line.\nSecond.").hexdigest()
+    assert fact.raw_sha == hashlib.sha256(raw).hexdigest()
     assert fact.text.startswith("some slug\n")
 
 
@@ -44,6 +45,38 @@ def test_parse_fact_project() -> None:
     assert fact.project == "agent-knowledge"
     assert "agent-knowledge" not in fact.text
     assert "project" not in fact.body
+
+
+def test_parse_fact_scope_and_project_alias() -> None:
+    scoped = parse_fact("s", b"---\nkind: fact\nscope: host:omarchy-main\n---\nBody.\n")
+    legacy = parse_fact("s", b"---\nkind: fact\nproject: agent-knowledge\n---\nBody.\n")
+    project_scope = parse_fact("s", b"---\nscope: project:demo\n---\nBody.\n")
+    assert (scoped.scope, scoped.project) == ("host:omarchy-main", None)
+    assert (legacy.scope, legacy.project) == (
+        "project:agent-knowledge",
+        "agent-knowledge",
+    )
+    assert (project_scope.scope, project_scope.project) == ("project:demo", "demo")
+
+
+def test_bad_scope_value_stays_none() -> None:
+    fact = parse_fact("s", b"---\nscope: Host:demo\n---\nBody.\n")
+    assert fact.scope is None
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"---\nscope: host:one\nscope: host:two\n---\nBody.\n",
+        b"---\nscope: host:one\nproject: demo\n---\nBody.\n",
+        b"---\nscope: host:one\nscope: host:two\nproject: demo\n---\nBody.\n",
+        b"---\nproject: one\nproject: two\n---\nBody.\n",
+    ],
+)
+def test_mixed_or_duplicate_scope_metadata_stays_unscoped(raw: bytes) -> None:
+    fact = parse_fact("s", raw)
+    assert fact.scope is None
+    assert fact.project is None
 
 
 def test_parse_fact_project_trimmed_like_fact_check() -> None:

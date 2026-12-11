@@ -122,7 +122,7 @@ keyword_search() { # keyword_search TERM... -> "slug: first" lines, best first
 }
 
 # semantic_search TERM... -> "slug: first" lines from the semantic service.
-# Never sends project=: the service's boosted list is longer and reordered, and fusing it
+# Never sends scope= or project=: the service's boosted list is longer and reordered, and fusing it
 # would push untagged facts out of the top 20. cmd_search boosts after fusion instead.
 semantic_search() {
   local url min="${KNOWLEDGE_SEMANTIC_MIN:-0.45}"
@@ -151,45 +151,44 @@ fuse() {
   ' "$1" "$2" | sort -t "$(printf '\t')" -k1,1gr -k2,2 | sed -n '1,40p' | cut -f2-
 }
 
-print_tagged() { # print_tagged "slug: first" -> the line, with " [project]" after the slug when tagged
+print_tagged() { # print_tagged "slug: first" -> the line, with its scope after the slug when tagged
   local slug="${1%%: *}" tag
   # Slugs can come from the remote semantic service: never build a path from a bad one.
   valid_slug "$slug" || return 0
-  tag="$(fact_project "knowledge/facts/$slug.md" 2>/dev/null)" || tag=""
-  if [ -n "$tag" ]; then
-    printf '%s [%s]: %s\n' "$slug" "$tag" "${1#*: }"
+  tag="$(fact_scope "knowledge/facts/$slug.md" 2>/dev/null)" || tag=""
+  if valid_scope "$tag"; then
+    printf '%s [%s]: %s\n' "$slug" "${tag#project:}" "${1#*: }"
   else
     printf '%s\n' "$1"
   fi
 }
 
 cmd_search() {
-  local keyword_only=0 project all=0 given=0
-  project="$(project_of "$caller_dir")"
-  valid_project "$project" || project=""
+  local keyword_only=0 scope="" selector="" project
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --keyword)
         keyword_only=1
         shift
         ;;
-      --all)
-        all=1
+      --all | --scope | --project)
+        [[ -z $selector ]] || die 2 "use only one scope selector: $selector and $1"
+        selector="$1"
         shift
-        ;;
-      --project)
-        [ "$#" -ge 2 ] || die 2 "--project needs a name"
-        valid_project "$2" || die 2 "bad project name: $2"
-        project="$2"
-        given=1
-        shift 2
+        if [[ $selector != --all ]]; then
+          [[ $# -ge 1 ]] || die 2 "$selector needs a value"
+          scope="$(selected_scope "$selector" "$1")"
+          shift
+        fi
         ;;
       *) break ;;
     esac
   done
-  [ "$all" -eq 0 ] || [ "$given" -eq 0 ] || die 2 "--project and --all cannot be used together"
-  [ "$all" -eq 0 ] || project=""
-  [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember search [--keyword] [--project NAME | --all] TERM..."
+  if [[ -z $selector ]]; then
+    project="$(project_of "$caller_dir")"
+    if valid_project "$project"; then scope="project:$project"; fi
+  fi
+  [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember search [--keyword] [--scope KIND:NAME | --project NAME | --all] TERM..."
   local kw sem out slug line
   local lines=() shown=()
   kw="$(mktemp)"
@@ -214,16 +213,16 @@ cmd_search() {
     return 0
   }
   mapfile -t lines <<<"$out"
-  if [ -z "$project" ]; then
+  if [ -z "$scope" ]; then
     shown=("${lines[@]:0:20}")
   else
     for line in "${lines[@]}"; do
       slug="${line%%: *}"
-      [ "$(fact_project "knowledge/facts/$slug.md" 2>/dev/null)" = "$project" ] && shown+=("$line")
+      [ "$(fact_scope "knowledge/facts/$slug.md" 2>/dev/null)" = "$scope" ] && shown+=("$line")
     done
     for line in "${lines[@]:0:20}"; do
       slug="${line%%: *}"
-      [ "$(fact_project "knowledge/facts/$slug.md" 2>/dev/null)" = "$project" ] || shown+=("$line")
+      [ "$(fact_scope "knowledge/facts/$slug.md" 2>/dev/null)" = "$scope" ] || shown+=("$line")
     done
   fi
   for line in "${shown[@]}"; do
@@ -232,18 +231,17 @@ cmd_search() {
 }
 
 cmd_index() {
-  local project="" f line
-  if [ "${1-}" = --project ]; then
-    [ "$#" -ge 2 ] || die 2 "--project needs a name"
-    valid_project "$2" || die 2 "bad project name: $2"
-    project="$2"
+  local scope="" f line
+  if [[ ${1-} == --scope || ${1-} == --project ]]; then
+    [ "$#" -ge 2 ] || die 2 "$1 needs a value"
+    scope="$(selected_scope "$1" "$2")"
     shift 2
   fi
-  [ "$#" -eq 0 ] || die 2 "usage: knowledge-remember index [--project NAME]"
+  [ "$#" -eq 0 ] || die 2 "usage: knowledge-remember index [--scope KIND:NAME | --project NAME]"
   shopt -s nullglob
   local files=()
   for f in knowledge/facts/*.md; do
-    [ -z "$project" ] || [ "$(fact_project "$f")" = "$project" ] || continue
+    [ -z "$scope" ] || [ "$(fact_scope "$f")" = "$scope" ] || continue
     files+=("$f")
   done
   [ "${#files[@]}" -eq 0 ] || list_facts "${files[@]}" | while IFS= read -r line; do print_tagged "$line"; done

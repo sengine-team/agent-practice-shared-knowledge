@@ -35,8 +35,8 @@ def test_search_argv_splits_terms(
     assert record["argv"] == [
         "search",
         "--keyword",
-        "--project",
-        "demo",
+        "--scope",
+        "project:demo",
         "sunshine",
         "port",
     ]
@@ -62,7 +62,9 @@ def test_index_argv(fake_cli: FakeCli) -> None:
     _call("knowledge_index", {})
     assert fake_cli.record()["argv"] == ["index"]
     _call("knowledge_index", {"project": "demo"})
-    assert fake_cli.record()["argv"] == ["index", "--project", "demo"]
+    assert fake_cli.record()["argv"] == ["index", "--scope", "project:demo"]
+    _call("knowledge_index", {"scope": "host:omarchy-main"})
+    assert fake_cli.record()["argv"] == ["index", "--scope", "host:omarchy-main"]
 
 
 def test_index_prefixes_text(fake_cli: FakeCli) -> None:
@@ -107,8 +109,8 @@ def test_fact_argv_stdin_and_writer(fake_cli: FakeCli) -> None:
         "m1",
         "--source",
         "checked it",
-        "--project",
-        "agent-knowledge",
+        "--scope",
+        "project:agent-knowledge",
         "--update",
     ]
     assert record["stdin"] == "the body\n"
@@ -146,6 +148,24 @@ def test_fact_no_project(fake_cli: FakeCli) -> None:
         {"slug": "s", "body": "b", "writer": "agent:grok", "no_project": True},
     )
     assert fake_cli.record()["argv"] == ["fact", "s", "--no-project"]
+
+
+def test_fact_scope_and_no_scope(fake_cli: FakeCli) -> None:
+    _call(
+        "knowledge_fact",
+        {
+            "slug": "s",
+            "body": "b",
+            "writer": "agent:grok",
+            "scope": "host:omarchy-main",
+        },
+    )
+    assert fake_cli.record()["argv"] == ["fact", "s", "--scope", "host:omarchy-main"]
+    _call(
+        "knowledge_fact",
+        {"slug": "s", "body": "b", "writer": "agent:grok", "no_scope": True},
+    )
+    assert fake_cli.record()["argv"] == ["fact", "s", "--no-scope"]
 
 
 def test_propose_argv(fake_cli: FakeCli) -> None:
@@ -287,6 +307,7 @@ def test_option_values_may_start_with_dash(fake_cli: FakeCli) -> None:
     [
         ("knowledge_search", {"terms": "a\x00b"}),
         ("knowledge_index", {"project": "a\x00b"}),
+        ("knowledge_index", {"scope": "a\x00b"}),
         ("knowledge_fact", {"slug": "s", "body": "b", "writer": "w\x00"}),
         ("knowledge_fact", {"slug": "s", "body": "b\x00", "writer": "w"}),
         (
@@ -384,6 +405,21 @@ def test_search_refuses_project_with_all(fake_cli: FakeCli) -> None:
     assert not fake_cli.log.exists()
 
 
+def test_search_refuses_scope_with_project_or_all(fake_cli: FakeCli) -> None:
+    outcome = _call(
+        "knowledge_search", {"terms": "x", "scope": "host:m1", "project": "demo"}
+    )
+    assert outcome.is_error
+    assert "scope" in outcome.text
+    assert "project" in outcome.text
+    assert not fake_cli.log.exists()
+    outcome = _call("knowledge_search", {"terms": "x", "scope": "host:m1", "all": True})
+    assert outcome.is_error
+    assert "scope" in outcome.text
+    assert "all" in outcome.text
+    assert not fake_cli.log.exists()
+
+
 def test_fact_refuses_project_with_no_project(fake_cli: FakeCli) -> None:
     outcome = _call(
         "knowledge_fact",
@@ -399,6 +435,25 @@ def test_fact_refuses_project_with_no_project(fake_cli: FakeCli) -> None:
     assert outcome.text.startswith("bad arguments:")
     assert "project" in outcome.text
     assert "no_project" in outcome.text
+    assert not fake_cli.log.exists()
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"scope": "host:m1", "project": "demo"},
+        {"scope": "host:m1", "no_scope": True},
+        {"scope": "host:m1", "no_project": True},
+        {"project": "demo", "no_scope": True},
+        {"no_scope": True, "no_project": True},
+    ],
+)
+def test_fact_refuses_mixed_scope_selectors(
+    fake_cli: FakeCli, args: dict[str, Json]
+) -> None:
+    outcome = _call("knowledge_fact", {"slug": "s", "body": "b", "writer": "w", **args})
+    assert outcome.is_error
+    assert outcome.text.startswith("bad arguments:")
     assert not fake_cli.log.exists()
 
 

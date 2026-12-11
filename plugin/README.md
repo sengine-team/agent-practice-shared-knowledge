@@ -57,8 +57,8 @@ grok mcp add knowledge -- "$markets/claude/plugins/agent-knowledge/mcp/knowledge
 grok mcp doctor knowledge
 ```
 
-Grok's SessionStart delivery to the model remains unverified. Pass the current
-project's name as `project` to `knowledge_index` to list its facts.
+Grok's SessionStart delivery to the model remains unverified. To list a team’s facts, call
+`knowledge_index` with `{"scope":"team:platform"}`. The `project` argument still accepts a repository name.
 
 Antigravity (`agy`) loads the plugin directly (including the `using-knowledge` skill and `SessionStart` hook):
 
@@ -71,7 +71,7 @@ agy plugin install /path/to/agent-practice-shared-knowledge/plugin
 The bundled commands use the same user config and environment overrides as the
 installed CLI. The standard config path is `$XDG_CONFIG_HOME/agent-knowledge/config.json`
 and the default config directory is `~/.config`. The MCP server runs the bundled
-`knowledge-remember`, so project filtering, writer attribution, and sync behavior
+`knowledge-remember`, so scope filtering, writer attribution, and sync behavior
 follow the CLI. The `KNOWLEDGE_REPO` override selects a different facts checkout.
 
 The SessionStart hook uses `knowledge-remember project` to name the calling project.

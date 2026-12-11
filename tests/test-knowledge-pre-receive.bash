@@ -408,4 +408,9 @@ with_fresh_repo reject_fact_project new_check_rejects_bad_project 'project: ../x
 with_fresh_repo reject_fact_project new_check_rejects_two_project_lines $'project: a\nproject: b' \
   'fact has more than one project line'
 
+with_fresh_repo reject_fact_project bad_scope_kind 'scope: Team:ops' 'fact scope must be KIND:NAME'
+with_fresh_repo reject_fact_project bad_scope_name 'scope: host:../x' 'fact scope must be KIND:NAME'
+with_fresh_repo reject_fact_project mixed_scope_fields $'project: demo\nscope: project:demo' 'both scope and project'
+with_fresh_repo reject_fact_project duplicate_scope_fields $'scope: host:x\nscope: host:y' 'more than one scope'
+
 require_no_failures

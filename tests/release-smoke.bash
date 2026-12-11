@@ -30,9 +30,9 @@ agent-knowledge setup
 agent-knowledge doctor
 repo="$HOME/.local/share/agent-knowledge/facts"
 printf '%s\n' 'The guide is in docs/.' |
-  knowledge-remember fact guide-location --writer agent:demo --project sample
-hit='guide-location [sample]: The guide is in docs/.'
-[[ $(knowledge-remember search --project sample guide) == "$hit" ]]
+  knowledge-remember fact guide-location --writer agent:demo --scope team:sample
+hit='guide-location [team:sample]: The guide is in docs/.'
+[[ $(knowledge-remember search --scope team:sample guide) == "$hit" ]]
 knowledge-remember show guide-location | grep -Fx 'writer: agent:demo'
 [[ $(git -C "$repo" rev-list --count HEAD) == 2 ]]
 [[ ! -e "$HOME/.ssh" && ! -e "$HOME/.config/systemd" && ! -e "$HOME/.claude" ]]

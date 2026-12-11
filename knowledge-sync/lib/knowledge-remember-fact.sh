@@ -12,8 +12,7 @@ resolve_fact_project() {
     project="$(project_of "$caller_dir")"
     [ -n "$project" ] || die 2 "--project . needs a git work tree; $caller_dir is not in one"
   fi
-  valid_project "$project" || die 2 "bad project name: $project"
-  printf '%s' "$project"
+  selected_scope --project "$project"
 }
 
 check_fact_destination() {
@@ -60,18 +59,19 @@ commit_fact() { # commit_fact PATH MESSAGE TMPFILE: move TMPFILE to PATH and com
 }
 
 cmd_fact() {
-  [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember fact SLUG [--machine HOST] [--source TEXT] [--project NAME | --no-project] [--update] <BODY>"
-  local slug="$1" project="" w body path tmp reason
+  [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember fact SLUG [--machine HOST] [--source TEXT] [--scope KIND:NAME | --project NAME | --no-scope | --no-project] [--update] <BODY>"
+  local slug="$1" scope="" w body path tmp reason
   shift
   parse_write_options fact "$@"
   check_write_slug "$slug"
 
   local machine_option=--machine
   local fact_machine="${write_options[$machine_option]-$host}" source="${write_options["--source"]-}"
-  local update="${write_options["--update"]-0}" no_project="${write_options["--no-project"]-0}"
+  local update="${write_options["--update"]-0}"
   if [[ -v 'write_options[--project]' ]]; then
-    [ "$no_project" -eq 0 ] || die 2 "--project and --no-project cannot be used together"
-    project="$(resolve_fact_project "${write_options["--project"]}")"
+    scope="$(resolve_fact_project "${write_options["--project"]}")"
+  elif [[ -v 'write_options[--scope]' ]]; then
+    scope="$(selected_scope --scope "${write_options["--scope"]}")"
   fi
   [[ "$fact_machine" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || die 2 "bad machine name: $fact_machine"
   w="$(writer "${write_options["--writer"]-}")"
@@ -80,16 +80,21 @@ cmd_fact() {
 
   begin_write
   check_fact_destination "$path" "$update"
-  if [[ $update == 1 && $no_project == 0 && ! -v 'write_options[--project]' ]]; then
-    project="$(fact_project "$path")"
-    [ -z "$project" ] || valid_project "$project" || die 1 "$path has a bad project: $project"
+  if [[ $update == 1 ]]; then
+    local previous
+    previous="$(fact_scope "$path")" || die 1 "$path has invalid scope metadata"
+    if [[ -z $scope && ! -v 'write_options[--no-scope]' ]]; then scope="$previous"; fi
+    [[ -z $scope ]] || valid_scope "$scope" || die 1 "$path has a bad scope: $scope"
+    if [[ -v 'write_options[--no-project]' && $scope == project:* ]]; then
+      scope=""
+    fi
   fi
 
   tmp="$(mktemp "knowledge/facts/.knowledge-remember.XXXXXX")"
   trap 'rm -f -- "$tmp"' EXIT
   {
     printf -- '---\nkind: fact\nmachine: %s\nchecked: %s\nwriter: %s\n' "$fact_machine" "$today" "$w"
-    [ -z "$project" ] || printf 'project: %s\n' "$project"
+    [ -z "$scope" ] || printf 'scope: %s\n' "$scope"
     [ -z "$source" ] || printf 'source: %s\n' "$(one_line "$source")"
     printf -- '---\n%s\n' "$body"
   } >"$tmp"

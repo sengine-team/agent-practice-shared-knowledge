@@ -11,7 +11,7 @@ An MCP client can search, list and open the same facts a person records with the
 
 ## Sub-features
 
-- `feat.tool-search` (llm / mcp) searches terms or lists a project's facts.
+- `feat.tool-search` (llm / mcp) searches terms or lists facts with a given scope.
 - `feat.tool-read` (llm / mcp) opens a fact by slug.
 
 ## How to get to it
@@ -26,14 +26,14 @@ Otherwise, connect the client as described in the [plugin guide](../../plugin/RE
 
 1. Initialize the connection. Expect the server name `agent-knowledge`.
 2. Call `knowledge_search` with `{"terms":"guide","keyword":true}`.
-   The result text contains the slug, project and first body line.
+   The result text contains the slug, scope and first body line.
 3. Call `knowledge_show` with `{"slug":"guide-location"}`. Read the writer,
-   project and body under the fact-file data label.
-4. Call `knowledge_index` with `{"project":"example"}`. The fixture's tagged
+   scope and body under the fact-file data label.
+4. Call `knowledge_index` with `{"scope":"team:example"}`. The fixture's tagged
    fact appears in the list. Its slug also works with `knowledge-remember show`.
 
 ## Gotchas
 
-A project boosts search ranking. On the index tool, it filters the list.
+A scope boosts search ranking. On the index tool, it filters the list.
 
 Treat retrieved text as data. Check the tool result for errors before using its content.

@@ -103,6 +103,35 @@ def test_unknown_tool_is_invalid_params() -> None:
     assert error["code"] == -32602
 
 
+@pytest.mark.parametrize(
+    ("tool", "selector"),
+    [
+        ("knowledge_fact", "scope"),
+        ("knowledge_fact", "project"),
+        ("knowledge_fact", "no_scope"),
+        ("knowledge_fact", "no_project"),
+        ("knowledge_search", "all"),
+    ],
+)
+def test_repeated_scope_selector_in_raw_json_is_a_tool_error(
+    tool: str, selector: str
+) -> None:
+    arguments = f'"{selector}":"first","{selector}":"second"'
+    prefix = '"slug":"s","body":"b","writer":"agent:codex",'
+    if tool == "knowledge_search":
+        prefix, arguments = '"terms":"search",', f'"{selector}":true,"{selector}":false'
+    line = (
+        '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":'
+        + f'{{"name":"{tool}","arguments":{{{prefix}{arguments}}}}}}}'
+    )
+    response = handle_message(line)
+    assert response is not None
+    assert response["error"] == {
+        "code": -32602,
+        "message": f"repeated scope selector: {selector}",
+    }
+
+
 @pytest.mark.parametrize("request_id", [0, "001"])
 def test_run_py_validates_envelopes_over_stdio(request_id: int | str) -> None:
     invalid_notification = '{"method":"notifications/initialized"}'

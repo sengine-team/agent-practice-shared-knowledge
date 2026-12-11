@@ -95,6 +95,7 @@ check_value_option() {
       ;;
     fact:--machine) value_description='a host' ;;
     fact:--source | propose:--session) value_description='text' ;;
+    fact:--scope) value_description='KIND:NAME' ;;
     fact:--project) value_description='a name' ;;
     propose:--target) value_description='a value' ;;
     propose:--case) value_description='a path' ;;
@@ -104,13 +105,19 @@ check_value_option() {
 }
 
 parse_write_options() { # parse_write_options KIND [FLAG...]
-  local kind="$1" option
+  local kind="$1" option selector=""
   shift
   while [ "$#" -gt 0 ]; do
     option="$1"
     shift
+    case "$option" in
+      --scope | --project | --no-scope | --no-project)
+        [[ -z $selector ]] || die 2 "use only one scope selector: $selector and $option"
+        selector="$option"
+        ;;
+    esac
     case "$kind:$option" in
-      *:--no-sync | fact:--update | fact:--no-project | propose:--onboarding)
+      *:--no-sync | fact:--update | fact:--no-project | fact:--no-scope | propose:--onboarding)
         write_options[$option]=1
         ;;
       *)

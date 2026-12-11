@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 # Read and write local agent knowledge. Sync is optional.
 #
-# Usage: knowledge-remember [--config FILE] [--repo DIR] fact SLUG [--writer NAME] [--machine HOST] [--source TEXT] [--project NAME | --no-project]
+# Usage: knowledge-remember [--config FILE] [--repo DIR] fact SLUG [--writer NAME] [--machine HOST] [--source TEXT] [--scope KIND:NAME | --project NAME | --no-scope | --no-project]
 #                 [--update] [--no-sync] <BODY
 #        knowledge-remember [--repo DIR] propose SLUG --target TARGET [--case PATH]... [--onboarding]
 #                 [--writer NAME] [--session TEXT] [--no-sync] <SECTIONS
-#        knowledge-remember [--repo DIR] search [--keyword] [--project NAME | --all] TERM...
-#        knowledge-remember [--repo DIR] index [--project NAME]
+#        knowledge-remember [--repo DIR] search [--keyword] [--scope KIND:NAME | --project NAME | --all] TERM...
+#        knowledge-remember [--repo DIR] index [--scope KIND:NAME | --project NAME]
 #        knowledge-remember [--repo DIR] show SLUG
 #        knowledge-remember project [--] [DIR]
 #
 # fact     writes knowledge/facts/SLUG.md with kind, machine, checked (today), writer and source.
 #          An existing SLUG needs --update, which replaces its body and dates it today.
-#          --project NAME adds project: NAME (a repo directory name); --project . uses the main
-#          checkout of the folder you run it from, worktrees included, and exits 2 outside git.
-#          --update keeps the fact's project: unless --project replaces it or --no-project drops it.
+#          --scope KIND:NAME sets one case-sensitive scope. --project NAME selects project:NAME.
+#          --project . uses the main checkout name, including in worktrees, and exits 2 outside git.
+#          --update preserves scope. --no-scope clears it; --no-project clears only a project scope.
 # propose  writes knowledge/inbox/<YYYYMMDD>-<host>-SLUG.md. Stdin holds the sections
 #          ## Change, ## Failure, ## Cause, ## Risk and ## Case results (## Decision for skill:).
 #          Change needs an applicable diff touching only TARGET; skill: targets allow prose.
@@ -23,11 +23,11 @@
 #          a local full-text index (in the git directory, rebuilt when the checkout moves) with
 #          the configured semantic service when that answers within 3 s; --keyword skips the
 #          service. Without sqlite3 it lists the facts that contain every TERM. A fact with a
-#          project prints as "SLUG [project]: ...". The project defaults to the main checkout's
-#          directory name for the folder you run it from; --project NAME sets it, --all turns it
-#          off; --project with --all exits 2. A project lifts its tagged facts from the best 40 matches to the top, ahead of
-#          the best 20 other matches, so nothing the plain search prints is hidden.
-# index    lists every fact the same way, tagged too; --project NAME lists only that project's facts.
+#          scope prints as "SLUG [KIND:NAME]: ...", or "SLUG [NAME]: ..." for projects.
+#          Search defaults to the current project. --scope or --project selects another scope.
+#          --all turns the boost off. Repeated or mixed selectors exit 2.
+#          Matching scoped facts from the best 40 appear first. All of the best 20 remain visible.
+# index    lists every fact the same way, tagged too; --scope KIND:NAME filters by the exact pair.
 # show     prints knowledge/facts/SLUG.md as written; exit 1 if it does not exist.
 # project  prints the project name of DIR (default: the folder you run it from): the main
 #          checkout's directory name, worktrees included. It prints nothing outside git or when
@@ -116,13 +116,26 @@ first_body_line() { # first_body_line FILE -> first non-empty line after the fro
        !fm && NF { print; exit }' "$1"
 }
 
-# fact_project FILE -> the fact's project: value, trimmed of spaces, tabs and CRs the way
-# fact-check.sh trims it, so "project:name" and "project:  name " both read as "name".
-fact_project() {
+# Normalize legacy project metadata at the read boundary.
+fact_scope() {
   awk 'function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
        NR == 1 && $0 != "---" { exit }
-       NR > 1 && $0 == "---" { exit }
-       NR > 1 && /^project:/ { v = $0; sub(/^project:/, "", v); print trim(v); exit }' "$1"
+       NR > 1 && $0 == "---" { closed = 1; exit }
+       NR > 1 && /^project:/ { sub(/^project:/, ""); scope = "project:" trim($0); count++ }
+       NR > 1 && /^scope:/ { sub(/^scope:/, ""); scope = trim($0); count++ }
+       END { if (count > 1 || (count && (!closed || scope == ""))) exit 1; if (count) print scope }' "$1"
+}
+
+valid_scope() { [[ "$1" =~ ^[a-z]+:[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$ ]]; }
+
+selected_scope() {
+  if [[ $1 == --project ]]; then
+    valid_project "$2" || die 2 "bad project name: $2"
+    printf 'project:%s' "$2"
+  else
+    valid_scope "$2" || die 2 "bad scope: $2 (expected KIND:NAME)"
+    printf '%s' "$2"
+  fi
 }
 
 [[ -r "$here/../lib/config.sh" ]] || die 1 "cannot find config.sh"

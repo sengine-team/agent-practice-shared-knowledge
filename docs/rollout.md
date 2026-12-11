@@ -91,6 +91,11 @@ clone on another machine. Do this only if no link, unit or plugin points into it
 
 ### Later releases
 
+For the first release with typed fact scopes, pause fact writes while upgrading the
+validator, semantic service, readers and all writers, including plugin bundles.
+Older writers discard `scope:` when they update a fact. Resume writes after every
+client can read and preserve the field. Existing `project:` facts need no migration.
+
 Later releases follow the same pattern with the new version number. The old release checkout stays
 until the new one is installed. Rerun only the steps for the folders the release changed:
 

@@ -145,11 +145,27 @@ def test_fact_writes_the_file_with_its_project(data_repo: Path) -> None:
     )
     assert not outcome.is_error, outcome.text
     text = (data_repo / "knowledge" / "facts" / "new-fact.md").read_text()
-    assert "\nproject: demo\n" in text
+    assert "\nscope: project:demo\n" in text
     assert "\nwriter: agent:claude\n" in text
     assert "\nmachine: test-host\n" in text
     assert "The router is at 192.168.1.1." in text
     assert outcome.diagnostics == ""
+
+
+def test_fact_writes_a_typed_scope(data_repo: Path) -> None:
+    outcome = _call(
+        "knowledge_fact",
+        {
+            "slug": "host-fact",
+            "body": "The host is available.\n",
+            "writer": "agent:claude",
+            "scope": "host:test-host",
+            "source": "checked in smoke test",
+        },
+    )
+    assert not outcome.is_error, outcome.text
+    text = (data_repo / "knowledge" / "facts" / "host-fact.md").read_text()
+    assert "\nscope: host:test-host\n" in text
 
 
 def test_propose_writes_an_inbox_file(data_repo: Path) -> None:

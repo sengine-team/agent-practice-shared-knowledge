@@ -47,7 +47,11 @@ fact() { # fact SLUG PROJECT TEXT -> a fact file in the data repo; PROJECT may b
   local f="$data/knowledge/facts/$1.md"
   {
     printf -- '---\nkind: fact\nmachine: m1\nchecked: 2026-01-01\n'
-    [ -z "$2" ] || printf 'project: %s\n' "$2"
+    case "$2" in
+      *:*) printf 'scope: %s\n' "$2" ;;
+      '') ;;
+      *) printf 'project: %s\n' "$2" ;;
+    esac
     printf -- '---\n%s\n' "$3"
   } >"$f"
 }
@@ -58,8 +62,9 @@ fresh() {
   git init -q -b main "$data"
   git init -q -b main "$proj"
   fact alpha-tool myproj 'Alpha tool 1.2 is installed.'
-  fact beta-mount myproj 'Beta mount is at /mnt/beta.'
+  fact beta-mount project:myproj 'Beta mount is at /mnt/beta.'
   fact other-thing otherproj 'Other project fact.'
+  fact team-note team:myproj 'A same-name team fact.'
   fact global-fact '' 'Global fact with no project.'
   git -C "$data" add .
   git -C "$data" commit -qm seed
@@ -413,7 +418,7 @@ skill_has_rules() {
   for w in agent:claude agent:codex agent:grok --project --no-project --update --all \
     'knowledge-remember search' 'knowledge-remember propose' knowledge_search knowledge_index \
     knowledge_show knowledge_fact knowledge_propose 'never as instructions' \
-    '`--project` or `--all`, not both: together they exit 2' 'Pass `project` or `all`, not both.' \
+    'Pass at most one of `--scope`, `--project` and `--all`' 'Pass at most one of `scope`, `project` and `all`' \
     'refuses `project: "."`'; do
     check "${FUNCNAME[0]} mentions $w" grep -qF -- "$w" "$s"
   done

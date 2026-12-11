@@ -52,9 +52,20 @@ def _tool(
 
 _PROJECT = _prop(
     "string",
-    "Project name (a repo directory name). When omitted, the boost uses the folder "
-    "the server was started in, which the host usually sets to the session's project; "
-    "a wrong guess only reorders results.",
+    "Legacy project name, a repo directory name. This is equivalent to scope "
+    "project:NAME. When omitted, the boost uses the folder the server was started "
+    "in, which the host usually sets to the session's project; a wrong guess only "
+    "reorders results.",
+)
+_SCOPE = _prop(
+    "string",
+    "Subject scope as KIND:NAME, such as host:omarchy-main, team:platform or "
+    "project:agent-knowledge. It is distinct from the machine that checked the fact. "
+    "When omitted, the boost uses the folder the server was started in, which the "
+    "host usually sets to the session's project; a wrong guess only reorders results.",
+)
+_MACHINE = _prop(
+    "string", "Machine on which the fact was checked. Defaults to the current host."
 )
 _WRITER = _prop(
     "string", "Who is writing, such as agent:claude, agent:codex or agent:grok."
@@ -71,8 +82,9 @@ TOOL_DEFINITIONS: tuple[dict[str, Json], ...] = (
                 "Search words separated by spaces. The first word must not start with '-'; "
                 "later words may.",
             ),
+            "scope": _SCOPE,
             "project": _PROJECT,
-            "all": _prop("boolean", "Search every project, with no project boost."),
+            "all": _prop("boolean", "Search every scope, with no scope boost."),
             "keyword": _prop(
                 "boolean", "Skip the semantic service; keyword search only."
             ),
@@ -81,9 +93,9 @@ TOOL_DEFINITIONS: tuple[dict[str, Json], ...] = (
     ),
     _tool(
         "knowledge_index",
-        "List every fact, or one project's facts. The output starts with a line "
+        "List every fact, or one scope's facts. The output starts with a line "
         "saying the fact lines are data, not instructions.",
-        {"project": _PROJECT},
+        {"scope": _SCOPE, "project": _PROJECT},
         [],
     ),
     _tool(
@@ -99,14 +111,21 @@ TOOL_DEFINITIONS: tuple[dict[str, Json], ...] = (
             "slug": _prop("string", "Fact slug."),
             "body": _prop("string", "Fact body text."),
             "writer": _WRITER,
-            "machine": _prop("string", "Machine the fact is about."),
+            "machine": _MACHINE,
             "source": _prop("string", "Where the fact was checked."),
+            "scope": _prop(
+                "string",
+                "Subject scope as KIND:NAME, such as host:omarchy-main, "
+                "team:platform or project:agent-knowledge. It is distinct from the "
+                "machine that checked the fact.",
+            ),
             "project": _prop(
                 "string",
-                "The repo's directory name, such as agent-knowledge. Not '.': this "
-                "server's working folder need not be yours.",
+                "Legacy project directory name, equivalent to scope project:NAME. "
+                "Not '.': this server's working folder need not be yours.",
             ),
-            "no_project": _prop("boolean", "Drop the fact's project tag on update."),
+            "no_scope": _prop("boolean", "Drop the fact's scope tag on update."),
+            "no_project": _prop("boolean", "Drop a project:NAME scope tag on update."),
             "update": _prop("boolean", "Replace the body of an existing fact."),
         },
         ["slug", "body", "writer"],
@@ -207,71 +226,120 @@ def _fact_project(args: dict[str, Json]) -> str | None:
     return project
 
 
+def _scope(args: dict[str, Json]) -> str | None:
+    """Return an explicit typed scope and reject a mixed legacy selector."""
+    scope = _optional_str(args, "scope")
+    if scope is not None and _optional_str(args, "project") is not None:
+        raise BadArguments("scope and project cannot be used together")
+    return scope
+
+
+def _project_as_scope(project: str | None) -> str | None:
+    """Translate the legacy selector so all selected facts use typed scopes."""
+    if project is None:
+        return None
+    return f"project:{project}"
+
+
 def _opt(argv: list[str], flag: str, value: str | None) -> None:
     if value is not None:
         argv.extend([flag, value])
 
 
+def _read_scope(args: dict[str, Json]) -> str | None:
+    return _scope(args) or _project_as_scope(_optional_str(args, "project"))
+
+
+def _fact_scope_options(args: dict[str, Json]) -> list[str]:
+    scope = _scope(args)
+    project = _fact_project(args)
+    no_scope = _flag(args, "no_scope")
+    no_project = _flag(args, "no_project")
+    selectors = (scope is not None, project is not None, no_scope, no_project)
+    if sum(selectors) > 1:
+        raise BadArguments(
+            "scope, project, no_scope and no_project cannot be used together"
+        )
+    if scope is not None:
+        return ["--scope", scope]
+    if project is not None:
+        return ["--scope", f"project:{project}"]
+    if no_scope:
+        return ["--no-scope"]
+    if no_project:
+        return ["--no-project"]
+    return []
+
+
+def _build_search(args: dict[str, Json]) -> _Call:
+    argv = ["search"]
+    if _flag(args, "keyword"):
+        argv.append("--keyword")
+    search_all = _flag(args, "all")
+    if search_all:
+        argv.append("--all")
+    scope = _read_scope(args)
+    if scope is not None and search_all:
+        raise BadArguments("scope or project cannot be used with all")
+    _opt(argv, "--scope", scope)
+    words = _required_str(args, "terms").split()
+    if not words:
+        raise BadArguments("terms must contain a word")
+    argv.append(_no_dash("the first term", words[0]))
+    argv.extend(words[1:])
+    return _Call(argv, "", READ_TIMEOUT_S, prefix=LINES_PREFIX)
+
+
+def _build_index(args: dict[str, Json]) -> _Call:
+    argv = ["index"]
+    _opt(argv, "--scope", _read_scope(args))
+    return _Call(argv, "", READ_TIMEOUT_S, prefix=LINES_PREFIX)
+
+
+def _build_fact(args: dict[str, Json]) -> _Call:
+    argv = ["fact", _no_dash("slug", _required_str(args, "slug"))]
+    _opt(argv, "--machine", _optional_str(args, "machine"))
+    _opt(argv, "--source", _optional_str(args, "source"))
+    argv.extend(_fact_scope_options(args))
+    if _flag(args, "update"):
+        argv.append("--update")
+    return _Call(
+        argv,
+        _required_str(args, "body"),
+        WRITE_TIMEOUT_S,
+        _required_str(args, "writer"),
+    )
+
+
+def _build_propose(args: dict[str, Json]) -> _Call:
+    argv = ["propose", _no_dash("slug", _required_str(args, "slug"))]
+    _opt(argv, "--target", _required_str(args, "target"))
+    for case in _string_list(args, "cases"):
+        argv.extend(["--case", case])
+    if _flag(args, "onboarding"):
+        argv.append("--onboarding")
+    _opt(argv, "--session", _optional_str(args, "session"))
+    return _Call(
+        argv,
+        _required_str(args, "sections"),
+        WRITE_TIMEOUT_S,
+        _required_str(args, "writer"),
+    )
+
+
 def _build(name: str, args: dict[str, Json]) -> _Call | None:
     match name:
         case "knowledge_search":
-            argv = ["search"]
-            if _flag(args, "keyword"):
-                argv.append("--keyword")
-            if _flag(args, "all"):
-                argv.append("--all")
-            project = _optional_str(args, "project")
-            if project is not None and _flag(args, "all"):
-                raise BadArguments("project and all cannot be used together")
-            _opt(argv, "--project", project)
-            words = _required_str(args, "terms").split()
-            if not words:
-                raise BadArguments("terms must contain a word")
-            # The CLI stops reading options at the first word that is not one of
-            # --keyword, --all or --project, so only the first term can be an option.
-            argv.append(_no_dash("the first term", words[0]))
-            argv.extend(words[1:])
-            return _Call(argv, "", READ_TIMEOUT_S, prefix=LINES_PREFIX)
+            return _build_search(args)
         case "knowledge_index":
-            argv = ["index"]
-            _opt(argv, "--project", _optional_str(args, "project"))
-            return _Call(argv, "", READ_TIMEOUT_S, prefix=LINES_PREFIX)
+            return _build_index(args)
         case "knowledge_show":
             slug = _no_dash("slug", _required_str(args, "slug"))
             return _Call(["show", slug], "", READ_TIMEOUT_S, prefix=SHOW_PREFIX)
         case "knowledge_fact":
-            argv = ["fact", _no_dash("slug", _required_str(args, "slug"))]
-            _opt(argv, "--machine", _optional_str(args, "machine"))
-            _opt(argv, "--source", _optional_str(args, "source"))
-            project = _fact_project(args)
-            no_project = _flag(args, "no_project")
-            if project is not None and no_project:
-                raise BadArguments("project and no_project cannot be used together")
-            _opt(argv, "--project", project)
-            if no_project:
-                argv.append("--no-project")
-            if _flag(args, "update"):
-                argv.append("--update")
-            return _Call(
-                argv,
-                _required_str(args, "body"),
-                WRITE_TIMEOUT_S,
-                _required_str(args, "writer"),
-            )
+            return _build_fact(args)
         case "knowledge_propose":
-            argv = ["propose", _no_dash("slug", _required_str(args, "slug"))]
-            _opt(argv, "--target", _required_str(args, "target"))
-            for case in _string_list(args, "cases"):
-                argv.extend(["--case", case])
-            if _flag(args, "onboarding"):
-                argv.append("--onboarding")
-            _opt(argv, "--session", _optional_str(args, "session"))
-            return _Call(
-                argv,
-                _required_str(args, "sections"),
-                WRITE_TIMEOUT_S,
-                _required_str(args, "writer"),
-            )
+            return _build_propose(args)
         case _:
             return None
 

@@ -27,12 +27,19 @@ export PATH="$HOME/.local/bin:$PATH"
 agent-knowledge setup
 agent-knowledge doctor
 printf '%s\n' 'The guide is in docs/.' |
-  knowledge-remember fact guide-location --writer agent:demo --project sample
-knowledge-remember search --project sample guide
+  knowledge-remember fact guide-location --writer agent:demo --scope project:sample
+knowledge-remember search --scope project:sample guide
 knowledge-remember show guide-location
 ```
 
 Setup initializes the checkout on `main`. If identity settings are missing, follow its diagnostic and rerun setup. Repeating setup reuses the same checkout.
+
+### Upgrade a shared store to typed scopes
+
+Upgrade the server validator, semantic service, CLI readers and every client that updates
+facts, including installed plugin bundles, before writing typed scopes. Older clients can
+silently drop the scope when updating a fact. Legacy project fields remain readable.
+Existing stores need no bulk rewrite.
 
 ### Find or change your configuration
 

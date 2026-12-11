@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS facts (
     sha TEXT NOT NULL,
     first TEXT NOT NULL,
     project TEXT,
+    scope TEXT,
     dim INTEGER NOT NULL,
     vector BLOB NOT NULL
 );
@@ -69,6 +70,7 @@ class SearchResult:
     first: str
     score: float
     project: str | None = None
+    scope: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +103,7 @@ class _Snapshot:
     slugs: list[str]
     firsts: list[str]
     projects: list[str | None]
+    scopes: list[str | None]
     matrix: NDArray[np.float32]
 
 
@@ -134,18 +137,26 @@ class Index:
         with closing(self._connect()) as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
-            self._add_project_column(conn)
+            self._add_metadata_columns(conn)
 
     @staticmethod
-    def _add_project_column(conn: sqlite3.Connection) -> None:
-        """Upgrade a database from before `project`: add the column, force a refresh."""
-        if Index._has_project_column(conn):
+    def _add_metadata_columns(conn: sqlite3.Connection) -> None:
+        """Upgrade older databases and force a metadata refresh."""
+        missing = [
+            column
+            for column in ("project", "scope")
+            if not Index._has_column(conn, column)
+        ]
+        if not missing:
             return
         try:
             Index._write(
                 conn,
                 [
-                    ("ALTER TABLE facts ADD COLUMN project TEXT", ()),
+                    *[
+                        (f"ALTER TABLE facts ADD COLUMN {column} TEXT", ())
+                        for column in missing
+                    ],
                     # Without a stored commit the next check refreshes, which fills project.
                     (_UNPUBLISH, ()),
                 ],
@@ -154,15 +165,15 @@ class Index:
             # Another process may have upgraded the database first: its ALTER wins and
             # ours fails with "duplicate column name". Re-raise only if the column is
             # still missing, so a real failure (a lock, a full disk) is not hidden.
-            if not Index._has_project_column(conn):
+            if any(not Index._has_column(conn, column) for column in missing):
                 raise
 
     @staticmethod
-    def _has_project_column(conn: sqlite3.Connection) -> bool:
+    def _has_column(conn: sqlite3.Connection, column: str) -> bool:
         columns: list[tuple[int, str]] = [
             (row[0], row[1]) for row in conn.execute("PRAGMA table_info(facts)")
         ]
-        return any(name == "project" for _, name in columns)
+        return any(name == column for _, name in columns)
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.path, timeout=30, isolation_level=None)
@@ -208,9 +219,11 @@ class Index:
             flock(lock, LOCK_EX)
             commit = head_commit(repo)
             facts = read_committed_facts(repo, commit)
-            stored_rows: list[tuple[str, str, str | None]] = conn.execute(
-                "SELECT slug, sha, project FROM facts"
-            ).fetchall()
+            stored_rows: list[tuple[str, str, str, str | None, str | None]] = (
+                conn.execute(
+                    "SELECT slug, sha, first, project, scope FROM facts"
+                ).fetchall()
+            )
             meta = self._meta_all(conn)
             model = embedder.model_name
             # Older writers could interleave models in the same table. Rebuild
@@ -232,11 +245,14 @@ class Index:
     @staticmethod
     def _plan_refresh(
         facts: list[Fact],
-        stored_rows: list[tuple[str, str, str | None]],
+        stored_rows: list[tuple[str, str, str, str | None, str | None]],
         *,
         same_model: bool,
     ) -> _RefreshPlan:
-        stored = {slug: (sha, project) for slug, sha, project in stored_rows}
+        stored = {
+            slug: (sha, first, project, scope)
+            for slug, sha, first, project, scope in stored_rows
+        }
         to_embed: list[Fact] = []
         to_retag: list[Fact] = []
         added = updated = unchanged = 0
@@ -247,13 +263,18 @@ class Index:
                 to_embed.append(fact)
                 continue
 
-            sha, project = previous
-            if not same_model or sha != fact.sha:
+            sha, first, project, scope = previous
+            if not same_model or (sha != fact.sha and sha != fact.raw_sha):
                 updated += 1
                 to_embed.append(fact)
             else:
                 unchanged += 1
-                if project != fact.project:
+                if (
+                    sha != fact.sha
+                    or first != fact.first
+                    or project != fact.project
+                    or scope != fact.scope
+                ):
                     to_retag.append(fact)
 
         current = {fact.slug for fact in facts}
@@ -291,12 +312,13 @@ class Index:
             dim = int(vectors.shape[1])
             statements: list[tuple[str, tuple[object, ...]]] = [
                 (
-                    "INSERT OR REPLACE INTO facts (slug, sha, first, project, dim, vector) VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT OR REPLACE INTO facts (slug, sha, first, project, scope, dim, vector) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (
                         fact.slug,
                         fact.sha,
                         fact.first,
                         fact.project,
+                        fact.scope,
                         dim,
                         vectors[i].astype(np.float32).tobytes(),
                     ),
@@ -315,7 +337,10 @@ class Index:
             ("DELETE FROM facts WHERE slug = ?", (slug,)) for slug in plan.to_remove
         ]
         statements.extend(
-            ("UPDATE facts SET project = ? WHERE slug = ?", (fact.project, fact.slug))
+            (
+                "UPDATE facts SET sha = ?, first = ?, project = ?, scope = ? WHERE slug = ?",
+                (fact.sha, fact.first, fact.project, fact.scope, fact.slug),
+            )
             for fact in plan.to_retag
         )
         statements.append((_SET_META, ("commit", commit)))
@@ -350,13 +375,15 @@ class Index:
                     cached = self._cache
                 if cached is not None and cached.key == key:
                     return cached
-                rows: list[tuple[str, str, str | None, bytes]] = conn.execute(
-                    "SELECT slug, first, project, vector FROM facts ORDER BY slug"
-                ).fetchall()
+                rows: list[tuple[str, str, str | None, str | None, bytes]] = (
+                    conn.execute(
+                        "SELECT slug, first, project, scope, vector FROM facts ORDER BY slug"
+                    ).fetchall()
+                )
             finally:
                 conn.execute("COMMIT")
         matrix: NDArray[np.float32] = (
-            np.stack([np.frombuffer(r[3], dtype=np.float32) for r in rows])
+            np.stack([np.frombuffer(r[4], dtype=np.float32) for r in rows])
             if rows
             else np.zeros((0, 0), dtype=np.float32)
         )
@@ -367,6 +394,7 @@ class Index:
             [r[0] for r in rows],
             [r[1] for r in rows],
             [r[2] for r in rows],
+            [r[3] for r in rows],
             matrix,
         )
         with self._cache_lock:
@@ -375,7 +403,13 @@ class Index:
         return snap
 
     def search(
-        self, query: str, k: int, embedder: Embedder, *, project: str | None = None
+        self,
+        query: str,
+        k: int,
+        embedder: Embedder,
+        *,
+        project: str | None = None,
+        scope: str | None = None,
     ) -> SearchResponse:
         """Top k by similarity; with a project, its facts from the top 2k come first.
 
@@ -396,11 +430,16 @@ class Index:
             raise IndexNotReadyError(msg)
         scores = snap.matrix @ query_vec
         ranked = [int(i) for i in np.argsort(-scores, kind="stable")[: 2 * k]]
-        if project is None:
+        target_scope = (
+            scope
+            if scope is not None
+            else (f"project:{project}" if project is not None else None)
+        )
+        if target_scope is None:
             chosen = ranked[:k]
         else:
-            chosen = [j for j in ranked if snap.projects[j] == project] + [
-                j for j in ranked[:k] if snap.projects[j] != project
+            chosen = [j for j in ranked if snap.scopes[j] == target_scope] + [
+                j for j in ranked[:k] if snap.scopes[j] != target_scope
             ]
         results = [
             SearchResult(
@@ -408,6 +447,7 @@ class Index:
                 snap.firsts[j],
                 round(float(scores[j]), 4),
                 snap.projects[j],
+                snap.scopes[j],
             )
             for j in chosen
         ]

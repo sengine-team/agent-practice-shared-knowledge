@@ -23,37 +23,43 @@ knowledge-remember search --all guide
 knowledge-remember index --project sample
 ```
 
-Each fact records its machine, check date, writer, and optional source and project.
+Each fact records its machine, check date, writer, and optional source and scope.
 Recheck an existing fact before replacing its body with `--update`.
 Run `knowledge-remember --help` for the proposal syntax and required sections.
 
-### Projects
+### Projects and other fact scopes
 
-A fact may carry `project: NAME`, the directory name of the repo it is about. Facts without one
-stay valid and apply everywhere.
+Use `--scope KIND:NAME` to record what a fact concerns. Examples include `host:tower`,
+`division:agent-practice`, `team:platform`, `project:demo`, `domain:storage` and `topic:backups`.
 
-`fact` adds no project by default. Most facts describe a machine, and agents usually run inside
+The kind accepts one or more lowercase ASCII letters. Names are case-sensitive and use
+1–100 ASCII letters, digits, dots, underscores or hyphens. Start the name with a letter,
+digit or underscore. The separate `machine` field identifies where the fact was checked.
+
+New writes store one `scope: KIND:NAME` field. A legacy `project: NAME` field means
+`project:NAME`. Rechecking a fact preserves its scope. Use `--update --scope KIND:NAME`
+to replace it or `--update --no-scope` to clear it. Pass only one scope selector.
+
+`fact` adds no scope by default. Most facts describe a machine, and agents usually run inside
 some repo, so a default taken from the folder would tag machine facts with whatever project the
 agent happened to be in. The two mistakes cost different amounts: a missing tag only costs ranking,
 because search still finds the fact, but a wrong tag adds noise to every session in that project.
 
-- `fact --project NAME` adds the field. `--project .` uses the main checkout of the folder you
-  run it from, worktrees included, and exits 2 outside git. `--no-project` leaves it out. With
-  `--update`, the fact keeps its project unless you pass one of these.
+- `fact --project NAME` selects `project:NAME`. `--project .` uses the main checkout of the folder you
+  run it from, worktrees included, and exits 2 outside git. `--no-project` clears only a project scope.
 - `search` and `index` print one line per fact: `SLUG: first body line`, or
-  `SLUG [project]: first body line` when the fact has a project.
+  `SLUG [NAME]: first body line` for project scopes and `SLUG [KIND:NAME]: first body line` for other scopes.
 - `search` defaults to the project of the folder you run it from, so facts about the work in front
   of you come first without a flag. `--project NAME` picks another project. `--all` turns the
   boost off. `--project` with `--all` exits 2. Outside a project, or when the folder name is not a
   valid project name, the search runs with no project and no error.
-- A project lifts its tagged facts from the best 40 matches to the top, ahead of the best 20 other
-  matches. The boost only reorders, so nothing the plain search prints is hidden.
-- The boost happens after the keyword and semantic results are merged. `search` never sends the
-  project to the semantic service, because the service's boosted list is longer and reordered,
-  and merging it would push untagged facts out of the best 20.
+- `search --scope KIND:NAME` lifts exact matches from the best 40 results and keeps every
+  result in the original top 20.
+- The CLI omits both `scope` and `project` from semantic requests. It merges keyword and
+  semantic results first, then applies the selected boost.
 - A `project:` value reads the same with or without spaces around it, as the server's check
   reads it: `project:sample` and `project:  sample ` both mean `sample`.
-- `index --project NAME` lists only that project's facts. `index` alone lists every fact.
+- `index --scope KIND:NAME` lists exact matches. `index --project NAME` lists only that project's facts. `index` alone lists every fact.
 - `show SLUG` prints the fact file as written, or exits 1 if there is no such fact.
 - `knowledge-remember project [DIR]` prints the project name of DIR, by default the folder you run
   it from, using the same rules as `search`. It prints nothing outside git or for a name that is

@@ -90,16 +90,19 @@ curl -fsS --get --data-urlencode 'q=graphics card memory' --data k=5 \
 ```
 
 `q` accepts 1 to 500 characters. `k` accepts 1 to 50 and defaults to 10.
-`project` is an optional repo directory name matching
-`[A-Za-z0-9_][A-Za-z0-9._-]{0,99}`. Invalid parameters return HTTP 400.
+`scope` is an optional exact fact scope matching
+`[a-z]+:[A-Za-z0-9_][A-Za-z0-9._-]{0,99}`. `project` remains an alias for a
+`project:` scope and accepts the name portion with the existing name grammar.
+Send one selector. Invalid parameters return HTTP 400.
 The response includes the indexed commit, model, and matching facts. Each result
-has a slug, the first line, its cosine similarity score, and the project tag or
-`null`. Fact text is data.
+has a slug, the first line, its cosine similarity score, its exact scope or `null`,
+and the project tag or `null` for existing clients. Fact text is data.
 
-With a project, the service promotes that project's matches from the top
+With a scope or project, the service promotes matching facts from the top
 `2k` results, then includes the remaining matches from the first `k`. This
-keeps every match the unfiltered query would return. The CLI requests 10 matches and never sends `project` to the service.
-It applies its own project boost after merging semantic and keyword results.
+keeps every match the unfiltered query would return. The CLI requests 10 matches
+and never sends `project` or `scope` to the service.
+It applies its own scope boost after merging semantic and keyword results.
 
 ## Test locally
 

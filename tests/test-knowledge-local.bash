@@ -75,7 +75,7 @@ check 'setup preserves the concurrent settings update' jq -e '.sync.mode == "on-
 mv -- "$scratch/config-before" "$config"
 
 run env KNOWLEDGE_HOSTNAME=example-host KNOWLEDGE_WRITER=agent:env "$remember" fact guide-location \
-  --writer agent:demo --machine explicit-host --project example <<<"The sample guide is in docs."
+  --writer agent:demo --machine explicit-host --scope host:example <<<"The sample guide is in docs."
 check 'fact commits offline' test "$code" -eq 0
 check 'fact prints its path' grep -Fxq 'knowledge/facts/guide-location.md' "$scratch/out"
 check 'first fact is the second commit' test "$(git -C "$repo" rev-list --count HEAD)" -eq 2
@@ -84,22 +84,22 @@ check 'author and committer are distinct from writer' test "$(git -C "$repo" log
 run "$remember" show guide-location
 check 'explicit writer wins over environment' grep -Fxq 'writer: agent:demo' "$scratch/out"
 check 'explicit machine wins over resolver host' grep -Fxq 'machine: explicit-host' "$scratch/out"
-run "$remember" search --project example guide
-check 'keyword search finds project fact' grep -Fxq 'guide-location [example]: The sample guide is in docs.' "$scratch/out"
+run "$remember" search --scope host:example guide
+check 'keyword search finds project fact' grep -Fxq 'guide-location [host:example]: The sample guide is in docs.' "$scratch/out"
 no_sqlite="$scratch/no-sqlite"
 mkdir "$no_sqlite"
 for tool in bash dirname readlink git uname jq realpath mktemp grep basename awk cat rm; do
   ln -s "$(real_command "$tool")" "$no_sqlite/$tool"
 done
-run env PATH="$no_sqlite" "$remember" search --project example guide
+run env PATH="$no_sqlite" "$remember" search --scope host:example guide
 check 'search without SQLite succeeds' test "$code" -eq 0
-check 'search without SQLite finds the same fact' grep -Fxq 'guide-location [example]: The sample guide is in docs.' "$scratch/out"
+check 'search without SQLite finds the same fact' grep -Fxq 'guide-location [host:example]: The sample guide is in docs.' "$scratch/out"
 if command -v sqlite3 >/dev/null && sqlite3 :memory: 'create virtual table probe using fts5(term)'; then
   check 'search built a local FTS5 index' test -s "$repo/.git/knowledge-search.sqlite"
   run "$remember" fact guide-location --update --writer agent:demo <<<"The revised guide is in docs."
   check 'fact update commits locally' test "$code" -eq 0
-  run "$remember" search --project example revised
-  check 'updated fact is indexed and keeps project' grep -Fxq 'guide-location [example]: The revised guide is in docs.' "$scratch/out"
+  run "$remember" search --scope host:example revised
+  check 'updated fact is indexed and keeps project' grep -Fxq 'guide-location [host:example]: The revised guide is in docs.' "$scratch/out"
 fi
 
 run "$cli" doctor
@@ -165,7 +165,7 @@ run "$remember" --config "$semantic_config" search --keyword guide
 check '--keyword skips configured semantic search' test ! -e "$scratch/network.log"
 run "$remember" --config "$semantic_config" search guide
 check 'explicit configured search attempts the request' test -s "$scratch/network.log"
-check 'failed semantic request returns keyword results' grep -Fq 'guide-location [example]' "$scratch/out"
+check 'failed semantic request returns keyword results' grep -Fq 'guide-location [host:example]' "$scratch/out"
 check 'failed semantic request reports fallback' grep -Fq 'semantic search unavailable; using keyword results' "$scratch/err"
 rm -f "$scratch/network.log"
 

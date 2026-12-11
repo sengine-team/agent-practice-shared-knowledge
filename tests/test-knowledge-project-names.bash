@@ -57,7 +57,7 @@ git -C "$data" commit -q --allow-empty -m seed
 # verdict_index NAME -> valid (exit 0), invalid (exit 2) or "exit N"
 verdict_index() {
   local rc=0
-  "$REMEMBER" --repo "$data" index --project "$1" >/dev/null 2>&1 || rc=$?
+  "$REMEMBER" --repo "$data" index "${2:---project}" "$1" >/dev/null 2>&1 || rc=$?
   case "$rc" in
     0) echo valid ;;
     2) echo invalid ;;
@@ -120,6 +120,7 @@ for i in "${!names[@]}"; do
   l="$(label "$n")"
   check "fact_check $l is $want" test "$(verdict_fact_check "$n")" = "$want"
   check "index --project $l is $want" test "$(verdict_index "$n")" = "$want"
+  check "index --scope topic:$l is $want" test "$(verdict_index "topic:$n" --scope)" = "$want"
   got="$(verdict_project "$n")"
   if [ "$got" = skip ]; then
     skip "project $l: no folder can have this name"

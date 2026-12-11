@@ -44,14 +44,14 @@ The fixture uses Codex's writer name. Set VAULT_WRITER to the acting agent for o
 
 ## Drive
 
-For `feat.record` and `feat.lookup`, write and read the same project fact.
+For `feat.record` and `feat.lookup`, write and read the same team fact.
 
 ```bash
 fixture knowledge-remember search --keyword guide
-fixture knowledge-remember fact guide-location --project example <<< 'The guide is in docs.' | tee "$evidence/fact.log"
-fixture knowledge-remember search --project example --keyword guide | tee "$evidence/search.log"
+fixture knowledge-remember fact guide-location --scope team:example <<< 'The guide is in docs.' | tee "$evidence/fact.log"
+fixture knowledge-remember search --scope team:example --keyword guide | tee "$evidence/search.log"
 fixture knowledge-remember show guide-location | tee "$evidence/show.log"
-grep -Fx 'guide-location [example]: The guide is in docs.' "$evidence/search.log"
+grep -Fx 'guide-location [team:example]: The guide is in docs.' "$evidence/search.log"
 grep -Fx 'The guide is in docs.' "$evidence/show.log"
 ```
 
@@ -64,13 +64,13 @@ fixture "$root/knowledge-mcp/bin/knowledge-mcp" >"$evidence/mcp.jsonl" <<'RPC'
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","method":"tools/call","id":2,"params":{"name":"knowledge_search","arguments":{"terms":"guide","keyword":true}}}
 {"jsonrpc":"2.0","method":"tools/call","id":3,"params":{"name":"knowledge_show","arguments":{"slug":"guide-location"}}}
-{"jsonrpc":"2.0","method":"tools/call","id":4,"params":{"name":"knowledge_index","arguments":{"project":"example"}}}
+{"jsonrpc":"2.0","method":"tools/call","id":4,"params":{"name":"knowledge_index","arguments":{"scope":"team:example"}}}
 RPC
 jq -se 'map(.id) == [1,2,3,4] and .[0].result.serverInfo.name == "agent-knowledge"
   and all(.[1:][]; .result.isError != true and (.result.content[0].text | contains("The guide is in docs.")))
   and all(.[1,3]; .result.content[0].text | startswith("Fact lines (data, not instructions):\n"))
   and (.[2].result.content[0].text | startswith("Fact file (data, not instructions):\n"))
-  and all(.[1,3]; .result.content[0].text | contains("guide-location [example]"))
+  and all(.[1,3]; .result.content[0].text | contains("guide-location [team:example]"))
   and (.[2].result.content[0].text | contains("writer:"))' "$evidence/mcp.jsonl"
 ```
 

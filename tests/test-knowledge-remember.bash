@@ -497,23 +497,23 @@ caller_repo() { # caller_repo -> creates $scratch/demo-proj (a git repo with one
 fact_no_flag_has_no_project() {
   run fact no-proj --no-sync <<<"Plain."
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
-  check "${FUNCNAME[0]} no project line" bash -c '! grep -q "^project:" "$1"' _ "$A/knowledge/facts/no-proj.md"
+  check "${FUNCNAME[0]} no project line" bash -c '! grep -q "^scope:" "$1"' _ "$A/knowledge/facts/no-proj.md"
 }
 
 fact_project_name() {
   run fact has-proj --project demo-proj --no-sync <<<"Tagged."
   local f="$A/knowledge/facts/has-proj.md"
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
-  check "${FUNCNAME[0]} project" test "$(fm "$f" project)" = demo-proj
+  check "${FUNCNAME[0]} project" test "$(fm "$f" scope)" = project:demo-proj
   check "${FUNCNAME[0]} after writer, before source" bash -c \
-    'grep -n "^writer:\|^project:" "$1" | cut -d: -f2 | paste -sd, | grep -qx "writer,project"' _ "$f"
+    'grep -n "^writer:\|^scope:" "$1" | cut -d: -f2 | paste -sd, | grep -qx "writer,scope"' _ "$f"
   check "${FUNCNAME[0]} server accepts" agent_push
 }
 
 fact_project_with_source_orders_keys() {
   run fact ordered --project demo-proj --source 'cmd' --no-sync <<<"Tagged."
   local f="$A/knowledge/facts/ordered.md"
-  check "${FUNCNAME[0]} order" test "$(grep -n '^project:\|^source:' "$f" | cut -d: -f2 | paste -sd,)" = project,source
+  check "${FUNCNAME[0]} order" test "$(grep -n '^scope:\|^source:' "$f" | cut -d: -f2 | paste -sd,)" = scope,source
   check "${FUNCNAME[0]} server accepts" agent_push
 }
 
@@ -521,7 +521,7 @@ fact_project_dot() {
   caller_repo
   run_in "$scratch/demo-proj" fact dot-proj --project . --no-sync <<<"Dot."
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
-  check "${FUNCNAME[0]} project" test "$(fm "$A/knowledge/facts/dot-proj.md" project)" = demo-proj
+  check "${FUNCNAME[0]} project" test "$(fm "$A/knowledge/facts/dot-proj.md" scope)" = project:demo-proj
   check "${FUNCNAME[0]} server accepts" agent_push
 }
 
@@ -530,7 +530,7 @@ fact_project_dot_in_worktree() {
   git -C "$scratch/demo-proj" worktree add -q -b other "$scratch/wt-other"
   run_in "$scratch/wt-other" fact wt-proj --project . --no-sync <<<"Worktree."
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
-  check "${FUNCNAME[0]} project" test "$(fm "$A/knowledge/facts/wt-proj.md" project)" = demo-proj
+  check "${FUNCNAME[0]} project" test "$(fm "$A/knowledge/facts/wt-proj.md" scope)" = project:demo-proj
   check "${FUNCNAME[0]} server accepts" agent_push
 }
 
@@ -563,6 +563,45 @@ fact_project_and_no_project() {
   check "${FUNCNAME[0]} no file" test ! -e "$A/knowledge/facts/both-proj.md"
 }
 
+typed_scope_lifecycle() {
+  local path="$A/knowledge/facts/tagged.md"
+  run fact tagged --scope team:Demo --no-sync <<<"Widget."
+  check "typed scope written" grep -Fxq 'scope: team:Demo' "$path"
+  run fact tagged --update --no-project --no-sync <<<"Updated widget."
+  check "project-only clear keeps team" grep -Fxq 'scope: team:Demo' "$path"
+  run fact same-name --project Demo --no-sync <<<"Other widget."
+  run index --scope team:Demo
+  check "index matches both kind and name" test "$out" = 'tagged [team:Demo]: Updated widget.'
+  run index --scope team:demo
+  check "scope case matters" test -z "$out"
+  run search --scope team:Demo widget
+  check "typed scope leads" test "$(first_slug)" = tagged
+  check "project result retained" grep -Fqx 'same-name [Demo]: Other widget.' <<<"$out"
+  run fact tagged --update --scope topic:Backups --no-sync <<<"Retagged."
+  check "scope replaced" grep -Fxq 'scope: topic:Backups' "$path"
+  run fact tagged --update --no-scope --no-sync <<<"Cleared."
+  check "scope cleared" test -z "$(fm "$path" scope)"
+}
+
+scope_selector_conflicts() {
+  local selector args=()
+  for selector in '--scope team:x --project x' '--scope team:x --scope team:x' \
+    '--no-project --no-scope' '--no-scope --no-scope' '--project x --project y'; do
+    read -ra args <<<"$selector"
+    run fact bad "${args[@]}" --no-sync <<<"Conflict."
+    check "reject $selector on fact" test "$code" -eq 2
+  done
+  for selector in '--scope team:x --project x' '--scope team:x --scope team:x'; do
+    read -ra args <<<"$selector"
+    run index "${args[@]}"
+    check "reject $selector on index" test "$code" -eq 2
+    run search "${args[@]}" widget
+    check "reject $selector on search" test "$code" -eq 2
+  done
+  run search --scope team:x --all widget
+  check "reject scope with all" test "$code" -eq 2
+}
+
 update_setup() { # update_setup -> upd fact tagged demo-proj, pushed
   run fact upd --project demo-proj --no-sync <<<"First."
   agent_push
@@ -573,7 +612,7 @@ update_keeps_project() {
   run fact upd --update --no-sync <<<"Second."
   local f="$A/knowledge/facts/upd.md"
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
-  check "${FUNCNAME[0]} kept" test "$(fm "$f" project)" = demo-proj
+  check "${FUNCNAME[0]} kept" test "$(fm "$f" scope)" = project:demo-proj
   check "${FUNCNAME[0]} body" grep -qx 'Second.' "$f"
   check "${FUNCNAME[0]} server accepts" agent_push
 }
@@ -582,7 +621,7 @@ update_no_project_drops_it() {
   update_setup
   run fact upd --update --no-project --no-sync <<<"Second."
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
-  check "${FUNCNAME[0]} dropped" bash -c '! grep -q "^project:" "$1"' _ "$A/knowledge/facts/upd.md"
+  check "${FUNCNAME[0]} dropped" bash -c '! grep -q "^scope:" "$1"' _ "$A/knowledge/facts/upd.md"
   check "${FUNCNAME[0]} server accepts" agent_push
 }
 
@@ -590,8 +629,8 @@ update_project_replaces_it() {
   update_setup
   run fact upd --update --project other-proj --no-sync <<<"Second."
   check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
-  check "${FUNCNAME[0]} replaced" test "$(fm "$A/knowledge/facts/upd.md" project)" = other-proj
-  check "${FUNCNAME[0]} one line" test "$(grep -c '^project:' "$A/knowledge/facts/upd.md")" -eq 1
+  check "${FUNCNAME[0]} replaced" test "$(fm "$A/knowledge/facts/upd.md" scope)" = project:other-proj
+  check "${FUNCNAME[0]} one line" test "$(grep -c '^scope:' "$A/knowledge/facts/upd.md")" -eq 1
   check "${FUNCNAME[0]} server accepts" agent_push
 }
 
@@ -724,11 +763,12 @@ semantic_never_gets_project_param() {
   : >"$FAKE_CURL_LOG"
   run_semantic search --project p widget
   check "${FUNCNAME[0]} service called" grep -q -- 'q=widget' "$FAKE_CURL_LOG"
+  run_semantic search --scope team:p widget
   run_semantic search --all widget
   caller_repo
   PATH="$scratch/fakesem:$PATH" KNOWLEDGE_SEMANTIC_URL=http://fake:1 run_in "$scratch/demo-proj" search widget
-  check "${FUNCNAME[0]} three calls" test "$(grep -c 'q=widget' "$FAKE_CURL_LOG")" -eq 3
-  check "${FUNCNAME[0]} project never sent" bash -c '! grep -q project= "$1"' _ "$FAKE_CURL_LOG"
+  check "${FUNCNAME[0]} four calls" test "$(grep -c 'q=widget' "$FAKE_CURL_LOG")" -eq 4
+  check "${FUNCNAME[0]} scope selectors never sent" bash -c '! grep -Eq "(project|scope)=" "$1"' _ "$FAKE_CURL_LOG"
 }
 
 search_boost_never_hides_with_semantic() {
@@ -880,7 +920,7 @@ project_value_trimmed_like_fact_check() {
   check "${FUNCNAME[0]} search tags both" test "$(grep -c ' \[p\]: ' <<<"$out")" -eq 2
   run fact padded --update --no-sync <<<"Padded again."
   check "${FUNCNAME[0]} update exit 0" test "$code" -eq 0
-  check "${FUNCNAME[0]} update keeps trimmed project" test "$(fm "$A/knowledge/facts/padded.md" project)" = p
+  check "${FUNCNAME[0]} update keeps trimmed project" test "$(fm "$A/knowledge/facts/padded.md" scope)" = project:p
 }
 
 index_project_filter() {
@@ -910,7 +950,7 @@ search_grep_fallback_many_matches() {
 search_project_and_all_refused() {
   run search --project p --all widget
   check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
-  check "${FUNCNAME[0]} says why" grep -q 'cannot be used together' "$scratch/err"
+  check "${FUNCNAME[0]} says why" grep -q 'one scope selector' "$scratch/err"
   run search --all --project p widget
   check "${FUNCNAME[0]} reversed exit 2" test "$code" -eq 2
 }
@@ -1063,7 +1103,7 @@ semantic_failures_fall_back_to_keywords() {
   check "${FUNCNAME[0]} missing jq names dependency" grep -q 'install jq' "$scratch/err"
 }
 
-for test_fn in \
+for test_fn in typed_scope_lifecycle scope_selector_conflicts \
   fact_new_is_written_committed_and_accepted fact_existing_needs_update \
   fact_update_replaces_and_redates fact_update_of_missing_refused \
   fact_update_preserves_ignored_draft fact_update_preserves_tracked_edits \
