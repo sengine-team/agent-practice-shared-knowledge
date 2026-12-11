@@ -15,7 +15,7 @@ OWNER_EMAIL='sync@example.test'
 export GIT_AUTHOR_NAME='Synthetic Sync' GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
 export GIT_COMMITTER_NAME='Synthetic Sync' GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
 export KNOWLEDGE_ROLE=agent KNOWLEDGE_HOST=testhost KNOWLEDGE_HOSTNAME=testhost
-unset ROLLOUT_DIR KNOWLEDGE_REPO KNOWLEDGE_CONFIG XDG_CONFIG_HOME
+unset KNOWLEDGE_ALERT_COMMAND KNOWLEDGE_REPO KNOWLEDGE_CONFIG XDG_CONFIG_HOME
 managed_config="$scratch/managed.json"
 hosted_config="$scratch/hosted.json"
 printf '%s\n' '{"version":1,"host":"testhost","sync":{"mode":"manual","transport":"managed"}}' >"$managed_config"
@@ -320,43 +320,34 @@ alert_falls_back_to_notify_send() {
   stub notify-send
   # shellcheck source=/dev/null
   . "$ROOT/knowledge-sync/lib/alert.sh"
-  ROLLOUT_DIR="$scratch/absent" knowledge_alert id "A title" "A body"
+  KNOWLEDGE_ALERT_COMMAND="$scratch/absent" knowledge_alert id "A title" "A body"
   check "${FUNCNAME[0]}" grep -q '^notify-send -a|' "$calls"
 }
 not_grep() { ! grep -q "$@"; }
-fake_rollout() { # fake_rollout DIR: a rollout checkout whose store records each alert in $calls
-  mkdir -p "$1/rollout"
-  : >"$1/rollout/__init__.py"
-  cat >"$1/rollout/cli.py" <<PY
-import sys
-class _Store:
-    def raise_alert(self, id, kind, title, body):
-        with open("$calls", "a") as f:
-            f.write(f"store {id}|{kind}|{title}|{body}\\n")
-        return True
-def _open_store():
-    return _Store()
-PY
+recording_hook() {
+  cat >"$1" <<'HOOK'
+#!/usr/bin/env bash
+printf '%s|%s|%s\n' "$@" >>"$ALERT_LOG"
+HOOK
+  chmod +x "$1"
 }
-alert_uses_rollout_store_from_env() {
-  stub notify-send
-  fake_rollout "$scratch/rollout-env"
+alert_uses_command_from_env() {
+  recording_hook "$scratch/alert hook"
+  git -C "$B" config --local knowledge.alertCommand false
   # shellcheck source=/dev/null
   . "$ROOT/knowledge-sync/lib/alert.sh"
-  ROLLOUT_DIR="$scratch/rollout-env" knowledge_alert knowledge:x "A title" "A body; \$(rm -rf /)"
+  (cd "$B" && KNOWLEDGE_ALERT_COMMAND="$scratch/alert hook" ALERT_LOG="$calls" knowledge_alert knowledge:x "A title" "A body; \$(literal)")
   # shellcheck disable=SC2016 # the body must arrive as literal text, never expanded
-  check "${FUNCNAME[0]}" grep -qxF 'store knowledge:x|conflict|A title|A body; $(rm -rf /)' "$calls"
+  check "${FUNCNAME[0]}" grep -qxF 'knowledge:x|A title|A body; $(literal)' "$calls"
   check "${FUNCNAME[0]} no notify-send" not_grep '^notify-send' "$calls"
 }
-alert_uses_rollout_dir_from_git_config() {
-  stub notify-send
-  fake_rollout "$scratch/rollout-git"
-  git -C "$B" config --local knowledge.rolloutDir "$scratch/rollout-git"
+alert_uses_command_from_git_config() {
+  recording_hook "$scratch/alert hook"
+  git -C "$B" config --local knowledge.alertCommand "$scratch/alert hook"
   # shellcheck source=/dev/null
   . "$ROOT/knowledge-sync/lib/alert.sh"
-  (cd "$B" && unset ROLLOUT_DIR && knowledge_alert knowledge:sync-stuck T B)
-  git -C "$B" config --local --unset knowledge.rolloutDir
-  check "${FUNCNAME[0]}" grep -qxF 'store knowledge:sync-stuck|conflict|T|B' "$calls"
+  (cd "$B" && ALERT_LOG="$calls" knowledge_alert knowledge:sync-stuck T B)
+  check "${FUNCNAME[0]}" grep -qxF 'knowledge:sync-stuck|T|B' "$calls"
 }
 alert_never_fails() {
   # shellcheck source=/dev/null
@@ -718,7 +709,7 @@ for fn in managed_rename_says_how_to_follow push_local_fact pull_remote_fact non
   long_offline_rebase offline_exit_2_nothing_lost offline_after_fetch_push_fails_exit_2 \
   dirty_tree_exit_2 runs_installer_when_rules_change no_installer_when_only_facts_change \
   no_installer_installed_is_fine alert_falls_back_to_notify_send alert_never_fails \
-  alert_uses_rollout_store_from_env alert_uses_rollout_dir_from_git_config \
+  alert_uses_command_from_env alert_uses_command_from_git_config \
   no_alert_for_inbox_proposals host_from_settings_without_env \
   symlink_commit_set_aside_once copy_like_commit_kept_as_hook_sees_it \
   fetch_times_out_exit_2 push_times_out_exit_2 held_lock_exits_0_untouched \

@@ -2,7 +2,7 @@
 # Locate the legacy checkout and inventory local dependencies for a separate cutover.
 
 adopt_select_repo() {
-  local settings="$1" link="$HOME/.agents/common" source candidate selected
+  local settings="$1" link="${KNOWLEDGE_LEGACY_LINK:-$HOME/.agents/common}" source candidate selected
   source="$(jq -r '.sources.facts_repo' <<<"$settings")" || return 2
   if jq -e .config_exists <<<"$settings" >/dev/null; then
     printf '%s\n' "$settings"
@@ -104,6 +104,7 @@ adopt_report_units() (
 
 adopt_report() {
   local settings="$1" repo="$2" release="$3" role file name source remote version commit
+  local link="${KNOWLEDGE_LEGACY_LINK:-$HOME/.agents/common}"
   local user_config="${XDG_CONFIG_HOME:-$HOME/.config}"
   local receipt="${XDG_STATE_HOME:-$HOME/.local/state}/installed-components/knowledge-sync"
 
@@ -117,8 +118,8 @@ adopt_report() {
     fi
   done
   printf '\nLegacy installation\n'
-  adopt_report_path 'Shared checkout' "$HOME/.agents/common"
-  if [[ -e "$HOME/.agents/common" && "$(realpath -m -- "$HOME/.agents/common")" != "$repo" ]]; then
+  adopt_report_path 'Shared checkout' "$link"
+  if [[ -e "$link" && "$(realpath -m -- "$link")" != "$repo" ]]; then
     printf '    The shared path points to another checkout. Existing consumers will still use it.\n'
   fi
   adopt_report_path 'Install receipt' "$receipt"

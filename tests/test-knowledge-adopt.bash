@@ -6,7 +6,7 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 export HOME="$scratch/home" XDG_CONFIG_HOME="$scratch/config" XDG_STATE_HOME="$scratch/state"
 export XDG_DATA_HOME="$scratch/data" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=
-unset KNOWLEDGE_CONFIG KNOWLEDGE_REPO KNOWLEDGE_HOSTNAME KNOWLEDGE_SEMANTIC_URL
+unset KNOWLEDGE_LEGACY_LINK KNOWLEDGE_CONFIG KNOWLEDGE_REPO KNOWLEDGE_HOSTNAME KNOWLEDGE_SEMANTIC_URL
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL EMAIL
 cli="$root/knowledge-sync/bin/agent-knowledge"
 legacy="$root/knowledge-sync/install.sh"
@@ -94,6 +94,12 @@ if grep -Eq 'dummy-user|dummy-token|ssh-key-name|legacy@example' "$scratch/out";
   exit 1
 fi
 [[ ! -e "$config" && "$before" == "$(snapshot)" ]]
+
+ln -s "$other" "$scratch/custom link"
+KNOWLEDGE_LEGACY_LINK="$scratch/custom link" "$cli" setup --adopt --repo "$repo" --dry-run >"$scratch/out"
+grep -Fq "Shared checkout: $scratch/custom link -> $other" "$scratch/out"
+KNOWLEDGE_LEGACY_LINK="$scratch/custom link" KNOWLEDGE_REPO="$repo" "$cli" setup --adopt --dry-run >"$scratch/out" 2>&1 && exit 1
+grep -Fq 'select different checkouts' "$scratch/out"
 
 rc=0
 KNOWLEDGE_REPO="$other" "$cli" setup --adopt >"$scratch/out" 2>&1 || rc=$?

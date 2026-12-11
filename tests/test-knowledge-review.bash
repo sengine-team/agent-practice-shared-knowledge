@@ -17,7 +17,7 @@ OWNER_EMAIL='review@example.test'
 export GIT_AUTHOR_NAME='Synthetic Reviewer' GIT_AUTHOR_EMAIL="$OWNER_EMAIL"
 export GIT_COMMITTER_NAME='Synthetic Reviewer' GIT_COMMITTER_EMAIL="$OWNER_EMAIL"
 export KNOWLEDGE_ROLE=owner KNOWLEDGE_HOST=testhost KNOWLEDGE_HOSTNAME=testhost
-unset ROLLOUT_DIR KNOWLEDGE_REPO KNOWLEDGE_OWNER_SSH XDG_CONFIG_HOME
+unset KNOWLEDGE_ALERT_COMMAND KNOWLEDGE_REPO KNOWLEDGE_OWNER_SSH XDG_CONFIG_HOME
 export KNOWLEDGE_CONFIG="$scratch/managed.json"
 printf '%s\n' '{"version":1,"sync":{"mode":"manual","transport":"managed"}}' >"$KNOWLEDGE_CONFIG"
 
@@ -131,7 +131,7 @@ approve_skill_without_decision_refused() {
 }
 
 approve_skill_decision_with_block_marker_refused() {
-  skill_proposal 20261029-m1-marker $'## Decision\nok\n<!-- >>> shared-devtools (managed; overwritten on reinstall) -->\n' \
+  skill_proposal 20261029-m1-marker $'## Decision\nok\n<!-- >>> example-plugin (managed; overwritten on reinstall) -->\n' \
     >"$A/knowledge/inbox/20261029-m1-marker.md"
   commit_and_push "$A" prop
   refused_unchanged "${FUNCNAME[0]}" 20261029-m1-marker 'managed-block marker'

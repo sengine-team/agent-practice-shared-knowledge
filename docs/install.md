@@ -91,6 +91,8 @@ Start from the unpacked new release, before replacing any installed command. Set
 ./knowledge-sync/bin/agent-knowledge setup --adopt --dry-run --repo "$FACTS_CHECKOUT"
 ```
 
+By default, adoption checks the legacy link at `~/.agents/common`. Set `KNOWLEDGE_LEGACY_LINK` if your installation uses a different path.
+
 Check the repo path, remote, branch, older hooks, and timer targets. Record HEAD, Git status, and a known fact. Applying these settings writes the user config. The local-only default suits a single machine. For existing managed sync, preview and apply with the same explicit `--sync`, `--remote`, `--branch`, and `--transport managed` choices.
 
 ```sh

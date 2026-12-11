@@ -79,9 +79,11 @@ that follow the rename: `git branch -m main master` in the checkout, then
 Managed clients can save rejected or conflicting commits to a server conflict branch.
 Set `knowledge.regenerateInstructions` to `true` in the checkout's local Git config
 if sync and review should also invoke `install-agent-instructions` after a rule
-change. This requires that command on the client's path. The managed client can
-use the rollout alert store when configured through `ROLLOUT_DIR` or the checkout's
-`knowledge.rolloutDir` setting.
+change. This requires that command on the client's path. To handle sync alerts, set
+`KNOWLEDGE_ALERT_COMMAND` to an executable name or path, or set
+`knowledge.alertCommand` in the checkout's local Git config. The environment takes
+precedence. The command receives the alert ID, title and body as three arguments.
+If the command is unset or fails, sync tries `notify-send`, then writes to stderr.
 
 ## Review proposals with a separate SSH identity
 
