@@ -22,6 +22,7 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid
 export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 export KNOWLEDGE_HOSTNAME=test-host KNOWLEDGE_SEMANTIC_URL=''
 unset KNOWLEDGE_CONFIG KNOWLEDGE_REPO KNOWLEDGE_REMEMBER CLAUDE_PROJECT_DIR VAULT_WRITER KNOWLEDGE_WRITER
+agy_cli=$(command -v agy || true)
 # The real ~/.local/bin/knowledge-* must never stand in for the bundled copies.
 PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v -x -e "$HOME/.local/bin" -e '/home/[^/]*/.local/bin' | paste -sd:)"
 export PATH
@@ -38,6 +39,7 @@ HOME="$scratch/builder home" "$BUILD" --out "$scratch/staged" >"$scratch/build.o
 if [ "$build_code" -eq 0 ]; then mv -- "$scratch/staged" "$out"; fi
 CP="$out/claude/plugins/agent-knowledge"
 XP="$out/codex/plugins/agent-knowledge"
+AP="$out/agy/plugins/agent-knowledge"
 
 data="$scratch/data"
 proj="$scratch/work/myproj"
@@ -133,20 +135,20 @@ build_has_layout() {
   check "${FUNCNAME[0]} codex lists plugin" \
     test "$(jq -r '.plugins[0].source.path' "$out/codex/.agents/plugins/marketplace.json")" = ./plugins/agent-knowledge
   local p f
-  for p in "$CP" "$XP"; do
-    for f in bin/knowledge-remember bin/knowledge-sync bin/knowledge-review hooks/session-start mcp/knowledge-mcp; do
+  for p in "$CP" "$XP" "$AP"; do
+    for f in bin/agent-knowledge bin/knowledge-remember bin/knowledge-sync bin/knowledge-review hooks/session-start mcp/knowledge-mcp; do
       check "${FUNCNAME[0]} ${p#"$out"/} $f is 0755" test "$(mode_of "$p/$f")" = 755
     done
     for f in lib/agent-paths.sh lib/fact-check.sh lib/proposal.sh lib/secret-scan.sh lib/alert.sh \
       lib/knowledge-remember-{read,write,fact,proposal}.sh lib/config.sh lib/config.jq \
       lib/git-checkout.sh lib/review-git.sh lib/sync-git.sh lib/sync-managed.sh \
       mcp/run.py mcp/knowledge_mcp/__main__.py mcp/knowledge_mcp/tools.py mcp/knowledge_mcp/protocol.py \
-      skills/using-knowledge/SKILL.md hooks/hooks.json README.md; do
+      skills/using-knowledge/SKILL.md README.md; do
       check "${FUNCNAME[0]} ${p#"$out"/} $f is 0644" test "$(mode_of "$p/$f")" = 644
     done
     check "${FUNCNAME[0]} ${p#"$out"/} no pycache" test -z "$(find "$p" -name __pycache__)"
     check "${FUNCNAME[0]} ${p#"$out"/} only expected executables" \
-      test "$(find "$p" -type f -perm /111 | wc -l)" -eq 5
+      test "$(find "$p" -type f -perm /111 | wc -l)" -eq 6
   done
   check "${FUNCNAME[0]} claude manifest" test -f "$CP/.claude-plugin/plugin.json"
   check "${FUNCNAME[0]} claude mcp file" test -f "$CP/.mcp.json"
@@ -172,10 +174,32 @@ build_has_layout() {
     test "$(jq -r '.mcpServers.knowledge.command' "$CP/.mcp.json")" = '${CLAUDE_PLUGIN_ROOT}/mcp/knowledge-mcp'
 }
 
+agy_loads_bundle() {
+  local hook_command text
+  check 'agy has only native manifests' test ! -e "$AP/.mcp.json"
+  check 'agy has only its root hook config' test ! -e "$AP/hooks/hooks.json"
+  # shellcheck disable=SC2016 # AGY substitutes the literal placeholder in args.
+  check 'agy MCP uses bundled Python entry point' jq -e \
+    '.mcpServers.knowledge == {command:"python3",args:["${PLUGIN_ROOT}/mcp/run.py"]}' "$AP/mcp_config.json"
+  if [[ -n $agy_cli ]]; then
+    "$agy_cli" plugin validate "$AP" --strict --json >"$scratch/validation.json" || bad 'agy strict validation'
+    check 'agy discovers hook, skill and MCP' jq -e \
+      '.components | .hooks == 1 and .skills == 1 and .mcpServers == 1' "$scratch/validation.json"
+  fi
+  hook_command="$(jq -r '."agent-knowledge".SessionStart[0].command' "$AP/hooks.json")"
+  text="$(cd "$AP" && KNOWLEDGE_REPO="$data" bash -c "$hook_command" <<<"{\"cwd\":\"$proj\"}")"
+  check 'agy hook injects the project facts' jq -e \
+    '.injectSteps[0].systemMessage.systemMessage | contains("Alpha tool 1.2 is installed.")' <<<"$text"
+}
+
 build_versions_match() {
-  check "${FUNCNAME[0]} claude plugin version" test "$(jq -r .version "$CP/.claude-plugin/plugin.json")" = "$version"
-  check "${FUNCNAME[0]} codex plugin version" test "$(jq -r .version "$XP/.codex-plugin/plugin.json")" = "$version"
-  check "${FUNCNAME[0]} both named agent-knowledge" test "$(jq -r .name "$CP/.claude-plugin/plugin.json") $(jq -r .name "$XP/.codex-plugin/plugin.json")" = 'agent-knowledge agent-knowledge'
+  local local_version
+  local_version="$(jq -r .version "$AP/.antigravity-plugin/plugin.json")"
+  check "${FUNCNAME[0]} includes release and content hash" \
+    grep -Fx -- "$local_version" <<<"$version+local.${local_version##*.}"
+  check "${FUNCNAME[0]} hash is hexadecimal" grep -Eq '^[0-9a-f]{16}$' <<<"${local_version##*.}"
+  check "${FUNCNAME[0]} claude plugin version" test "$(jq -r .version "$CP/.claude-plugin/plugin.json")" = "$local_version"
+  check "${FUNCNAME[0]} codex plugin version" test "$(jq -r .version "$XP/.codex-plugin/plugin.json")" = "$local_version"
   # The default output dir is dist/<version> under the repo; build into a copy of the repo so the
   # real dist/ is left alone.
   local copy="$scratch/repo-copy" dcode=0
@@ -188,10 +212,14 @@ build_versions_match() {
   "$copy/scripts/build-plugin" >/dev/null 2>&1 || dcode=$?
   check "${FUNCNAME[0]} default build exit 0" test "$dcode" -eq 0
   check "${FUNCNAME[0]} default dir is dist/<version>" test -f "$copy/dist/$version/claude/.claude-plugin/marketplace.json"
+  local manifest="$copy/dist/$version/agy/plugins/agent-knowledge/.antigravity-plugin/plugin.json"
+  check "${FUNCNAME[0]} independent of checkout location" test "$(jq -r .version "$manifest")" = "$local_version"
+  printf '\nChanged skill.\n' >>"$copy/plugin/skills/using-knowledge/SKILL.md"
   # A rebuild replaces the old build; a foreign non-empty dir is refused.
   dcode=0
   "$copy/scripts/build-plugin" >/dev/null 2>&1 || dcode=$?
   check "${FUNCNAME[0]} rebuild exit 0" test "$dcode" -eq 0
+  check "${FUNCNAME[0]} changed bytes change cache key" test "$(jq -r .version "$manifest")" != "$local_version"
   mkdir -p "$scratch/foreign"
   echo keep >"$scratch/foreign/file"
   dcode=0
@@ -202,7 +230,7 @@ build_versions_match() {
 
 bundled_cli_finds_libs() {
   local p o c
-  for p in "$CP" "$XP"; do
+  for p in "$CP" "$XP" "$AP"; do
     c=0
     o="$("$p/bin/knowledge-remember" --repo "$data" index --project myproj 2>"$scratch/cli.err")" || c=$?
     check "${FUNCNAME[0]} ${p#"$out"/} exit 0" test "$c" -eq 0
@@ -346,7 +374,7 @@ mcp_index_query() {
 
 mcp_starts_from_bundle() {
   local p o c
-  for p in "$CP" "$XP"; do
+  for p in "$CP" "$XP" "$AP"; do
     c=0
     o="$(mcp_index_query "$p/mcp/knowledge-mcp" "$scratch/mcp.err" list)" || c=$?
     check "${FUNCNAME[0]} ${p#"$out"/} exit 0" test "$c" -eq 0
@@ -424,7 +452,7 @@ skill_has_rules() {
   done
 }
 
-for test_fn in build_has_layout build_versions_match bundled_cli_finds_libs hook_lists_project_facts \
+for test_fn in build_has_layout agy_loads_bundle build_versions_match bundled_cli_finds_libs hook_lists_project_facts \
   hook_silent_without_facts hook_silent_when_unavailable hook_caps_lines mcp_starts_from_bundle \
   source_launcher_runs_through_link skill_has_rules hook_uses_cli_project hook_uses_destination_config; do
   with_fresh_repo "$test_fn"

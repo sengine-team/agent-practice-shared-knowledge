@@ -23,9 +23,8 @@ release=$1 scratch=$2
 export PATH="$HOME/.local/bin:$PATH"
 git config --global user.name 'Release Test'
 git config --global user.email test@example.invalid
-"$release/install.sh" --user
+sh "$release/install.sh" --host none --setup
 cd "$HOME"
-agent-knowledge setup
 agent-knowledge setup
 agent-knowledge doctor
 repo="$HOME/.local/share/agent-knowledge/facts"
@@ -56,5 +55,10 @@ printf '%s\n' 'owner_email=test@example.invalid' >"$scratch/server.conf"
 "$release/knowledge-server/install-server.sh" --no-account --root "$scratch/server" \
   --keys "$scratch/enrollment" --config "$scratch/server.conf"
 [[ -x "$scratch/server/var/lib/knowledge-git/knowledge.git/hooks/pre-receive" ]]
+"$release/install.sh" --uninstall --host none
+[[ -d "$repo/.git" && -f "$HOME/.config/agent-knowledge/config.json" ]]
+for cli in agent-knowledge knowledge-remember knowledge-sync knowledge-review; do
+  [[ ! -L "$HOME/.local/bin/$cli" ]]
+done
 SMOKE
 echo 'Release archive passed offline setup, fact search, two-clone Git sync, and managed server staging.'

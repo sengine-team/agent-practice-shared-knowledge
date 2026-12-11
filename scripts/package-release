@@ -28,7 +28,7 @@ paths=(
   knowledge-mcp/bin knowledge-mcp/run.py knowledge-mcp/knowledge_mcp
   knowledge-semantic/deploy knowledge-semantic/knowledge_semantic
   knowledge-semantic/pyproject.toml knowledge-semantic/uv.lock knowledge-semantic/README.md
-  plugin scripts/build-plugin
+  plugin scripts/build-plugin scripts/install-hosts.sh scripts/install-runtime.sh
 )
 git -C "$root" archive --format=tar.gz --prefix="agent-knowledge-$version/" \
   --output="$temporary" "$revision" -- "${paths[@]}"

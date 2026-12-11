@@ -7,7 +7,9 @@ last_verified: 2026-12-07
 
 Agent Practice Shared Knowledge records verified facts as Markdown in your own Git checkout. Write and search offline, or sync with GitHub, another Git host, or a managed server. Local setup requires no agent plugin or background service.
 
-It was called Agent Knowledge until 2026-12-02. The `knowledge-*` commands, the MCP tool names, the plugin id `agent-knowledge` and the install folder `~/.local/share/agent-knowledge/` keep that name.
+It was called Agent Knowledge until 2026-12-02. The `knowledge-*` commands, MCP tool names, and plugin id `agent-knowledge` keep that name.
+
+From a release checkout or unpacked archive, run `./install.sh --setup`. It installs the four commands, registers plugins for detected hosts, and initializes your facts checkout. For a CLI-only install, use `./install.sh --host none --setup`.
 
 Start with the [installation guide](docs/install.md) for the first fact, versioned settings, hosted sync, and migration. The [command reference](knowledge-sync/README.md) explains updates and search by fact scope.
 

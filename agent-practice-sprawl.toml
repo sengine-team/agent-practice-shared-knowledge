@@ -83,6 +83,20 @@ consumers = []
 # Count specific owners before the parent path. New budgets use measured nonblank
 # source lines plus 15%, following the existing project convention.
 [[module]]
+name = "install-runtime"
+paths = ["scripts/install-runtime.sh"]
+budget_lines = 135
+reason = "Initial budget for publishing builds, migrating launchers, and recording install ownership."
+owns = "Publish and remove the staged runtime and its CLI links."
+
+[[module]]
+name = "host-registration"
+paths = ["scripts/install-hosts.sh"]
+budget_lines = 215
+reason = "Initial budget for the four host protocols and registration ownership checks."
+owns = "Register and remove host plugins, MCP servers, and hook trust."
+
+[[module]]
 name = "release"
 paths = ["install.sh", "scripts/package-release"]
 budget_lines = 130

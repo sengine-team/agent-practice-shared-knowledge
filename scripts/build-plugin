@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage the agent-knowledge plugin as a Claude marketplace and a Codex marketplace.
+# Stage agent-knowledge for Claude, Codex, Grok, and Antigravity.
 #
 # Usage: scripts/build-plugin [--out DIR]
 #
@@ -8,11 +8,12 @@
 #   claude/plugins/agent-knowledge/          .claude-plugin/plugin.json and .mcp.json
 #   codex/.agents/plugins/marketplace.json   marketplace agent-knowledge-local
 #   codex/plugins/agent-knowledge/           .codex-plugin/plugin.json (skill and hooks)
+#   agy/plugins/agent-knowledge/             Antigravity plugin with hooks.json and mcp_config.json
 # Claude discovers its bundled MCP server. For Codex, register the bundled launcher on the
 # destination with codex mcp add knowledge -- /path/to/codex/plugins/agent-knowledge/mcp/knowledge-mcp.
-# Each plugin carries bin/ (the three CLIs), lib/ (their support libraries), mcp/ (the MCP
+# Each plugin carries bin/ (the four CLIs), lib/ (their support libraries), mcp/ (the MCP
 # server and its launcher), skills/, hooks/, README.md and VERSION. Files are 0644 and scripts 0755.
-# Manifest versions come from VERSION. An existing DIR is replaced only when an earlier build made
+# Manifest versions include VERSION and a hash of the staged files. An existing DIR is replaced only when an earlier build made
 # it, or it is empty.
 # Needs jq. Prints DIR. Exit codes: 0 built; 1 refused or failed; 2 bad use.
 set -euo pipefail
@@ -67,31 +68,28 @@ cleanup() {
 }
 trap cleanup EXIT
 
-stage_plugin() { # stage_plugin DEST: the files both hosts share
+stage_plugin() { # stage_plugin DEST: the files all hosts share
   local dest="$1" f
   mkdir -p "$dest/bin" "$dest/lib" "$dest/mcp/knowledge_mcp" "$dest/skills" "$dest/hooks"
-  cp -- "$ROOT"/knowledge-sync/bin/knowledge-remember "$ROOT"/knowledge-sync/bin/knowledge-review \
+  cp -- "$ROOT"/knowledge-sync/bin/agent-knowledge "$ROOT"/knowledge-sync/bin/knowledge-remember "$ROOT"/knowledge-sync/bin/knowledge-review \
     "$ROOT"/knowledge-sync/bin/knowledge-sync "$dest/bin/"
-  cp -- "$ROOT"/knowledge-server/lib/*.sh "$ROOT"/knowledge-sync/lib/*.sh "$dest/lib/"
+  cp -- "$ROOT"/knowledge-server/lib/{agent-paths,fact-check,proposal,secret-scan}.sh \
+    "$ROOT"/knowledge-sync/lib/{adopt,alert,config,git-checkout,local-diagnostics,local-store,review-git,sync-git,sync-managed}.sh \
+    "$ROOT"/knowledge-sync/lib/knowledge-remember-{fact,proposal,read,write}.sh "$dest/lib/"
   cp -- "$ROOT/knowledge-sync/lib/config.jq" "$dest/lib/"
   cp -- "$ROOT/knowledge-mcp/run.py" "$ROOT/plugin/mcp/knowledge-mcp" "$dest/mcp/"
   cp -- "$ROOT"/knowledge-mcp/knowledge_mcp/*.py "$dest/mcp/knowledge_mcp/"
   cp -R -- "$ROOT/plugin/skills/." "$dest/skills/"
-  cp -- "$ROOT/plugin/hooks/hooks.json" "$ROOT/plugin/hooks/session-start" "$dest/hooks/"
+  cp -- "$ROOT/plugin/hooks/session-start" "$dest/hooks/"
   cp -- "$ROOT/plugin/README.md" "$dest/README.md"
   printf '%s\n' "$version" >"$dest/VERSION"
   # Nothing generated, such as __pycache__, rides along from the source tree.
   find "$dest" -name __pycache__ -prune -exec rm -rf {} +
   find "$dest" -type d -exec chmod 0755 {} +
   find "$dest" -type f -exec chmod 0644 {} +
-  for f in bin/knowledge-remember bin/knowledge-review bin/knowledge-sync hooks/session-start mcp/knowledge-mcp; do
+  for f in bin/agent-knowledge bin/knowledge-remember bin/knowledge-review bin/knowledge-sync hooks/session-start mcp/knowledge-mcp; do
     chmod 0755 "$dest/$f"
   done
-}
-
-with_version() { # with_version SRC DEST: copy a JSON manifest with .version set
-  jq --arg v "$version" '. + {version: $v}' "$1" >"$2"
-  chmod 0644 "$2"
 }
 
 json_file() { # json_file DEST JQ-FILTER: write a generated JSON file
@@ -103,7 +101,8 @@ json_file() { # json_file DEST JQ-FILTER: write a generated JSON file
 cp_root="$stage/claude/plugins/$PLUGIN"
 stage_plugin "$cp_root"
 mkdir -p "$cp_root/.claude-plugin" "$stage/claude/.claude-plugin"
-with_version "$ROOT/plugin/.claude-plugin/plugin.json" "$cp_root/.claude-plugin/plugin.json"
+install -m 0644 "$ROOT/plugin/.claude-plugin/plugin.json" "$cp_root/.claude-plugin/plugin.json"
+install -m 0644 "$ROOT/plugin/hooks/hooks.json" "$cp_root/hooks/hooks.json"
 cp -- "$ROOT/plugin/.mcp.json" "$cp_root/.mcp.json"
 chmod 0644 "$cp_root/.mcp.json"
 # shellcheck disable=SC2016 # a jq filter; $name and $plugin are jq variables
@@ -124,7 +123,8 @@ json_file "$stage/claude/.claude-plugin/marketplace.json" '{
 xp_root="$stage/codex/plugins/$PLUGIN"
 stage_plugin "$xp_root"
 mkdir -p "$xp_root/.codex-plugin" "$stage/codex/.agents/plugins"
-with_version "$ROOT/plugin/.codex-plugin/plugin.json" "$xp_root/.codex-plugin/plugin.json"
+install -m 0644 "$ROOT/plugin/.codex-plugin/plugin.json" "$xp_root/.codex-plugin/plugin.json"
+install -m 0644 "$ROOT/plugin/hooks/hooks.json" "$xp_root/hooks/hooks.json"
 # shellcheck disable=SC2016 # a jq filter; $name and $plugin are jq variables
 json_file "$stage/codex/.agents/plugins/marketplace.json" '{
   name: $name,
@@ -137,7 +137,23 @@ json_file "$stage/codex/.agents/plugins/marketplace.json" '{
   }]
 }'
 
-printf 'agent-knowledge plugin build %s\n' "$version" >"$stage/$MARKER"
+ap_root="$stage/agy/plugins/$PLUGIN"
+stage_plugin "$ap_root"
+mkdir -p "$ap_root/.antigravity-plugin"
+install -m 0644 "$ROOT/plugin/.antigravity-plugin/plugin.json" "$ap_root/.antigravity-plugin/plugin.json"
+install -m 0644 "$ROOT/plugin/hooks.json" "$ROOT/plugin/mcp_config.json" "$ap_root/"
+
+# Hash relative paths and bytes so moving a checkout keeps host cache keys stable.
+digest="$(cd "$stage" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum -z | sha256sum)"
+local_version="$version+local.${digest:0:16}"
+if [[ $version == *+* ]]; then local_version="$version.local.${digest:0:16}"; fi
+for manifest in "$cp_root/.claude-plugin/plugin.json" "$xp_root/.codex-plugin/plugin.json" "$ap_root/.antigravity-plugin/plugin.json"; do
+  jq --arg v "$local_version" '.version = $v' "$manifest" >"$manifest.new"
+  chmod 0644 "$manifest.new"
+  mv -T -- "$manifest.new" "$manifest"
+done
+
+printf 'agent-knowledge plugin build %s\n' "$local_version" >"$stage/$MARKER"
 find "$stage" -type d -exec chmod 0755 {} +
 chmod 0644 "$stage/$MARKER"
 

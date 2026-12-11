@@ -19,19 +19,11 @@ behavior still needs a live check.
 
 ## Install in Grok
 
-Set `markets` to the absolute path to the built marketplaces on the destination
-machine. Install the Claude-format plugin and explicitly trust it.
+From the release checkout or unpacked archive, install the Grok plugin and register its MCP server. Then check the plugin details and MCP connection.
 
 ```sh
-grok plugin install "$markets/claude/plugins/agent-knowledge" --trust
+./install.sh --host grok
 grok plugin details agent-knowledge
-```
-
-If a new session lacks the `knowledge` tools, register the launcher directly.
-Check its connection with `grok mcp doctor`.
-
-```sh
-grok mcp add knowledge -- "$markets/claude/plugins/agent-knowledge/mcp/knowledge-mcp"
 grok mcp doctor knowledge
 ```
 

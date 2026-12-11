@@ -5,66 +5,28 @@ last_verified: 2026-12-07
 ---
 # agent-knowledge plugin
 
-Claude Code and Codex can search and write facts in the same checkout as the CLI. The
-plugin bundles the `using-knowledge` skill, `knowledge-remember`, `knowledge-review`,
-`knowledge-sync`, and an MCP server with `knowledge_search`, `knowledge_index`,
+Claude Code, Codex, Grok, and Antigravity can search and write facts in the same checkout as the CLI. The
+plugin bundles the `using-knowledge` skill, the four CLI commands, and an MCP server. The server provides `knowledge_search`, `knowledge_index`,
 `knowledge_show`, `knowledge_fact`, and `knowledge_propose`.
 
 ## Register one host
 
-Set up your local fact store first. Run `scripts/build-plugin` from the release to
-build both marketplaces under `dist/<version>/`. Keep that directory at a stable path on the destination
-machine. You can build the marketplaces on another machine and copy them over.
-Set `markets` to the absolute path of that directory on the destination.
-The launcher and CLI need Python 3.13 or later, Bash, Git, and jq on the destination.
-
-Add the Claude Code marketplace, install the plugin, and check its MCP connection.
+Run the installer from a release checkout or unpacked archive. Select your host by name. Add `--setup` if you need a local facts checkout.
 
 ```sh
-claude plugin marketplace add "$markets/claude"
-claude plugin install agent-knowledge@agent-knowledge-local
-claude mcp list
+./install.sh --host codex --setup
 ```
 
-Claude loads the bundled MCP launcher from the plugin root. In Codex, the plugin
-provides the skill and hook. Register the MCP launcher by its destination path.
+Use `--host claude`, `--host codex`, `--host grok`, or `--host agy` for one host. Omit `--host` to register every supported host on your PATH. The MCP launcher needs Python 3.13 or later. Installation requires Bash, Git, jq, flock, and standard GNU command-line utilities.
 
-```sh
-codex plugin marketplace add "$markets/codex"
-codex plugin add agent-knowledge@agent-knowledge-local
-agent-ops trust-codex-hooks --plugin agent-knowledge@agent-knowledge-local
-codex mcp add knowledge -- "$markets/codex/plugins/agent-knowledge/mcp/knowledge-mcp"
-codex mcp get knowledge
-```
+| Host | How the installer connects the plugin | How to check |
+| --- | --- | --- |
+| Claude Code | Adds the local marketplace. The plugin declares its bundled MCP server. | Run `claude mcp list`. |
+| Codex | Adds the local marketplace and registers the `knowledge` MCP server. Runs `agent-ops trust-codex-hooks` when available. | Run `codex mcp get knowledge`. If Codex asks to review the SessionStart hook, open `/hooks`. |
+| Grok | Installs the trusted Claude-format plugin and registers the launcher for the current user. | Run `grok mcp doctor knowledge`. |
+| Antigravity | Installs the staged Antigravity bundle, which includes the skill, SessionStart hook, and MCP configuration. | Run `agy plugin list`. |
 
-Each install changes the hooks' content hash, so `agent-ops trust-codex-hooks` trusts the
-SessionStart hook again; without it, new Codex sessions stop at "Hooks need review". Run it
-after every reinstall. If a session still asks, approve the hook with `/hooks`. If you move the
-marketplace directory, update the marketplace and the MCP registration to point to
-the new paths. To remove the Codex MCP registration, run `codex mcp remove knowledge`.
-
-Grok uses the Claude-format plugin. Install and trust it with one command.
-
-```sh
-grok plugin install "$markets/claude/plugins/agent-knowledge" --trust
-```
-
-If a new Grok session lacks the tools, register the launcher directly and check
-its connection.
-
-```sh
-grok mcp add knowledge -- "$markets/claude/plugins/agent-knowledge/mcp/knowledge-mcp"
-grok mcp doctor knowledge
-```
-
-Grok's SessionStart delivery to the model remains unverified. To list a team’s facts, call
-`knowledge_index` with `{"scope":"team:platform"}`. The `project` argument still accepts a repository name.
-
-Antigravity (`agy`) loads the plugin directly (including the `using-knowledge` skill and `SessionStart` hook):
-
-```sh
-agy plugin install /path/to/agent-practice-shared-knowledge/plugin
-```
+Grok's SessionStart delivery to the model remains unverified. To list a team’s facts, call `knowledge_index` with `{"scope":"team:platform"}`. The `project` argument still accepts a repository name.
 
 ## Use the configured facts
 

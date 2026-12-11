@@ -84,6 +84,9 @@ else
     . "$here/../lib/adopt.sh"
   fi
   release="$(cd -- "$here/../.." && pwd -P)"
+  # Setup must keep user data outside every build the installer can remove.
+  prefix=$(realpath -m -- "${XDG_DATA_HOME:-$HOME/.local/share}/agent-practices/agent-practice-shared-knowledge")
+  if [[ $here == "$prefix/"* && -f $prefix/.installer ]]; then release=$prefix; fi
   settings="$(ak_config_resolve --allow-missing --snapshot "${options[@]}")" || exit 2
   local_setup "$settings" "$release" "$adopt" "$dry_run"
 fi

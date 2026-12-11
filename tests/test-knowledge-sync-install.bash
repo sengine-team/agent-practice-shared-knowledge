@@ -12,18 +12,22 @@ unset KNOWLEDGE_CONFIG KNOWLEDGE_REPO
 mkdir -p "$HOME"
 release="$scratch/unpacked release"
 mkdir -p "$release"
-cp -r "$root"/{install.sh,VERSION,knowledge-sync,knowledge-server} "$release/"
+mkdir -p "$release"/{scripts,knowledge-mcp}
+cp -r "$root"/{install.sh,VERSION,knowledge-sync,knowledge-server,plugin} "$release/"
+cp "$root"/scripts/{build-plugin,install-hosts.sh,install-runtime.sh} "$release/scripts/"
+cp -r "$root"/knowledge-mcp/{run.py,knowledge_mcp} "$release/knowledge-mcp/"
 
 "$release/install.sh" --user
 "$release/install.sh" --user
 bin="$HOME/.local/bin"
 receipt="$XDG_STATE_HOME/installed-components/agent-knowledge"
+stage="$XDG_DATA_HOME/agent-practices/agent-practice-shared-knowledge/current"
 for name in agent-knowledge knowledge-remember knowledge-sync knowledge-review; do
-  [[ "$(readlink "$bin/$name")" == "$release/knowledge-sync/bin/$name" ]]
+  [[ "$(readlink "$bin/$name")" == "$stage/claude/plugins/agent-knowledge/bin/$name" ]]
 done
 [[ "$(cat "$receipt/source")" == "$release" ]]
 [[ "$(cat "$receipt/version")" == "$(cat "$release/VERSION")" ]]
-[[ ! -e "$HOME/.ssh" && ! -e "$HOME/.agents" && ! -e "$XDG_CONFIG_HOME" && ! -e "$XDG_DATA_HOME" ]]
+[[ ! -e "$HOME/.ssh" && ! -e "$HOME/.agents" && ! -e "$XDG_CONFIG_HOME" && ! -e "$XDG_DATA_HOME/agent-knowledge" ]]
 "$bin/agent-knowledge" setup
 "$bin/agent-knowledge" doctor
 "$bin/knowledge-sync" >"$scratch/sync-off" 2>&1

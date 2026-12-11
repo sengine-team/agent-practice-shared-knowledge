@@ -15,16 +15,15 @@ Use Linux with Bash, Git, jq, flock, and standard GNU command-line utilities. A 
 
 ### Get a release checkout
 
-Choose a release tag when building from a source checkout. Obtain the versioned archive directly, or build it from that checkout with `just package`. Unpack it in a permanent, user-owned release directory. The installed commands refer back to that directory. Run the following from the unpacked release.
+When building from a source checkout, choose a release tag. Obtain the versioned archive directly, or build it from that checkout with `just package`. Run the installer from the tagged checkout or unpacked archive. It copies the runtime into `${XDG_DATA_HOME:-$HOME/.local/share}/agent-practices/agent-practice-shared-knowledge/`. It links `agent-knowledge`, `knowledge-remember`, `knowledge-sync`, and `knowledge-review` into `~/.local/bin`.
 
 ## Steps
 
 ### Create a local facts checkout
 
 ```sh
-./install.sh --user
+./install.sh --setup
 export PATH="$HOME/.local/bin:$PATH"
-agent-knowledge setup
 agent-knowledge doctor
 printf '%s\n' 'The guide is in docs/.' |
   knowledge-remember fact guide-location --writer agent:demo --scope project:sample
@@ -33,6 +32,20 @@ knowledge-remember show guide-location
 ```
 
 Setup initializes the checkout on `main`. If identity settings are missing, follow its diagnostic and rerun setup. Repeating setup reuses the same checkout.
+
+### Choose hosts or preview an install
+
+By default, `--host auto` registers plugins for each supported host on your PATH. The CLI install also works on machines without an agent host. The plugin MCP server needs Python 3.13 or later.
+
+| Command | Result |
+| --- | --- |
+| `./install.sh --host codex,agy --dry-run` | Preview installation for Codex and Antigravity without changing files or registrations. |
+| `./install.sh --host claude --host grok` | Register Claude Code and Grok. An explicitly selected host must be on your PATH. |
+| `./install.sh --host all` | Require all four host commands before installing. |
+| `./install.sh --host none` | Install the commands and skip host registration. The aliases `--cli-only` and `--user` do the same. |
+| `./install.sh --host codex --skip-cli` | Install the Codex integration and skip the command links. |
+
+Add `--setup` to initialize a facts checkout during installation. Otherwise, run `agent-knowledge setup` when you are ready. From a release checkout, `just install` accepts the same flags.
 
 ### Upgrade a shared store to typed scopes
 
@@ -74,7 +87,7 @@ In `manual` mode, facts commit locally until you run `knowledge-sync`. Select `o
 
 ### Schedule Git sync
 
-With manual or on-write sync enabled, Linux users who have a systemd user manager can schedule the same command every five minutes. Run these commands from the unpacked release. The service reads the default user config. For a custom file, set `KNOWLEDGE_CONFIG` to its absolute path in a service drop-in.
+With manual or on-write sync enabled, Linux users with a systemd user manager can schedule the same command every five minutes. Run these commands from a release directory you will keep. Systemd links directly to the unit files. The service reads the default user config. For a custom file, set `KNOWLEDGE_CONFIG` to its absolute path in a service drop-in.
 
 ```sh
 systemctl --user link "$PWD/knowledge-sync/systemd/knowledge-sync.service" "$PWD/knowledge-sync/systemd/knowledge-sync.timer"
@@ -87,7 +100,7 @@ To stop scheduled sync, run `systemctl --user disable --now knowledge-sync.timer
 
 ### Add optional services
 
-- Build the agent adapters with `scripts/build-plugin` and register only the host you use. Follow the destination-specific registration steps in the [agent plugin guide](../plugin/README.md).
+- To add a host later, rerun the installer with its name, such as `./install.sh --host codex`. To check the connection, see the [agent plugin guide](../plugin/README.md).
 - To enable semantic search, set `semantic.enabled` to `true` and `semantic.url` to your service endpoint. The service indexes the checkout on its own host. An empty `KNOWLEDGE_SEMANTIC_URL` or the per-query `--keyword` option selects local keyword search. See the [semantic service guide](../knowledge-semantic/README.md).
 
 ### Adopt an existing checkout
@@ -107,12 +120,14 @@ Check the repo path, remote, branch, older hooks, and timer targets. Record HEAD
 ./knowledge-sync/bin/agent-knowledge doctor
 ```
 
-Before cutover, save the previous launchers, receipt, and config. Record which jobs are enabled and running. Move aside only the command links and receipt the new installer would replace, then run `./install.sh --user`. Verify the installed commands against the original checkout and test each retained integration before switching the next machine.
+Before cutover, save the previous launchers, receipt, and config. Record which jobs are enabled and running. Run `./install.sh --host none` to migrate command links recorded by the previous installer. If the installer reports a conflicting launcher, inspect it before moving it aside. Verify the installed commands against the original checkout. Test each retained integration before switching the next machine.
 
 ## Verification
 
 The sample search prints `guide-location [sample]: The guide is in docs/.`. Use `show` to verify its writer and contents. For hosted sync, check the remote branch and read the same fact from a second clone. For an adapter, list the sample project's facts in a new session.
 
 ## Rollback
+
+Run `./install.sh --uninstall --dry-run` to preview removal. Run `./install.sh --uninstall` to remove the installed commands and registrations for detected hosts. To remove one host and keep the commands, run `./install.sh --uninstall --host codex --skip-cli`. Replace `codex` with the host name. The installer retains the runtime while registered hosts or command links need it. Your configuration and facts checkout stay in place.
 
 Keep the previous release and record which command links, hook files, user units, and plugin registrations were in use before changing them. Stop newly enabled jobs, restore the earlier config and launchers, then restore the prior integrations and timer state. Verify the old CLI reads the same facts checkout and any pending commits are present.

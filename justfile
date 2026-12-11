@@ -9,6 +9,11 @@ SPRAWL := 'agent-practice-sprawl'
 default:
     @just --list --unsorted
 
+# Install the CLI and selected host plugins
+[positional-arguments]
+install *ARGS:
+    ./install.sh "$@"
+
 # Full gate; run before every commit
 ci:
     @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv _ci
@@ -49,11 +54,11 @@ lint-bash:
     new_tests=(tests/test-knowledge-plugin.bash tests/test-knowledge-docs.bash
       tests/test-knowledge-semantic-install.bash tests/test-knowledge-project-names.bash
       tests/test-knowledge-config.bash tests/test-knowledge-local.bash tests/test-knowledge-adopt.bash
-      tests/test-knowledge-build-scratch.bash)
+      tests/test-knowledge-build-scratch.bash tests/test-knowledge-install-unified.bash tests/test-knowledge-install-hosts.bash)
     # Bash files written in this repo: ShellCheck and shfmt -i 2 -ci. Add each new file here.
     new_bash=(plugin/hooks/session-start plugin/mcp/knowledge-mcp knowledge-mcp/bin/knowledge-mcp
       scripts/build-plugin scripts/package-release scripts/with-build-scratch.sh scripts/clean-build-scratch
-      scripts/check-diagrams
+      scripts/check-diagrams scripts/install-hosts.sh scripts/install-runtime.sh
       tests/release-smoke.bash install.sh
       knowledge-sync/bin/agent-knowledge knowledge-sync/lib/config.sh "${new_tests[@]}")
     client_libs=(knowledge-sync/lib/knowledge-remember-*.sh knowledge-sync/lib/adopt.sh
