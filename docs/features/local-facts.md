@@ -1,0 +1,39 @@
+---
+kind: feature
+status: active
+last_verified: 2026-12-11
+actors: [human, llm]
+surfaces: [cli]
+---
+# Record and retrieve a local fact
+
+Record a checked observation once and retrieve it by slug or search term.
+
+## Sub-features
+
+- `feat.record` (human, llm / cli) commits a fact with its writer and optional project.
+- `feat.lookup` (human, llm / cli) finds a fact and opens its full text.
+
+## How to get to it
+
+Create a local store with `agent-knowledge setup`. Then run `agent-knowledge doctor`
+to check the checkout and Git identity. Use `knowledge-remember` for reads and writes.
+
+## Driving it
+
+1. Search first with `knowledge-remember search --keyword guide`.
+2. Pipe `The guide is in docs.` to `knowledge-remember fact guide-location --project example`
+   with the acting agent's writer set. Expect `knowledge/facts/guide-location.md`.
+3. Run `knowledge-remember search --project example --keyword guide`. The result
+   includes `guide-location [example]: The guide is in docs.`.
+4. Open it with `knowledge-remember show guide-location`. Check the writer,
+   project and full body. The same slug works with the MCP tool `knowledge_show`.
+
+## Gotchas
+
+Git author and committer identities are separate from the fact's writer.
+Set the writer with `--writer` or `VAULT_WRITER`.
+
+Recheck an existing fact before using `--update`.
+
+Local setup defaults to offline storage.

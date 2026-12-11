@@ -11,6 +11,7 @@ It was called Agent Knowledge until 2026-12-02. The `knowledge-*` commands, the 
 
 Start with the [installation guide](docs/install.md) for the first fact, versioned settings, hosted sync, and migration. The [command reference](knowledge-sync/README.md) explains updates and project-ranked search.
 
+- [Feature map](docs/features/README.md) lists the workflows verified in disposable checkouts.
 - [Agent plugins](plugin/README.md) connect supported hosts to the same commands.
 - [Semantic search](knowledge-semantic/README.md) adds an optional model-backed search service.
 - [Managed Git](knowledge-server/README.md) gives an operator separate agent, approver, and owner roles.
