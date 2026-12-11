@@ -4,19 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import os
-import re
 import subprocess
 from dataclasses import dataclass
 from io import BytesIO
 from typing import TYPE_CHECKING
+
+from knowledge_semantic.contracts import PROJECT_RE, SCOPE_RE
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 FACTS_SUBDIR = "knowledge/facts"
 GIT_TIMEOUT_SECONDS = 10
-PROJECT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
-SCOPE_RE = re.compile(r"[a-z]+:([A-Za-z0-9_][A-Za-z0-9._-]{0,99})")
 _PROJECT_KEY = "project:"
 _SCOPE_KEY = "scope:"
 

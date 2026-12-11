@@ -29,6 +29,16 @@ to check the checkout and Git identity. Use `knowledge-remember` for reads and w
 4. Open it with `knowledge-remember show guide-location`. Check the writer,
    scope and full body. The same slug works with the MCP tool `knowledge_show`.
 
+## Name a scope
+
+A scope is `KIND:NAME`. KIND is one or more lowercase letters. NAME starts with a letter, digit, or underscore, then up to 99 more of those characters, plus dots and hyphens.
+
+The usual kinds are host, division, team, project, domain, and topic. Any other lowercase kind is accepted. `Team:ops` and `host:../x` are rejected.
+
+The command exits 2 and prints `knowledge-remember: bad scope: Team:ops (expected KIND:NAME)`. A receive hook that stores a bad scope prints `fact scope must be KIND:NAME`.
+
+`--project NAME` is the older spelling of `project:NAME`. Pass at most one of `--scope`, `--project`, and `--all`.
+
 ## Gotchas
 
 Git author and committer identities are separate from the fact's writer.

@@ -29,12 +29,92 @@ pytest_timeout = false
 max_unpushed_commits = 30
 
 [[module]]
-name = "tests-records"
+name = "tests-remember"
 paths = []
-tests = ["tests/test-knowledge-remember.bash", "tests/test-knowledge-review.bash"]
-budget_lines = 1712
-reason = "1488 measured test lines plus 15%, rounded up."
-owns = "Test fact and proposal recording, local search, and proposal review."
+tests = ["tests/test-knowledge-remember.bash"]
+budget_lines = 1188
+reason = "1033 measured test lines plus 15%, rounded up."
+owns = "Test fact recording, scoped search, and semantic fusion through the CLI."
+
+[[module]]
+name = "tests-review"
+paths = []
+tests = ["tests/test-knowledge-review.bash"]
+budget_lines = 592
+reason = "514 measured test lines plus 15%, rounded up."
+owns = "Test proposal audit, approval, and rejection."
+
+[[module]]
+name = "tests-sync"
+paths = []
+tests = ["tests/test-knowledge-sync.bash"]
+budget_lines = 787
+reason = "684 measured test lines plus 15%, rounded up."
+owns = "Test managed sync, recovery, and the sync lock."
+
+[[module]]
+name = "tests-semantic-index"
+paths = []
+tests = ["knowledge-semantic/tests/test_index.py"]
+budget_lines = 598
+reason = "520 measured test lines plus 15%, rounded up."
+owns = "Test index refresh and scoped semantic ranking."
+
+[[module]]
+name = "tests-mcp-tools"
+paths = []
+tests = ["knowledge-mcp/tests/test_tools.py"]
+budget_lines = 506
+reason = "440 measured test lines plus 15%, rounded up."
+owns = "Test the MCP tool arguments and CLI calls."
+
+[[module]]
+name = "tests-plugin"
+paths = []
+tests = ["tests/test-knowledge-plugin.bash"]
+budget_lines = 498
+reason = "433 measured test lines plus 15%, rounded up."
+owns = "Test plugin packaging and session-start behavior."
+
+[[module]]
+name = "tests-receive"
+paths = []
+tests = ["tests/test-knowledge-pre-receive.bash"]
+budget_lines = 452
+reason = "393 measured test lines plus 15%, rounded up."
+owns = "Test the receive hook's fact, scope, and role checks."
+
+[[module]]
+name = "tests-install-server"
+paths = []
+tests = ["tests/test-knowledge-install-server.bash"]
+budget_lines = 428
+reason = "372 measured test lines plus 15%, rounded up."
+owns = "Test server installation and enrolled SSH roles."
+
+[[module]]
+name = "tests-semantic-http"
+paths = []
+tests = ["knowledge-semantic/tests/test_server.py"]
+budget_lines = 411
+reason = "357 measured test lines plus 15%, rounded up."
+owns = "Test the semantic HTTP search and health routes."
+
+[[module]]
+name = "tests-docs"
+paths = []
+tests = ["tests/test-knowledge-docs.bash"]
+budget_lines = 333
+reason = "289 measured test lines plus 15%, rounded up."
+owns = "Test user-facing command help and documented flags."
+
+[[module]]
+name = "tests-mcp-protocol"
+paths = []
+tests = ["knowledge-mcp/tests/test_protocol.py"]
+budget_lines = 322
+reason = "280 measured test lines plus 15%, rounded up."
+owns = "Test JSON-RPC framing and scope-selector errors."
 
 [[module]]
 name = "tests"
@@ -45,7 +125,6 @@ reason = "Set by sprawl init 2026-11-27: current size plus 15%. Owner to review.
 [[module]]
 name = "knowledge-mcp-protocol"
 paths = ["knowledge-mcp/knowledge_mcp/protocol.py"]
-tests = ["knowledge-mcp/tests/test_protocol.py"]
 budget_lines = 434
 reason = "377 measured lines (127 source and 250 test) plus 15%, rounded up."
 owns = "Frame newline-delimited JSON-RPC 2.0 MCP requests and responses over stdio."
@@ -62,9 +141,24 @@ capabilities = ["subprocess"]
 consumers = []
 
 [[module]]
+name = "semantic-embedder"
+paths = ["knowledge-semantic/knowledge_semantic/embedder.py"]
+budget_lines = 57
+reason = "49 measured lines plus 15%, rounded up."
+owns = "Turn fact text into vectors for semantic search."
+consumers = ["knowledge_semantic"]
+
+[[module]]
+name = "semantic-contracts"
+paths = ["knowledge-semantic/knowledge_semantic/contracts.py"]
+budget_lines = 22
+reason = "19 measured lines plus 15%, rounded up."
+owns = "The shared KIND:NAME grammar and the focus a ranked search applies."
+consumers = ["knowledge_semantic", "knowledge-semantic-http"]
+
+[[module]]
 name = "knowledge-semantic-http"
 paths = ["knowledge-semantic/knowledge_semantic/server.py"]
-tests = ["knowledge-semantic/tests/test_server.py"]
 budget_lines = 612
 reason = "532 measured lines (204 source and 328 test) plus 15%, rounded up."
 owns = "Serve the semantic search and health HTTP endpoints and throttle background index refreshes."
@@ -90,6 +184,14 @@ reason = "Initial budget for publishing builds, migrating launchers, and recordi
 owns = "Publish and remove the staged runtime and its CLI links."
 
 [[module]]
+name = "host-receipt"
+paths = ["scripts/install-host-receipt.sh"]
+budget_lines = 40
+reason = "34 measured lines plus 15%, rounded up."
+owns = "Remember the marketplace paths registered for one host."
+consumers = ["host-registration"]
+
+[[module]]
 name = "host-registration"
 paths = ["scripts/install-hosts.sh"]
 budget_lines = 215
@@ -97,8 +199,15 @@ reason = "Initial budget for the four host protocols and registration ownership 
 owns = "Register and remove host plugins, MCP servers, and hook trust."
 
 [[module]]
+name = "package-release"
+paths = ["scripts/package-release"]
+budget_lines = 42
+reason = "36 measured lines plus 15%, rounded up."
+owns = "Build the portable source archive from the current commit."
+
+[[module]]
 name = "release"
-paths = ["install.sh", "scripts/package-release"]
+paths = ["install.sh"]
 budget_lines = 130
 reason = "Package and install the CLI archive, including its user receipt."
 owns = "Build the portable archive and install its local commands."
@@ -190,11 +299,27 @@ reason = "Review uses a separate Git transaction to approve or reject a proposal
 owns = "Apply or reject a proposal and publish the reviewed commit."
 
 [[module]]
+name = "operator-alert"
+paths = ["knowledge-sync/lib/alert.sh"]
+budget_lines = 22
+reason = "19 measured lines plus 15%, rounded up."
+owns = "Tell the operator when managed sync is stuck or saved a conflict."
+consumers = ["managed-sync"]
+
+[[module]]
 name = "managed-sync"
-paths = ["knowledge-sync/lib/alert.sh", "knowledge-sync/lib/sync-managed*.sh"]
+paths = ["knowledge-sync/lib/sync-managed.sh", "knowledge-sync/lib/sync-managed-gate.sh"]
 budget_lines = 201
 reason = "Managed transport adds role-aware recovery and operator alerts."
 owns = "Recover managed-server conflicts and alert the operator."
+
+[[module]]
+name = "git-net"
+paths = ["knowledge-sync/lib/git-net.sh"]
+budget_lines = 12
+reason = "10 measured lines plus 15%, rounded up."
+owns = "Bound remote Git calls and scrub URLs from their errors."
+consumers = ["knowledge-sync-checkout"]
 
 [[module]]
 name = "knowledge-sync-checkout"

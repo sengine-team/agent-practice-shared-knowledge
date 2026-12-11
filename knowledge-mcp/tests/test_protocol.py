@@ -9,13 +9,18 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from knowledge_mcp.protocol import handle_message, serve
-from knowledge_mcp.tools import LINES_PREFIX
+from knowledge_mcp.protocol import bind_tools, handle_message, serve
+from knowledge_mcp.tools import LINES_PREFIX, TOOL_DEFINITIONS, call_tool
 
 if TYPE_CHECKING:
-    from knowledge_mcp.tools import Json
+    from knowledge_mcp.protocol import Json
 
 RUN_PY = Path(__file__).resolve().parent.parent / "run.py"
+
+
+@pytest.fixture(autouse=True)
+def _bound_tools() -> None:
+    bind_tools(TOOL_DEFINITIONS, call_tool)
 
 
 def _request(

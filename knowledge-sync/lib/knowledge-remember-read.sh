@@ -79,11 +79,10 @@ query_search_index() ( # Use a disposable index for edits and untracked drafts.
     tmpdb="$(mktemp "$db.XXXXXX")" || return 1
     trap 'rm -f -- "$tmpdb"' EXIT
     if [[ -n $changes ]]; then
-      build_search_index "$tmpdb" "" || return 1
-      db="$tmpdb"
+      build_search_index "$tmpdb" "" && db="$tmpdb"
     else
-      build_search_index "$tmpdb" "$head" && mv -fT -- "$tmpdb" "$db" || return 1
-    fi
+      build_search_index "$tmpdb" "$head" && mv -fT -- "$tmpdb" "$db"
+    fi || return 1
   fi
   sqlite3 -readonly "$db" "select first from facts where facts match $(sql_quote "$query") order by bm25(facts, 3.0, 1.0) limit 40" 2>/dev/null
 )

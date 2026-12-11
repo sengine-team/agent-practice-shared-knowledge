@@ -6,10 +6,14 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from knowledge_mcp.tools import LINES_PREFIX, SHOW_PREFIX, Json, ToolOutcome, call_tool
+from knowledge_mcp.tools import LINES_PREFIX, SHOW_PREFIX, ToolOutcome, call_tool
+
+if TYPE_CHECKING:
+    from knowledge_mcp.protocol import Json
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REAL_CLI = REPO_ROOT / "knowledge-sync" / "bin" / "knowledge-remember"

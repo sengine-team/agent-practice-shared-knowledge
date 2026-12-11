@@ -22,24 +22,9 @@
     "boundary-edges-full": {},
     "clones": {},
     "edges": {
-      "knowledge-mcp-protocol -> knowledge_mcp : knowledge-mcp/knowledge_mcp/tools.py": {
-        "accepted": "2026-12-10",
-        "reason": "Existing protocol.py import of TOOL_DEFINITIONS, Json, and call_tool crosses new knowledge-mcp-protocol boundary (h-20261210-1443-40d6)",
-        "value": 1
-      },
-      "knowledge-semantic-http -> knowledge_semantic : knowledge-semantic/knowledge_semantic/embedder.py": {
-        "accepted": "2026-12-10",
-        "reason": "Existing server.py type import of Embedder crosses new knowledge-semantic-http boundary (h-20261210-1443-40d6)",
-        "value": 1
-      },
-      "knowledge-semantic-http -> knowledge_semantic : knowledge-semantic/knowledge_semantic/facts.py": {
-        "accepted": "2026-12-10",
-        "reason": "Existing server.py import of PROJECT_RE crosses new knowledge-semantic-http boundary (h-20261210-1443-40d6)",
-        "value": 1
-      },
-      "knowledge-semantic-http -> knowledge_semantic : knowledge-semantic/knowledge_semantic/index.py": {
-        "accepted": "2026-12-10",
-        "reason": "Existing server.py import of Index and head_commit crosses new knowledge-semantic-http boundary (h-20261210-1443-40d6)",
+      "knowledge-semantic-http -> semantic-contracts : knowledge-semantic/knowledge_semantic/contracts.py": {
+        "accepted": "2026-12-11",
+        "reason": "HTTP and the semantic service import the shared scope grammar, and the service imports the extracted embedder.",
         "value": 1
       },
       "knowledge_mcp -> knowledge-mcp-protocol : knowledge-mcp/knowledge_mcp/protocol.py": {
@@ -51,31 +36,64 @@
         "accepted": "2026-12-10",
         "reason": "Existing cli.py import of HTTP server entry points crosses new knowledge-semantic-http boundary (h-20261210-1443-40d6)",
         "value": 1
+      },
+      "knowledge_semantic -> semantic-contracts : knowledge-semantic/knowledge_semantic/contracts.py": {
+        "accepted": "2026-12-11",
+        "reason": "HTTP and the semantic service import the shared scope grammar, and the service imports the extracted embedder.",
+        "value": 1
+      },
+      "knowledge_semantic -> semantic-embedder : knowledge-semantic/knowledge_semantic/embedder.py": {
+        "accepted": "2026-12-11",
+        "reason": "HTTP and the semantic service import the shared scope grammar, and the service imports the extracted embedder.",
+        "value": 1
       }
     },
     "exceptions": {},
     "fork-or-upstream": {},
-    "functions": {
-      "knowledge-mcp/knowledge_mcp/tools.py::_build": {
-        "value": 18
-      },
-      "knowledge-semantic/knowledge_semantic/index.py::refresh": {
-        "value": 18
-      }
-    },
+    "functions": {},
     "module-capability": {},
     "module-cluster": {
+      "build-scratch::clusters": {
+        "value": 0
+      },
       "checkout-setup::clusters": {
         "value": 0
       },
+      "diagrams::clusters": {
+        "value": 0
+      },
+      "git-net::clusters": {
+        "value": 0
+      },
+      "host-receipt::clusters": {
+        "value": 0
+      },
+      "host-registration::clusters": {
+        "value": 0
+      },
+      "install-runtime::clusters": {
+        "value": 0
+      },
+      "knowledge-mcp-protocol::clusters": {
+        "value": 0
+      },
+      "knowledge-semantic-http::clusters": {
+        "value": 0
+      },
+      "knowledge-server-receive-validation::clusters": {
+        "value": 0
+      },
       "knowledge-server::clusters": {
+        "value": 0
+      },
+      "knowledge-sync-checkout::clusters": {
         "value": 0
       },
       "knowledge-sync::clusters": {
         "value": 0
       },
       "knowledge_mcp::clusters": {
-        "value": 1
+        "value": 0
       },
       "knowledge_semantic::clusters": {
         "value": 1
@@ -83,10 +101,19 @@
       "managed-sync::clusters": {
         "value": 0
       },
+      "operator-alert::clusters": {
+        "value": 0
+      },
+      "package-release::clusters": {
+        "value": 0
+      },
       "plugin::clusters": {
         "value": 0
       },
       "record-validation::clusters": {
+        "value": 0
+      },
+      "records-retrieval::clusters": {
         "value": 0
       },
       "records::clusters": {
@@ -98,10 +125,52 @@
       "review::clusters": {
         "value": 0
       },
+      "semantic-contracts::clusters": {
+        "value": 0
+      },
+      "semantic-embedder::clusters": {
+        "value": 0
+      },
+      "server-setup-enrollment::clusters": {
+        "value": 0
+      },
       "server-setup::clusters": {
         "value": 0
       },
       "settings::clusters": {
+        "value": 0
+      },
+      "tests-docs::clusters": {
+        "value": 0
+      },
+      "tests-install-server::clusters": {
+        "value": 0
+      },
+      "tests-mcp-protocol::clusters": {
+        "value": 0
+      },
+      "tests-mcp-tools::clusters": {
+        "value": 0
+      },
+      "tests-plugin::clusters": {
+        "value": 0
+      },
+      "tests-receive::clusters": {
+        "value": 0
+      },
+      "tests-remember::clusters": {
+        "value": 0
+      },
+      "tests-review::clusters": {
+        "value": 0
+      },
+      "tests-semantic-http::clusters": {
+        "value": 0
+      },
+      "tests-semantic-index::clusters": {
+        "value": 0
+      },
+      "tests-sync::clusters": {
         "value": 0
       }
     },
@@ -116,11 +185,7 @@
     "reimplementation": {},
     "smell-async": {},
     "smell-changelog-comment": {},
-    "smell-cognitive-complexity": {
-      "knowledge-mcp/knowledge_mcp/tools.py::_build": {
-        "value": 1
-      }
-    },
+    "smell-cognitive-complexity": {},
     "smell-cognitive-complexity-full": {},
     "smell-commented-out-code": {},
     "smell-commented-out-code-full": {},
@@ -148,9 +213,6 @@
         "value": 1
       },
       "knowledge-server/lib/secret-scan.sh::secret_scan": {
-        "value": 1
-      },
-      "knowledge-sync/lib/alert.sh::<module>": {
         "value": 1
       },
       "tests/test-knowledge-install-server.bash::<module>": {
@@ -188,11 +250,7 @@
     "smell-swallowed-exception-full": {},
     "smell-test-without-assertion": {},
     "smell-todo-without-owner": {},
-    "smell-too-many-parameters": {
-      "knowledge-semantic/knowledge_semantic/server.py::__init__": {
-        "value": 1
-      }
-    },
+    "smell-too-many-parameters": {},
     "smell-too-many-returns": {
       "knowledge-mcp/knowledge_mcp/protocol.py::handle_message": {
         "value": 1

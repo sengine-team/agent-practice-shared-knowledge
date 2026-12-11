@@ -13,11 +13,12 @@ Use the [verification skill](../../.agents/skills/verify-app/SKILL.md) to exerci
 | [MCP retrieval](mcp-retrieval.md) | Search, list and open facts through a stdio connection. | llm | mcp |
 | [Proposal review](proposal-review.md) | Audit recent facts and approve or reject a proposal. | human, llm | cli |
 | [Sync and roles](sync-and-roles.md) | Exchange commits and check which pushes each role accepts. | human, llm | cli, hook |
+| [Host install](host-install.md) | Preview, install, and remove the four-host installer without deleting facts. | human | cli |
 
 ## Coverage
 
-All eight listed sub-features passed in disposable checkouts on 2026-12-11.
+Record, lookup, tool search, tool read, audit, decide, exchange, and roles passed in disposable checkouts on 2026-12-11. Scope rejection, a host-scoped search, and the unified and per-host install suites passed in disposable checkouts on the same day.
 
 Coverage is partial. MCP writes, checkout adoption, configuration changes, plugin
-session startup, semantic service queries, release installation and scheduled sync
-are outside this map. Live server enrollment and hosted delivery are Unrun (external side-effect).
+session startup, semantic service queries, and scheduled sync
+are outside this map. Live enrollment (production SSH enrollment) and hosted delivery are Unrun (external side-effect).

@@ -14,7 +14,8 @@ import pytest
 
 from knowledge_semantic.cli import main
 from knowledge_semantic.index import Index
-from knowledge_semantic.server import Handler, KnowledgeHTTPServer, Service, make_server
+from knowledge_semantic.refresh import RefreshPolicy, Service
+from knowledge_semantic.server import Handler, KnowledgeHTTPServer, make_server
 from tests.fakes import (
     FakeEmbedder,
     commit_all,
@@ -41,8 +42,8 @@ def test_service_requires_an_explicit_model(
 
 @final
 class Running:
-    def __init__(self, server: KnowledgeHTTPServer) -> None:
-        self.service: Service = server.service
+    def __init__(self, service: Service, server: KnowledgeHTTPServer) -> None:
+        self.service: Service = service
         self.base: str = f"http://127.0.0.1:{server.server_address[1]}"
 
     def get(self, path: str) -> tuple[int, dict[str, object]]:
@@ -77,15 +78,14 @@ def running(repo: Path, tmp_path: Path, clock: Clock) -> Iterator[Running]:
         repo,
         Index(tmp_path / "i.sqlite"),
         FakeEmbedder(),
-        check_interval=10.0,
-        clock=clock,
+        RefreshPolicy(check_interval=10.0, clock=clock),
     )
     service.refresh_now()
     server = make_server(service, "127.0.0.1", 0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        yield Running(server)
+        yield Running(service, server)
     finally:
         server.shutdown()
         server.server_close()
@@ -253,12 +253,14 @@ def test_first_build_runs_in_background(
         release.wait(10)
 
     embedder.on_embed = block
-    service = Service(repo, Index(tmp_path / "f.sqlite"), embedder, clock=clock)
+    service = Service(
+        repo, Index(tmp_path / "f.sqlite"), embedder, RefreshPolicy(clock=clock)
+    )
     server = make_server(service, "127.0.0.1", 0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        running = Running(server)
+        running = Running(service, server)
         status, body = running.get(
             "/search?q=gpu"
         )  # returns while the build is blocked
@@ -284,9 +286,9 @@ def test_restart_with_new_model_and_same_head_reembeds(
     repo: Path, tmp_path: Path, clock: Clock
 ) -> None:
     index = Index(tmp_path / "m.sqlite")
-    Service(repo, index, FakeEmbedder("a"), clock=clock).refresh_now()
+    Service(repo, index, FakeEmbedder("a"), RefreshPolicy(clock=clock)).refresh_now()
     new = FakeEmbedder("b")
-    service = Service(repo, index, new, clock=clock)
+    service = Service(repo, index, new, RefreshPolicy(clock=clock))
     service.ensure_fresh()
     wait_until(lambda: index.model() == "b")
     wait_until(lambda: index.state().commit is not None)

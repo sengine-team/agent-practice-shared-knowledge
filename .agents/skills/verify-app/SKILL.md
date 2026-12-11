@@ -53,6 +53,14 @@ fixture knowledge-remember search --scope team:example --keyword guide | tee "$e
 fixture knowledge-remember show guide-location | tee "$evidence/show.log"
 grep -Fx 'guide-location [team:example]: The guide is in docs.' "$evidence/search.log"
 grep -Fx 'The guide is in docs.' "$evidence/show.log"
+if fixture knowledge-remember fact bad-scope --scope Team:ops <<< 'no' >"$evidence/bad-scope.log" 2>&1; then
+  printf 'Team:ops was accepted\n' >&2
+  exit 1
+fi
+grep -Fx 'knowledge-remember: bad scope: Team:ops (expected KIND:NAME)' "$evidence/bad-scope.log"
+fixture knowledge-remember fact tower-guide --scope host:tower <<< 'The guide is on the tower.'
+fixture knowledge-remember search --scope host:tower --keyword guide | tee "$evidence/tower.log"
+grep -Fx 'tower-guide [host:tower]: The guide is on the tower.' "$evidence/tower.log"
 ```
 
 For `feat.tool-search` and `feat.tool-read`, send one JSON-RPC message per line.
@@ -79,7 +87,7 @@ managed fixtures. Each suite creates fresh local Git remotes and checks both
 the command result and the resulting records or refs.
 
 ```bash
-for suite in review sync pre-receive; do
+for suite in review sync pre-receive install-unified install-hosts; do
   fixture bash "$root/tests/test-knowledge-$suite.bash" >"$evidence/$suite.log" 2>&1
 done
 ```
@@ -111,6 +119,7 @@ Run the full repository gate with `just ci`.
 | Feature file under docs/features/ | Implementation paths relative to the repository root |
 | --- | --- |
 | local-facts.md | `knowledge-sync/bin/{agent-knowledge,knowledge-remember}`, `knowledge-sync/lib/{local-*,config*,knowledge-remember-*}`, `knowledge-server/lib/fact-check.sh` |
+| host-install.md | `install.sh`, `scripts/install-runtime.sh`, `scripts/install-hosts.sh`, `scripts/install-host-receipt.sh` |
 | mcp-retrieval.md | `knowledge-mcp/bin/knowledge-mcp`, `knowledge-mcp/knowledge_mcp/*.py`, `knowledge-sync/lib/knowledge-remember-read.sh` |
 | proposal-review.md | `knowledge-sync/bin/knowledge-review`, `knowledge-sync/lib/review-git.sh`, `knowledge-server/lib/proposal.sh` |
 | sync-and-roles.md | `knowledge-sync/bin/knowledge-sync`, `knowledge-sync/lib/sync-*.sh`, `knowledge-server/hooks/{pre-receive,receive-policy.sh}`, `knowledge-server/lib/*.sh` |

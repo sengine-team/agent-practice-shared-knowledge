@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, final
 
 import numpy as np
 
+from knowledge_semantic.contracts import IndexNotReadyError, SearchFocus
 from knowledge_semantic.facts import GIT_TIMEOUT_SECONDS, read_committed_facts
 
 if TYPE_CHECKING:
@@ -89,10 +90,6 @@ class IndexState:
     commit: str | None
     model: str | None
     facts: int
-
-
-class IndexNotReadyError(RuntimeError):
-    """The published vectors are incompatible with the query embedder."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -407,9 +404,7 @@ class Index:
         query: str,
         k: int,
         embedder: Embedder,
-        *,
-        project: str | None = None,
-        scope: str | None = None,
+        focus: SearchFocus | None = None,
     ) -> SearchResponse:
         """Top k by similarity; with a project, its facts from the top 2k come first.
 
@@ -430,11 +425,7 @@ class Index:
             raise IndexNotReadyError(msg)
         scores = snap.matrix @ query_vec
         ranked = [int(i) for i in np.argsort(-scores, kind="stable")[: 2 * k]]
-        target_scope = (
-            scope
-            if scope is not None
-            else (f"project:{project}" if project is not None else None)
-        )
+        target_scope = (focus if focus is not None else SearchFocus()).target_scope()
         if target_scope is None:
             chosen = ranked[:k]
         else:

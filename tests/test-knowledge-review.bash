@@ -286,7 +286,7 @@ approve_refuses_extra_local_commit() {
   cp "$REVIEW" "$bin/knowledge-review"
   cp "$LIB_SRC/proposal.sh" "$bin/proposal.sh"
   mkdir -p "$scratch/lib"
-  cp "$ROOT"/knowledge-sync/lib/{config.sh,config.jq,git-checkout.sh,review-git.sh} "$scratch/lib/"
+  cp "$ROOT"/knowledge-sync/lib/{config.sh,config.jq,git-checkout.sh,git-net.sh,review-git.sh} "$scratch/lib/"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$bin/knowledge-sync"
   chmod +x "$bin/knowledge-review" "$bin/knowledge-sync"
   printf -- '---\nkind: fact\nmachine: m1\nchecked: 2026-10-29\n---\nlocal\n' >"$A/knowledge/facts/local.md"

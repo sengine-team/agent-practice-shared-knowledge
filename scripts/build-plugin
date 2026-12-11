@@ -74,7 +74,7 @@ stage_plugin() { # stage_plugin DEST: the files all hosts share
   cp -- "$ROOT"/knowledge-sync/bin/agent-knowledge "$ROOT"/knowledge-sync/bin/knowledge-remember "$ROOT"/knowledge-sync/bin/knowledge-review \
     "$ROOT"/knowledge-sync/bin/knowledge-sync "$dest/bin/"
   cp -- "$ROOT"/knowledge-server/lib/{agent-paths,fact-check,proposal,secret-scan}.sh \
-    "$ROOT"/knowledge-sync/lib/{adopt,alert,config,git-checkout,local-diagnostics,local-store,review-git,sync-git,sync-managed}.sh \
+    "$ROOT"/knowledge-sync/lib/{adopt,alert,config,git-checkout,git-net,local-diagnostics,local-store,review-git,sync-git,sync-managed,sync-managed-gate}.sh \
     "$ROOT"/knowledge-sync/lib/knowledge-remember-{fact,proposal,read,write}.sh "$dest/lib/"
   cp -- "$ROOT/knowledge-sync/lib/config.jq" "$dest/lib/"
   cp -- "$ROOT/knowledge-mcp/run.py" "$ROOT/plugin/mcp/knowledge-mcp" "$dest/mcp/"

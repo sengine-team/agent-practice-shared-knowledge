@@ -10,10 +10,12 @@ from typing import TYPE_CHECKING
 import pytest
 
 from knowledge_mcp import tools
-from knowledge_mcp.tools import Json, ToolOutcome, call_tool
+from knowledge_mcp.tools import ToolOutcome, call_tool
 
 if TYPE_CHECKING:
     from conftest import FakeCli
+
+    from knowledge_mcp.protocol import Json
 
 
 def _call(name: str, args: dict[str, Json]) -> ToolOutcome:

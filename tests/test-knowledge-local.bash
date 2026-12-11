@@ -127,7 +127,7 @@ check 'setup persists the CLI settings' jq -e \
 bundle="$scratch/bundle"
 mkdir -p "$bundle"/{bin,lib}
 cp "$remember" "$bundle/bin/"
-cp "$root/knowledge-sync/lib/"{config.sh,config.jq,git-checkout.sh} \
+cp "$root/knowledge-sync/lib/"{config.sh,config.jq,git-checkout.sh,git-net.sh} \
   "$root"/knowledge-sync/lib/knowledge-remember-*.sh "$bundle/lib/"
 cp "$root/knowledge-server/lib/"{agent-paths.sh,fact-check.sh,secret-scan.sh,proposal.sh} "$bundle/lib/"
 export SYNC_LOG="$scratch/sync.log"

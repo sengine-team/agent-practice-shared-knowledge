@@ -1,6 +1,9 @@
 # shellcheck shell=bash
 # Identify the selected worktree and coordinate cooperating client writers.
 
+# shellcheck source=knowledge-sync/lib/git-net.sh
+. "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/git-net.sh"
+
 ak_git_clear_checkout_env() {
   unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 }
@@ -44,14 +47,4 @@ ak_git_operation_active() {
     [[ ! -e $path ]] || return 0
   done
   return 1
-}
-
-ak_git_net() {
-  local limit="${KNOWLEDGE_NET_TIMEOUT:-120}"
-  [[ $limit =~ ^[1-9][0-9]*$ ]] || limit=120
-  timeout -k 5 "$limit" "$@"
-}
-
-ak_git_report_remote_output() {
-  sed -uE 's|[[:alpha:]][[:alnum:]+.-]*://[^[:space:]]+|[remote URL]|g' >&2
 }

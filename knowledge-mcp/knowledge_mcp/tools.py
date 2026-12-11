@@ -9,8 +9,10 @@ import signal
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-type Json = bool | int | float | str | list[Json] | dict[str, Json] | None
+if TYPE_CHECKING:
+    from knowledge_mcp.protocol import Json
 
 READ_TIMEOUT_S = 15
 WRITE_TIMEOUT_S = 120

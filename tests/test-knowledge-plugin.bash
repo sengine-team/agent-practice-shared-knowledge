@@ -22,7 +22,7 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid
 export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 export KNOWLEDGE_HOSTNAME=test-host KNOWLEDGE_SEMANTIC_URL=''
 unset KNOWLEDGE_CONFIG KNOWLEDGE_REPO KNOWLEDGE_REMEMBER CLAUDE_PROJECT_DIR VAULT_WRITER KNOWLEDGE_WRITER
-agy_cli=$(command -v agy || true)
+agy_cli=$(command -v agy) || agy_cli=""
 # The real ~/.local/bin/knowledge-* must never stand in for the bundled copies.
 PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v -x -e "$HOME/.local/bin" -e '/home/[^/]*/.local/bin' | paste -sd:)"
 export PATH
@@ -141,7 +141,8 @@ build_has_layout() {
     done
     for f in lib/agent-paths.sh lib/fact-check.sh lib/proposal.sh lib/secret-scan.sh lib/alert.sh \
       lib/knowledge-remember-{read,write,fact,proposal}.sh lib/config.sh lib/config.jq \
-      lib/git-checkout.sh lib/review-git.sh lib/sync-git.sh lib/sync-managed.sh \
+      lib/git-checkout.sh lib/git-net.sh lib/review-git.sh lib/sync-git.sh \
+      lib/sync-managed.sh lib/sync-managed-gate.sh \
       mcp/run.py mcp/knowledge_mcp/__main__.py mcp/knowledge_mcp/tools.py mcp/knowledge_mcp/protocol.py \
       skills/using-knowledge/SKILL.md README.md; do
       check "${FUNCNAME[0]} ${p#"$out"/} $f is 0644" test "$(mode_of "$p/$f")" = 644

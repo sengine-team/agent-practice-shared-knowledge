@@ -62,7 +62,7 @@ lint-bash:
       tests/release-smoke.bash install.sh
       knowledge-sync/bin/agent-knowledge knowledge-sync/lib/config.sh "${new_tests[@]}")
     client_libs=(knowledge-sync/lib/knowledge-remember-*.sh knowledge-sync/lib/adopt.sh
-      knowledge-sync/lib/git-checkout.sh knowledge-sync/lib/local-*.sh
+      knowledge-sync/lib/git-checkout.sh knowledge-sync/lib/git-net.sh knowledge-sync/lib/local-*.sh
       knowledge-sync/lib/review-git.sh knowledge-sync/lib/sync-*.sh)
     # Bash files moved from machine-configuration-common: ShellCheck only, never reformatted, so
     # their history stays readable. Every tests/test-knowledge-*.bash not in new_tests is one.
@@ -81,7 +81,7 @@ lint-bash:
     shellcheck -ax tests/test-knowledge-remember.bash
     shellcheck -x knowledge-server/setup/*.sh
     if command -v shfmt >/dev/null; then shfmt=(shfmt); else shfmt=(uvx --from shfmt-py shfmt); fi
-    out="$("${shfmt[@]}" -l -i 2 -ci "${new_bash[@]}" "${client_libs[@]}" tests/test-lib.bash knowledge-server/setup/*.sh knowledge-server/hooks/receive-policy.sh)"
+    out="$("${shfmt[@]}" -l -i 2 -ci "${new_bash[@]}" "${client_libs[@]}" scripts/install-host-receipt.sh tests/test-lib.bash knowledge-server/setup/*.sh knowledge-server/hooks/receive-policy.sh)"
     if [ -n "$out" ]; then printf 'shfmt would reformat:\n%s\n' "$out"; exit 1; fi
 
 # Lint, type check and test knowledge-semantic

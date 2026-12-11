@@ -5,7 +5,9 @@
 # The optional hook receives ID, TITLE and BODY as separate arguments.
 knowledge_alert() {
   local id="${1-}" title="${2-}" body="${3-}" hook="${KNOWLEDGE_ALERT_COMMAND:-}"
-  [ -n "$hook" ] || hook="$(git config --local --get knowledge.alertCommand 2>/dev/null || true)"
+  if [ -z "$hook" ]; then
+    hook="$(git config --local --get knowledge.alertCommand 2>/dev/null)" || hook=""
+  fi
   if [ -n "$hook" ] && "$hook" "$id" "$title" "$body" >/dev/null 2>&1; then
     return 0
   fi

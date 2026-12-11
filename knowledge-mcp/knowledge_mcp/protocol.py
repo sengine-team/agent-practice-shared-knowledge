@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 import sys
 import traceback
-from typing import TYPE_CHECKING
-
-from knowledge_mcp.tools import TOOL_DEFINITIONS, Json, call_tool
+from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from typing import TextIO
+
+type Json = bool | int | float | str | list[Json] | dict[str, Json] | None
 
 SERVER_NAME = "agent-knowledge"
 SERVER_VERSION = "0.1.0"
@@ -24,6 +24,29 @@ INVALID_PARAMS = -32602
 INTERNAL_ERROR = -32603
 _SCOPE_SELECTOR_KEYS = frozenset({"scope", "project", "no_scope", "no_project"})
 _SEARCH_SELECTOR_KEYS = _SCOPE_SELECTOR_KEYS | {"all"}
+
+
+class _ToolOutcome(Protocol):
+    @property
+    def text(self) -> str: ...
+
+    @property
+    def is_error(self) -> bool: ...
+
+    @property
+    def diagnostics(self) -> str: ...
+
+
+_ToolCaller = Callable[[str, dict[str, Json]], _ToolOutcome | None]
+_definitions: tuple[dict[str, Json], ...] = ()
+_call: _ToolCaller | None = None
+
+
+def bind_tools(definitions: Sequence[dict[str, Json]], call: _ToolCaller) -> None:
+    """Attach the tool list and caller. The parent wires these before serve()."""
+    global _definitions, _call
+    _definitions = tuple(definitions)
+    _call = call
 
 
 class _JsonObject(dict[str, Json]):
@@ -88,7 +111,9 @@ def _tools_call(request_id: Json, params: dict[str, Json]) -> dict[str, Json]:
         return _error(
             request_id, INVALID_PARAMS, f"repeated scope selector: {selectors}"
         )
-    outcome = call_tool(name, arguments)
+    if _call is None:
+        return _error(request_id, INTERNAL_ERROR, "tools are not configured")
+    outcome = _call(name, arguments)
     if outcome is None:
         return _error(request_id, INVALID_PARAMS, f"unknown tool: {name}")
     content: list[Json] = [{"type": "text", "text": outcome.text}]
@@ -137,7 +162,7 @@ def handle_message(line: str) -> dict[str, Json] | None:
         case "ping":
             return _result(request_id, {})
         case "tools/list":
-            return _result(request_id, {"tools": list(TOOL_DEFINITIONS)})
+            return _result(request_id, {"tools": list(_definitions)})
         case "tools/call":
             return _tools_call(request_id, params)
         case _:

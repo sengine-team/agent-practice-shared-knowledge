@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from knowledge_semantic.contracts import SearchFocus
 from knowledge_semantic.index import (
     Index,
     IndexNotReadyError,
@@ -330,21 +331,28 @@ def test_search_scope_is_exact_and_preserves_project_alias(
     embedder = FakeEmbedder()
     index.refresh(repo, embedder)
 
-    results = index.search("gpu", 10, embedder, scope="host:omarchy-main").results
+    results = index.search(
+        "gpu", 10, embedder, SearchFocus(scope="host:omarchy-main")
+    ).results
     by_slug = {result.slug: result for result in results}
     assert by_slug["host-tagged"].scope == "host:omarchy-main"
     assert by_slug["host-tagged"].project is None
     assert by_slug["project-tagged"].scope == "project:omarchy-main"
     assert by_slug["project-tagged"].project == "omarchy-main"
 
-    boosted = index.search("gpu", 1, embedder, scope="host:omarchy-main").results
+    boosted = index.search(
+        "gpu", 1, embedder, SearchFocus(scope="host:omarchy-main")
+    ).results
     assert boosted[0].slug == "host-tagged"
 
 
 def _slugs(
     index: Index, embedder: FakeEmbedder, k: int, project: str | None
 ) -> list[str]:
-    return [r.slug for r in index.search("gpu", k, embedder, project=project).results]
+    return [
+        r.slug
+        for r in index.search("gpu", k, embedder, SearchFocus(project=project)).results
+    ]
 
 
 def test_search_project_boost_never_hides(repo: Path, tmp_path: Path) -> None:
@@ -389,7 +397,10 @@ def test_boost_pulls_from_second_k_only(repo: Path, tmp_path: Path) -> None:
 
     def slugs(project: str | None) -> list[str]:
         return [
-            r.slug for r in index.search("query", 2, embedder, project=project).results
+            r.slug
+            for r in index.search(
+                "query", 2, embedder, SearchFocus(project=project)
+            ).results
         ]
 
     ranked = [r.slug for r in index.search("query", 100, embedder).results]

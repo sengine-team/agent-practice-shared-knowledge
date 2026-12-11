@@ -14,7 +14,7 @@ release="$scratch/unpacked release"
 mkdir -p "$release"
 mkdir -p "$release"/{scripts,knowledge-mcp}
 cp -r "$root"/{install.sh,VERSION,knowledge-sync,knowledge-server,plugin} "$release/"
-cp "$root"/scripts/{build-plugin,install-hosts.sh,install-runtime.sh} "$release/scripts/"
+cp "$root"/scripts/{build-plugin,install-host-receipt.sh,install-hosts.sh,install-runtime.sh} "$release/scripts/"
 cp -r "$root"/knowledge-mcp/{run.py,knowledge_mcp} "$release/knowledge-mcp/"
 
 "$release/install.sh" --user

@@ -13,9 +13,9 @@ from typing import TYPE_CHECKING
 
 from knowledge_semantic.embedder import BgeM3Embedder
 from knowledge_semantic.index import Index
+from knowledge_semantic.refresh import Service
 from knowledge_semantic.server import (
     DEFAULT_BACKGROUND_INTERVAL,
-    Service,
     make_server,
     start_background_refresher,
 )
