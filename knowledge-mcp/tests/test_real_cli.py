@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -86,12 +87,15 @@ def _call(name: str, args: dict[str, Json]) -> ToolOutcome:
 def test_search_finds_the_fact() -> None:
     outcome = _call("knowledge_search", {"terms": "sunshine", "keyword": True})
     assert not outcome.is_error, outcome.text
+    bash = shutil.which("bash")
+    assert bash is not None
     direct = subprocess.run(
-        ["bash", REAL_CLI.as_posix(), "search", "--keyword", "sunshine"],
-        check=True,
+        [bash, REAL_CLI.as_posix(), "search", "--keyword", "sunshine"],
+        check=False,
         capture_output=True,
         text=True,
     )
+    assert direct.returncode == 0, (direct.args, direct.stdout, direct.stderr)
     assert "sunshine-port [demo]" in direct.stdout
     assert outcome.text == LINES_PREFIX + direct.stdout
 

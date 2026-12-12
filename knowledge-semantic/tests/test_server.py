@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import socket
 import subprocess
 import threading
@@ -121,8 +122,14 @@ def test_cli_queries_only_the_enabled_service(
             ).strip()
         return str(path)
 
+    # Windows can launch System32's WSL bash before searching PATH for MSYS2.
+    bash = shutil.which("bash")
+    assert bash is not None
+    script = bash_path(cli)
+    scratch = bash_path(tmp_path)
     monkeypatch.setenv("KNOWLEDGE_CONFIG", bash_path(config))
-    monkeypatch.setenv("XDG_DATA_HOME", bash_path(tmp_path))
+    monkeypatch.setenv("XDG_DATA_HOME", scratch)
+    monkeypatch.setenv("TMPDIR", scratch)
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     monkeypatch.setenv("no_proxy", "127.0.0.1")
 
@@ -137,14 +144,19 @@ def test_cli_queries_only_the_enabled_service(
                 }
             )
         )
-        return subprocess.run(
-            ["bash", cli.as_posix(), "search", *options, "gpu", "vram"],
+        result = subprocess.run(
+            [bash, script, "search", *options, "gpu", "vram"],
             cwd=tmp_path,
             capture_output=True,
             text=True,
-            check=True,
+            check=False,
             timeout=15,
-        ).stdout
+        )
+        assert result.returncode == 0, (
+            f"{result.args!r} exited {result.returncode}\n"
+            f"stdout: {result.stdout}\nstderr: {result.stderr}"
+        )
+        return result.stdout
 
     query = "gpu vram"
     assert "gpu-vram" in search(False, running.base)
