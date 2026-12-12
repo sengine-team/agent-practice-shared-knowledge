@@ -46,11 +46,40 @@ read_body() { # read_body -> stdin with outer blank lines trimmed; dies on empty
   printf '%s\n' "$body"
 }
 
+write_lock_held=0
+write_lock_dir=
+
+release_write_lock() { # Drop the lock taken by begin_write. Safe to call twice.
+  local rc=0
+  [ "$write_lock_held" -eq 1 ] || return 0
+  if [ -n "$write_lock_dir" ]; then
+    rmdir -- "$write_lock_dir" || rc=$?
+    write_lock_dir=
+  fi
+  exec 9>&-
+  write_lock_held=0
+  return "$rc"
+}
+
 begin_write() { # Hold the same lock as knowledge-sync until the commit is complete.
-  local git_dir
+  local git_dir wait deadline
   git_dir="$(git rev-parse --git-dir)"
+  wait="${KNOWLEDGE_LOCK_WAIT:-30}"
   exec 9>>"$git_dir/knowledge.lock"
-  flock -w "${KNOWLEDGE_LOCK_WAIT:-30}" 9 || die 1 "the sync lock is busy; try again"
+  write_lock_held=1
+  if command -v flock >/dev/null 2>&1; then
+    flock -w "$wait" 9 || die 1 "the sync lock is busy; try again"
+  else
+    # Git Bash has no flock. A private directory is the exclusion until one is installed.
+    # Record the directory only after this process creates it, so a timeout cannot
+    # remove the directory another writer still holds.
+    deadline=$((SECONDS + wait))
+    while ! mkdir -- "$git_dir/knowledge.lock.d" 2>/dev/null; do
+      [ "$SECONDS" -lt "$deadline" ] || die 1 "the sync lock is busy; try again"
+      sleep 0.2
+    done
+    write_lock_dir="$git_dir/knowledge.lock.d"
+  fi
   if ak_git_operation_active; then die 1 "a Git operation is already in progress in $repo"; fi
   [ "$(git symbolic-ref -q --short HEAD)" = "$branch" ] || die 1 "$repo is not on $branch"
   git rev-parse --verify -q HEAD >/dev/null || die 1 "$repo has no initial commit. Run agent-knowledge setup."
@@ -60,7 +89,7 @@ maybe_sync() { # maybe_sync NO_SYNC: release the write lock before the optional 
   local sync="$here/knowledge-sync" rc=0 commit config_file remote
   local args=(--repo "$repo" --branch "$branch")
   commit="$(git rev-parse HEAD)"
-  exec 9>&-
+  release_write_lock || printf 'knowledge-remember: could not release the write lock\n' >&2
   [[ $1 == 0 && $sync_mode == on-write ]] || return 0
   remote="$(jq -r '.sync.remote' <<<"$settings")"
   args+=(--remote "$remote")

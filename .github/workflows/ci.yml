@@ -32,6 +32,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Set up uv and Python 3.13
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -54,13 +55,19 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           set -euo pipefail
-          brew install bash coreutils findutils flock gnu-sed jq shellcheck
+          brew install bash coreutils findutils flock gnu-sed jq shellcheck sqlite
           {
             printf '%s\n' "$(brew --prefix coreutils)/libexec/gnubin"
             printf '%s\n' "$(brew --prefix findutils)/libexec/gnubin"
             printf '%s\n' "$(brew --prefix gnu-sed)/libexec/gnubin"
             printf '%s\n' "$(brew --prefix bash)/bin"
+            printf '%s\n' "$(brew --prefix sqlite)/bin"
           } >> "$GITHUB_PATH"
+
+      - name: Install jq and sqlite for Git Bash
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install jq sqlite --no-progress -y
 
       - name: Python semantic tests
         shell: bash
@@ -94,11 +101,6 @@ jobs:
           command -v timeout
           just lint-bash
           just test-bash
-
-      - name: Install jq for Git Bash
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: choco install jq --no-progress -y
 
       - name: Git Bash smoke
         if: runner.os == 'Windows'

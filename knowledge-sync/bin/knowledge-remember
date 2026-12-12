@@ -43,13 +43,47 @@
 # KNOWLEDGE_SEMANTIC_MIN (lowest similarity kept, default 0.45), KNOWLEDGE_SEMANTIC_TIMEOUT (s, 3).
 set -euo pipefail
 
-here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+script_dir() { # script_dir PATH -> the script's directory, following symlinks without readlink -f
+  local source="$1" dir target hops=0
+  while [ -L "$source" ]; do
+    hops=$((hops + 1))
+    [ "$hops" -le 40 ] || return 1
+    dir="$(unset CDPATH; cd -- "$(dirname -- "$source")" && pwd)" || return 1
+    target="$(readlink -- "$source")" || return 1
+    case "$target" in
+      /*) source="$target" ;;
+      *) source="$dir/$target" ;;
+    esac
+  done
+  unset CDPATH
+  cd -- "$(dirname -- "$source")" && pwd
+}
+
+here="$(script_dir "${BASH_SOURCE[0]}")"
 
 die() { # die CODE MESSAGE
   local c="$1"
   shift
+  if declare -F release_write_lock >/dev/null 2>&1; then
+    release_write_lock || printf 'knowledge-remember: could not release the write lock\n' >&2
+  fi
   printf 'knowledge-remember: %s\n' "$*" >&2
   exit "$c"
+}
+
+abs_path() { # abs_path PATH -> an absolute path; GNU realpath -m when it exists
+  if command -v realpath >/dev/null 2>&1 && realpath -m -- / >/dev/null 2>&1; then
+    realpath -m -- "$1"
+    return
+  fi
+  if [ -d "$1" ]; then
+    (unset CDPATH; cd -- "$1" && pwd -P)
+    return
+  fi
+  case "$1" in
+    /*) printf '%s\n' "$1" ;;
+    *) printf '%s/%s\n' "$PWD" "$1" ;;
+  esac
 }
 
 options=()
@@ -148,7 +182,7 @@ selected_scope() {
 # shellcheck source=knowledge-sync/lib/config.sh
 . "$here/../lib/config.sh"
 settings="$(ak_config_resolve "${options[@]}")" || exit 2
-repo="$(realpath -m -- "$(jq -r '.facts_repo' <<<"$settings")")"
+repo="$(abs_path "$(jq -r '.facts_repo' <<<"$settings")")"
 top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" || top=
 if [[ $top != "$repo" || ! -d "$repo/knowledge/facts" || -L "$repo/knowledge" || -L "$repo/knowledge/facts" ]]; then
   die 2 "$repo (selected by $(jq -r '.sources.facts_repo' <<<"$settings")) is missing or is not an initialized facts checkout. Check --repo or run agent-knowledge setup."

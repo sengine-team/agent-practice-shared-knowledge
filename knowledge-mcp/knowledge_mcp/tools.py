@@ -357,12 +357,64 @@ def find_cli() -> str:
     return shutil.which(CLI_NAME) or CLI_NAME
 
 
+def windows_interpreter(cli: str) -> str | None:
+    """Program named by a shebang, so Windows can start a script CreateProcess cannot."""
+    try:
+        first = Path(cli).read_text(encoding="utf-8").splitlines()[0]
+    except (OSError, IndexError, UnicodeError):
+        return None
+    if not first.startswith("#!"):
+        return None
+    rest = first[2:].strip()
+    marker = "/env "
+    if marker in rest:
+        words = rest.split(marker, 1)[1].split()
+        if not words:
+            return None
+        return shutil.which(words[0]) or words[0]
+    if rest.startswith("env "):
+        words = rest.split()
+        if len(words) < 2:
+            return None
+        return shutil.which(words[1]) or words[1]
+    return rest
+
+
+def _cli_argv(cli: str, args: list[str]) -> list[str]:
+    if os.name != "nt":
+        return [cli, *args]
+    program = windows_interpreter(cli)
+    if program is None:
+        return [cli, *args]
+    return [program, cli, *args]
+
+
 def _kill_group(proc: subprocess.Popen[str]) -> bool:
     """Kill the child and everything it started (curl, git, ssh), then reap it.
 
     Returns False when a descendant that left the group still holds the pipes: the
     pipes are closed and the child reaped, but its output is lost.
     """
+    if os.name == "nt":
+        completed = subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        try:
+            proc.wait(timeout=KILL_WAIT_S)
+        except subprocess.TimeoutExpired:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            proc.kill()
+            proc.wait()
+            return False
+        return completed.returncode == 0
     with contextlib.suppress(ProcessLookupError):
         os.killpg(proc.pid, signal.SIGKILL)
     proc.kill()
@@ -382,19 +434,32 @@ def _run(call: _Call) -> ToolOutcome:
     env = dict(os.environ)
     if call.writer is not None:
         env["KNOWLEDGE_WRITER"] = call.writer
-    argv = [find_cli(), *call.argv]
+    argv = _cli_argv(find_cli(), list(call.argv))
     try:
-        proc = subprocess.Popen(
-            argv,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            env=env,
-            start_new_session=True,
-        )
+        if os.name == "nt":
+            proc = subprocess.Popen(
+                argv,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=env,
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+            )
+        else:
+            proc = subprocess.Popen(
+                argv,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=env,
+                start_new_session=True,
+            )
     except (OSError, ValueError) as exc:
         return ToolOutcome(f"cannot run knowledge-remember: {exc}", is_error=True)
     try:

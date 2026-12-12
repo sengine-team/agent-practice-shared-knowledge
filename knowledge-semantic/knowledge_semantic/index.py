@@ -5,12 +5,12 @@ from __future__ import annotations
 import os
 import sqlite3
 import subprocess
+import sys
 import threading
 from contextlib import closing
 from dataclasses import dataclass
-from fcntl import LOCK_EX, flock
 from pathlib import Path
-from typing import TYPE_CHECKING, final
+from typing import IO, TYPE_CHECKING, final
 
 import numpy as np
 
@@ -42,6 +42,48 @@ CREATE TABLE IF NOT EXISTS meta (
 CHUNK_SIZE = 32
 _SNAPSHOT_FORMAT = "1"
 _UNPUBLISH = "DELETE FROM meta WHERE key = 'commit'"
+
+
+def _lock_exclusive(lock: IO[bytes]) -> None:
+    """Block until this process holds the refresh lock.
+
+    The lock file stays on disk so every writer locks the same file. POSIX locks
+    the inode. Windows locks the first byte, which is the cross-process lock
+    msvcrt provides.
+    """
+    if sys.platform == "win32":
+        import msvcrt
+
+        lock.seek(0, os.SEEK_END)
+        if lock.tell() == 0:
+            lock.write(b"\0")
+            lock.flush()
+        lock.seek(0)
+        # LK_LOCK gives up after about 10 seconds. A refresh can hold the lock
+        # longer, so keep asking until this process owns the byte.
+        while True:
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+                return
+            except OSError:
+                lock.seek(0)
+    import fcntl
+
+    fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+
+
+def _unlock_exclusive(lock: IO[bytes]) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        return
+    import fcntl
+
+    fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
 _SET_META = "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)"
 _BUMP_GENERATION = (
     "INSERT INTO meta (key, value) VALUES ('generation', '1') "
@@ -210,33 +252,39 @@ class Index:
         # Keep the lock file on disk so every writer locks the same inode.
         path = self.path.resolve()
         with (
-            path.with_name(path.name + ".refresh.lock").open("ab") as lock,
+            path.with_name(path.name + ".refresh.lock").open("a+b") as lock,
             closing(self._connect()) as conn,
         ):
-            flock(lock, LOCK_EX)
-            commit = head_commit(repo)
-            facts = read_committed_facts(repo, commit)
-            stored_rows: list[tuple[str, str, str, str | None, str | None]] = (
-                conn.execute(
-                    "SELECT slug, sha, first, project, scope FROM facts"
-                ).fetchall()
-            )
-            meta = self._meta_all(conn)
-            model = embedder.model_name
-            # Older writers could interleave models in the same table. Rebuild
-            # those vectors once, then retain checkpoints from this protocol.
-            same_model = (
-                meta.get("snapshot_format") == _SNAPSHOT_FORMAT
-                and meta.get("model") == model
-            )
+            _lock_exclusive(lock)
+            try:
+                return self._refresh_locked(repo, embedder, conn)
+            finally:
+                _unlock_exclusive(lock)
 
-            plan = self._plan_refresh(facts, stored_rows, same_model=same_model)
-            if not same_model:
-                self._reset_model(conn, model)
-            self._checkpoint_vectors(
-                conn, embedder, plan.to_embed, unpublish_first=same_model
-            )
-            self._publish_refresh(conn, commit, plan)
+    def _refresh_locked(
+        self, repo: Path, embedder: Embedder, conn: sqlite3.Connection
+    ) -> RefreshCounts:
+        commit = head_commit(repo)
+        facts = read_committed_facts(repo, commit)
+        stored_rows: list[tuple[str, str, str, str | None, str | None]] = conn.execute(
+            "SELECT slug, sha, first, project, scope FROM facts"
+        ).fetchall()
+        meta = self._meta_all(conn)
+        model = embedder.model_name
+        # Older writers could interleave models in the same table. Rebuild
+        # those vectors once, then retain checkpoints from this protocol.
+        same_model = (
+            meta.get("snapshot_format") == _SNAPSHOT_FORMAT
+            and meta.get("model") == model
+        )
+
+        plan = self._plan_refresh(facts, stored_rows, same_model=same_model)
+        if not same_model:
+            self._reset_model(conn, model)
+        self._checkpoint_vectors(
+            conn, embedder, plan.to_embed, unpublish_first=same_model
+        )
+        self._publish_refresh(conn, commit, plan)
         return plan.counts
 
     @staticmethod

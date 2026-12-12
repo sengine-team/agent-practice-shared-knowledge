@@ -14,12 +14,27 @@ check_proposal_body() {
   fi
 }
 
+resolved_case() { # resolved_case PATH -> 0 when PATH is the file itself, not a symlink
+  local path="$1" resolved dir
+  if command -v readlink >/dev/null 2>&1 && readlink -f -- / >/dev/null 2>&1; then
+    resolved="$(readlink -f -- "$path")"
+  else
+    dir="$(
+      unset CDPATH
+      cd -- "$(dirname -- "$path")" && pwd -P
+    )" || return 1
+    resolved="$dir/$(basename -- "$path")"
+    [ ! -L "$path" ] || return 1
+  fi
+  [ "$resolved" = "$(pwd -P)/$path" ]
+}
+
 check_proposal_cases() {
   local path
   for path in "$@"; do
     [[ "$path" =~ ^agents/cases/[A-Za-z0-9][A-Za-z0-9._-]*\.md$ ]] || die 2 "case $path must be a file under agents/cases/"
     [ -f "$path" ] || die 1 "case $path does not exist; add it under agents/cases/ first"
-    [ "$(readlink -f -- "$path")" = "$(pwd -P)/$path" ] || die 2 "case $path must not use symlinks"
+    resolved_case "$path" || die 2 "case $path must not use symlinks"
     if git cat-file -e "HEAD:$path" 2>/dev/null; then
       git diff --quiet HEAD -- "$path" || die 2 "case $path has changes; agents may only add cases"
     fi

@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import os
 import signal
+import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -220,14 +221,33 @@ def _is_zombie(pid: int) -> bool:
     return stat.rpartition(")")[2].split()[0] == "Z"
 
 
+def _alive(pid: int) -> bool:
+    """True while the process can still run. Signal 0 is not a probe on Windows."""
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle = kernel32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return ctypes.get_last_error() == 5
+        try:
+            code = ctypes.c_ulong()
+            if kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) == 0:
+                return True
+            return code.value == 259
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return not _is_zombie(pid)
+
+
 def _gone(pid: int) -> bool:
     """True once the process is dead. A zombie is dead: it only awaits its parent's wait()."""
     for _ in range(40):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return True
-        if _is_zombie(pid):
+        if not _alive(pid):
             return True
         time.sleep(0.05)
     return False
@@ -250,6 +270,10 @@ def test_timeout_kills_the_process_group(
     assert _gone(grandchild)
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="a detached process group is POSIX; Windows has no start_new_session",
+)
 def test_detached_descendant_holding_the_pipes_cannot_hang_the_server(
     fake_cli: FakeCli, monkeypatch: pytest.MonkeyPatch
 ) -> None:
