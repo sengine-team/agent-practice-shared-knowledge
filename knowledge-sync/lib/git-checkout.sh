@@ -22,10 +22,15 @@ ak_git_checkout_root() {
 
 ak_git_lock() {
   local lock="$1/knowledge.lock" wait="$2"
-  if [[ ${3-} == inherit && /proc/self/fd/9 -ef "$lock" ]]; then
-    flock -E 75 -n 9
+  if [[ ${3-} == inherit && /dev/fd/9 -ef "$lock" ]]; then
+    wait=0
   else
     exec 9>>"$lock" || return 1
+  fi
+  # Homebrew flock rejects -w 0. Both implementations support -n.
+  if [[ $wait == 0 ]]; then
+    flock -E 75 -n 9
+  else
     flock -E 75 -w "$wait" 9
   fi
 }

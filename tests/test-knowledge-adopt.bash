@@ -135,17 +135,17 @@ jq -e --arg repo "$repo" '.facts_repo == $repo and .host == "legacy-test-host" a
 config_before="$(stat -c '%i %Y' "$config")"
 "$cli" setup --adopt
 [[ "$config_before" == "$(stat -c '%i %Y' "$config")" && "$before" == "$(snapshot)" ]]
-"$root/knowledge-sync/bin/knowledge-remember" show a | grep -Fxq 'Legacy fact.'
+"$root/knowledge-sync/bin/knowledge-remember" show a | grep -Fx 'Legacy fact.' >/dev/null
 if [[ -n ${LEGACY_REMEMBER:-} ]]; then
-  "$LEGACY_REMEMBER" --repo "$repo" show a | grep -Fxq 'Legacy fact.'
+  "$LEGACY_REMEMBER" --repo "$repo" show a | grep -Fx 'Legacy fact.' >/dev/null
 fi
 
 # Removing the new config restores the exact previous state.
 rm "$config"
 [[ "$before" == "$(snapshot)" ]]
-git -C "$repo" show HEAD:knowledge/facts/a.md | grep -Fxq 'Legacy fact.'
+git -C "$repo" show HEAD:knowledge/facts/a.md | grep -Fx 'Legacy fact.' >/dev/null
 if [[ -n ${LEGACY_REMEMBER:-} ]]; then
-  "$LEGACY_REMEMBER" --repo "$repo" show a | grep -Fxq 'Legacy fact.'
+  "$LEGACY_REMEMBER" --repo "$repo" show a | grep -Fx 'Legacy fact.' >/dev/null
 fi
 [[ ! -e "$scratch/external.log" ]]
 echo 'all adoption checks passed'

@@ -386,10 +386,10 @@ def _cli_argv(cli: str, args: list[str]) -> list[str]:
     program = windows_interpreter(cli)
     if program is None:
         return [cli, *args]
-    return [program, cli, *args]
+    return [program, Path(cli).as_posix(), *args]
 
 
-def _kill_group(proc: subprocess.Popen[str]) -> bool:
+def _kill_group(proc: subprocess.Popen[bytes]) -> bool:
     """Kill the child and everything it started (curl, git, ssh), then reap it.
 
     Returns False when a descendant that left the group still holds the pipes: the
@@ -436,34 +436,22 @@ def _run(call: _Call) -> ToolOutcome:
         env["KNOWLEDGE_WRITER"] = call.writer
     argv = _cli_argv(find_cli(), list(call.argv))
     try:
-        if os.name == "nt":
-            proc = subprocess.Popen(
-                argv,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                env=env,
-                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
-            )
-        else:
-            proc = subprocess.Popen(
-                argv,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                env=env,
-                start_new_session=True,
-            )
+        proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+            start_new_session=os.name != "nt",
+        )
     except (OSError, ValueError) as exc:
         return ToolOutcome(f"cannot run knowledge-remember: {exc}", is_error=True)
     try:
-        stdout, stderr = proc.communicate(call.stdin, timeout=call.timeout)
+        # Bash parses proposal headings byte for byte. Text pipes add CR on Windows.
+        out, err = proc.communicate(call.stdin.encode(), timeout=call.timeout)
+        stdout = out.decode(errors="replace").replace("\r\n", "\n")
+        stderr = err.decode(errors="replace").replace("\r\n", "\n")
     except subprocess.TimeoutExpired:
         clean = _kill_group(proc)
         detail = (

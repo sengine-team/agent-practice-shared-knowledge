@@ -113,7 +113,16 @@ def test_cli_queries_only_the_enabled_service(
     assert isinstance(embedder, FakeEmbedder)
     for key in ("KNOWLEDGE_HOSTNAME", "KNOWLEDGE_REPO", "KNOWLEDGE_SEMANTIC_URL"):
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("KNOWLEDGE_CONFIG", str(config))
+
+    def bash_path(path: Path) -> str:
+        if path.drive:
+            return subprocess.check_output(
+                ["cygpath", "-u", str(path)], text=True
+            ).strip()
+        return str(path)
+
+    monkeypatch.setenv("KNOWLEDGE_CONFIG", bash_path(config))
+    monkeypatch.setenv("XDG_DATA_HOME", bash_path(tmp_path))
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     monkeypatch.setenv("no_proxy", "127.0.0.1")
 
@@ -122,14 +131,14 @@ def test_cli_queries_only_the_enabled_service(
             json.dumps(
                 {
                     "version": 1,
-                    "facts_repo": str(repo),
+                    "facts_repo": bash_path(repo),
                     "host": "test-host",
                     "semantic": {"enabled": enabled, "url": url},
                 }
             )
         )
         return subprocess.run(
-            [str(cli), "search", *options, "gpu", "vram"],
+            ["bash", cli.as_posix(), "search", *options, "gpu", "vram"],
             cwd=tmp_path,
             capture_output=True,
             text=True,

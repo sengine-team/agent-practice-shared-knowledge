@@ -286,7 +286,7 @@ def test_detached_descendant_holding_the_pipes_cannot_hang_the_server(
         outcome = _call("knowledge_index", {})
     finally:
         detached = fake_cli.record().get("detached") if fake_cli.log.exists() else None
-        if isinstance(detached, int):
+        if isinstance(detached, int) and sys.platform != "win32":
             with contextlib.suppress(ProcessLookupError):
                 os.kill(detached, signal.SIGKILL)
     assert time.monotonic() - started < 6
@@ -532,10 +532,19 @@ def test_find_cli_skips_a_bundled_file_that_is_not_executable(
     plain = bundle / "bin" / tools.CLI_NAME
     plain.parent.mkdir(parents=True)
     plain.write_text("#!/bin/sh\n")
+    # Windows chmod cannot clear execute permission. Simulate denied access there.
     plain.chmod(0o644)
-    on_path = _executable(tmp_path / "pathbin" / tools.CLI_NAME)
+    if sys.platform == "win32":
+        access = os.access
+
+        def can_access(path: Path | str, mode: int) -> bool:
+            return path != plain and access(path, mode)
+
+        monkeypatch.setattr(os, "access", can_access)
+    name = tools.CLI_NAME + (".exe" if sys.platform == "win32" else "")
+    on_path = _executable(tmp_path / "pathbin" / name)
     monkeypatch.setenv("PATH", str(tmp_path / "pathbin"))
-    assert tools.find_cli() == str(on_path)
+    assert Path(tools.find_cli()) == on_path
 
 
 def test_find_cli_falls_back_to_path_then_bare_name(
@@ -543,6 +552,7 @@ def test_find_cli_falls_back_to_path_then_bare_name(
 ) -> None:
     assert bundle.exists()
     assert tools.find_cli() == tools.CLI_NAME
-    on_path = _executable(tmp_path / "pathbin" / tools.CLI_NAME)
+    name = tools.CLI_NAME + (".exe" if sys.platform == "win32" else "")
+    on_path = _executable(tmp_path / "pathbin" / name)
     monkeypatch.setenv("PATH", str(tmp_path / "pathbin"))
-    assert tools.find_cli() == str(on_path)
+    assert Path(tools.find_cli()) == on_path

@@ -65,10 +65,9 @@ begin_write() { # Hold the same lock as knowledge-sync until the commit is compl
   local git_dir wait deadline
   git_dir="$(git rev-parse --git-dir)"
   wait="${KNOWLEDGE_LOCK_WAIT:-30}"
-  exec 9>>"$git_dir/knowledge.lock"
   write_lock_held=1
   if command -v flock >/dev/null 2>&1; then
-    flock -w "$wait" 9 || die 1 "the sync lock is busy; try again"
+    ak_git_lock "$git_dir" "$wait" || die 1 "the sync lock is busy; try again"
   else
     # Git Bash has no flock. A private directory is the exclusion until one is installed.
     # Record the directory only after this process creates it, so a timeout cannot

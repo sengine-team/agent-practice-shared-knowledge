@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -32,12 +31,17 @@ def data_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home = tmp_path / "home"
     config = home / "config" / "agent-knowledge"
     config.mkdir(parents=True)
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(config.parent))
-    monkeypatch.setenv("XDG_DATA_HOME", str(home / "data"))
-    monkeypatch.setenv("XDG_STATE_HOME", str(home / "state"))
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
-    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    bash_home = home.as_posix()
+    if home.drive:
+        bash_home = subprocess.check_output(
+            ["cygpath", "-u", str(home)], text=True
+        ).strip()
+    monkeypatch.setenv("HOME", bash_home)
+    monkeypatch.setenv("XDG_CONFIG_HOME", f"{bash_home}/config")
+    monkeypatch.setenv("XDG_DATA_HOME", f"{bash_home}/data")
+    monkeypatch.setenv("XDG_STATE_HOME", f"{bash_home}/state")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/dev/null")
     monkeypatch.setenv("GIT_TERMINAL_PROMPT", "0")
     for key in (
         "GIT_AUTHOR_NAME",
@@ -59,7 +63,7 @@ def data_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     )
     for sub in ("knowledge/facts", "knowledge/inbox", "agents/cases"):
         (repo / sub).mkdir(parents=True)
-    (repo / "knowledge" / "facts" / "sunshine-port.md").write_text(FACT)
+    (repo / "knowledge" / "facts" / "sunshine-port.md").write_text(FACT, newline="\n")
     (repo / "agents" / "cases" / "case-one.md").write_text("# Case one\n")
     _git(repo, "init", "-q", "-b", "main")
     _git(repo, "config", "user.name", "Owner")
@@ -83,7 +87,7 @@ def test_search_finds_the_fact() -> None:
     outcome = _call("knowledge_search", {"terms": "sunshine", "keyword": True})
     assert not outcome.is_error, outcome.text
     direct = subprocess.run(
-        [str(REAL_CLI), "search", "--keyword", "sunshine"],
+        ["bash", REAL_CLI.as_posix(), "search", "--keyword", "sunshine"],
         check=True,
         capture_output=True,
         text=True,
@@ -96,7 +100,8 @@ def test_search_later_dash_term_is_a_word_not_an_option(data_repo: Path) -> None
     (data_repo / "knowledge" / "facts" / "flag-fact.md").write_text(
         FACT.replace(
             "Sunshine listens on port 47989.", "Sunshine beacon accepts --all here."
-        ).replace("project: demo", "project: other")
+        ).replace("project: demo", "project: other"),
+        newline="\n",
     )
     # If "--all" were read as an option, --project demo would make the CLI refuse it.
     outcome = _call(

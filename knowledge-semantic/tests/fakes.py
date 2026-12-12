@@ -134,7 +134,8 @@ def write_fact(
     tag = f"project: {project}\n" if project is not None else ""
     scope_tag = f"scope: {scope}\n" if scope is not None else ""
     (facts / f"{slug}.md").write_text(
-        f"---\nkind: fact\nwriter: agent:test\n{tag}{scope_tag}---\n{line}\nmore detail\n"
+        f"---\nkind: fact\nwriter: agent:test\n{tag}{scope_tag}---\n{line}\nmore detail\n",
+        newline="\n",
     )
 
 

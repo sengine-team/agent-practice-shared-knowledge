@@ -55,19 +55,39 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           set -euo pipefail
-          brew install bash coreutils findutils flock gnu-sed jq shellcheck sqlite
+          brew install bash coreutils findutils flock gawk grep gnu-sed jq shellcheck sqlite
           {
             printf '%s\n' "$(brew --prefix coreutils)/libexec/gnubin"
             printf '%s\n' "$(brew --prefix findutils)/libexec/gnubin"
+            printf '%s\n' "$(brew --prefix grep)/libexec/gnubin"
             printf '%s\n' "$(brew --prefix gnu-sed)/libexec/gnubin"
             printf '%s\n' "$(brew --prefix bash)/bin"
             printf '%s\n' "$(brew --prefix sqlite)/bin"
           } >> "$GITHUB_PATH"
 
-      - name: Install jq and sqlite for Git Bash
+      - name: Git Bash smoke
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash --version
+          git --version
+          bash -n install.sh
+          bash -n tests/test-lib.bash
+          bash -n knowledge-sync/lib/config.sh
+          for suite in tests/test-knowledge-*.bash; do
+            bash -n "$suite"
+          done
+          bash tests/test-knowledge-docs.bash
+
+      - name: Set up MSYS2 tools for the Windows CLI tests
         if: runner.os == 'Windows'
         shell: pwsh
-        run: choco install jq sqlite --no-progress -y
+        run: |
+          # Use one POSIX path namespace for Bash, Git, jq and SQLite.
+          & C:\msys64\usr\bin\bash.exe -lc 'pacman -Sy --needed --noconfirm git jq sqlite curl coreutils'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          'C:\msys64\usr\bin' >> $env:GITHUB_PATH
 
       - name: Python semantic tests
         shell: bash
@@ -99,22 +119,12 @@ jobs:
           command -v realpath
           command -v shellcheck
           command -v timeout
+          TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
+          export TMPDIR
           just lint-bash
           just test-bash
 
-      - name: Git Bash smoke
+      - name: Windows CLI configuration
         if: runner.os == 'Windows'
         shell: bash
-        run: |
-          set -euo pipefail
-          bash --version
-          git --version
-          command -v jq
-          bash -n install.sh
-          bash -n tests/test-lib.bash
-          bash -n knowledge-sync/lib/config.sh
-          for suite in tests/test-knowledge-*.bash; do
-            bash -n "$suite"
-          done
-          bash tests/test-knowledge-docs.bash
-          bash tests/test-knowledge-config.bash
+        run: bash tests/test-knowledge-config.bash

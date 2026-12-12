@@ -206,10 +206,10 @@ build_versions_match() {
   local copy="$scratch/repo-copy" dcode=0
   rm -rf "$copy"
   mkdir -p "$copy"
-  cp -r "$ROOT/VERSION" "$ROOT/plugin" "$ROOT/scripts" "$ROOT/knowledge-sync" "$ROOT/knowledge-server" "$copy/"
+  cp -R "$ROOT/VERSION" "$ROOT/plugin" "$ROOT/scripts" "$ROOT/knowledge-sync" "$ROOT/knowledge-server" "$copy/"
   # Only what the build reads from knowledge-mcp: not the whole folder, which holds a .venv.
   mkdir -p "$copy/knowledge-mcp"
-  cp -r "$ROOT/knowledge-mcp/run.py" "$ROOT/knowledge-mcp/knowledge_mcp" "$copy/knowledge-mcp/"
+  cp -R "$ROOT/knowledge-mcp/run.py" "$ROOT/knowledge-mcp/knowledge_mcp" "$copy/knowledge-mcp/"
   "$copy/scripts/build-plugin" >/dev/null 2>&1 || dcode=$?
   check "${FUNCNAME[0]} default build exit 0" test "$dcode" -eq 0
   check "${FUNCNAME[0]} default dir is dist/<version>" test -f "$copy/dist/$version/claude/.claude-plugin/marketplace.json"
@@ -266,7 +266,7 @@ hook_lists_project_facts() {
   # record a run.
   local spy="$scratch/spy"
   rm -rf "$spy"
-  cp -r "$CP" "$spy"
+  cp -R "$CP" "$spy"
   cp "$(fake_sync_path)/knowledge-sync" "$spy/bin/knowledge-sync"
   hook "$spy" "{\"cwd\": \"$proj\"}" KNOWLEDGE_REPO="$data" PATH="$(fake_sync_path):$PATH"
   check "${FUNCNAME[0]} spy bundle still lists facts" test "$text" = "$expected"
@@ -314,7 +314,7 @@ hook_silent_when_unavailable() {
   # A bundle without its CLI stays silent too.
   local broken="$scratch/broken"
   rm -rf "$broken"
-  cp -r "$CP" "$broken"
+  cp -R "$CP" "$broken"
   rm "$broken/bin/knowledge-remember"
   silent_case 'missing CLI' "$broken" "{\"cwd\": \"$proj\"}" KNOWLEDGE_REPO="$data"
   # A CLI that hangs is cut off by timeout 3.
@@ -417,7 +417,7 @@ hook_uses_cli_project() {
   # A CLI whose `project` names another project is followed.
   local spy="$scratch/projspy"
   rm -rf "$spy"
-  cp -r "$CP" "$spy"
+  cp -R "$CP" "$spy"
   mv "$spy/bin/knowledge-remember" "$spy/bin/knowledge-remember.real"
   printf '#!/usr/bin/env bash\nif [ "$1" = project ]; then echo otherproj; exit 0; fi\nexec "%s" "$@"\n' \
     "$spy/bin/knowledge-remember.real" >"$spy/bin/knowledge-remember"

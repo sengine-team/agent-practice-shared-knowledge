@@ -98,7 +98,7 @@ owner_pin_adds_verify_required() {
   with_owner "$security_key owner@x" true || return 1
   grep -qxF "restrict,verify-required,command=\"knowledge-shell owner owner knowledge.git\" $security_key" "$akeys" || return 1
   # Agents never get it: their keys are plain files on unattended machines.
-  ! grep 'knowledge-shell agent' "$akeys" | grep -q verify-required
+  ! grep 'knowledge-shell agent' "$akeys" | grep verify-required >/dev/null
 }
 
 owner_pin_false_is_touch_only() {
