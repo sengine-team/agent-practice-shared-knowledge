@@ -116,6 +116,9 @@ def test_unknown_tool_is_invalid_params() -> None:
         ("knowledge_fact", "no_scope"),
         ("knowledge_fact", "no_project"),
         ("knowledge_search", "all"),
+        ("knowledge_search", "limit"),
+        ("knowledge_index", "all"),
+        ("knowledge_index", "limit"),
     ],
 )
 def test_repeated_scope_selector_in_raw_json_is_a_tool_error(
@@ -123,8 +126,10 @@ def test_repeated_scope_selector_in_raw_json_is_a_tool_error(
 ) -> None:
     arguments = f'"{selector}":"first","{selector}":"second"'
     prefix = '"slug":"s","body":"b","writer":"agent:codex",'
-    if tool == "knowledge_search":
-        prefix, arguments = '"terms":"search",', f'"{selector}":true,"{selector}":false'
+    if tool in {"knowledge_search", "knowledge_index"}:
+        prefix = '"terms":"search",' if tool == "knowledge_search" else ""
+        val1, val2 = ("1", "2") if selector == "limit" else ("true", "false")
+        arguments = f'"{selector}":{val1},"{selector}":{val2}'
     line = (
         '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":'
         + f'{{"name":"{tool}","arguments":{{{prefix}{arguments}}}}}}}'

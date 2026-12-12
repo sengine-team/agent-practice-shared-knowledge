@@ -49,17 +49,18 @@ because search still finds the fact, but a wrong tag adds noise to every session
   run it from, worktrees included, and exits 2 outside git. `--no-project` clears only a project scope.
 - `search` and `index` print one line per fact: `SLUG: first body line`, or
   `SLUG [NAME]: first body line` for project scopes and `SLUG [KIND:NAME]: first body line` for other scopes.
+  Output lines truncate at 200 characters.
 - `search` defaults to the project of the folder you run it from, so facts about the work in front
   of you come first without a flag. `--project NAME` picks another project. `--all` turns the
   boost off. `--project` with `--all` exits 2. Outside a project, or when the folder name is not a
   valid project name, the search runs with no project and no error.
 - `search --scope KIND:NAME` lifts exact matches from the best 40 results and keeps every
-  result in the original top 20.
+  result in the original top 20. `--limit N` caps returned matches (`0` for all up to 40).
 - The CLI omits both `scope` and `project` from semantic requests. It merges keyword and
   semantic results first, then applies the selected boost.
 - A `project:` value reads the same with or without spaces around it, as the server's check
   reads it: `project:sample` and `project:  sample ` both mean `sample`.
-- `index --scope KIND:NAME` lists exact matches. `index --project NAME` lists only that project's facts. `index` alone lists every fact.
+- `index --scope KIND:NAME` lists exact matches. `index --project NAME` lists only that project's facts. `index` defaults to `--limit 25` with a summary footer when more exist; pass `--all` or `--limit 0` to list every fact.
 - `show SLUG` prints the fact file as written, or exits 1 if there is no such fact.
 - `knowledge-remember project [DIR]` prints the project name of DIR, by default the folder you run
   it from, using the same rules as `search`. It prints nothing outside git or for a name that is

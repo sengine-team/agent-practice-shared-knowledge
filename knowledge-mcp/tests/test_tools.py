@@ -68,6 +68,15 @@ def test_index_argv(fake_cli: FakeCli) -> None:
     assert fake_cli.record()["argv"] == ["index", "--scope", "project:demo"]
     _call("knowledge_index", {"scope": "host:omarchy-main"})
     assert fake_cli.record()["argv"] == ["index", "--scope", "host:omarchy-main"]
+    _call("knowledge_index", {"limit": 10})
+    assert fake_cli.record()["argv"] == ["index", "--limit", "10"]
+    _call("knowledge_index", {"project": "demo", "all": True})
+    assert fake_cli.record()["argv"] == ["index", "--scope", "project:demo", "--all"]
+
+
+def test_search_limit_argv(fake_cli: FakeCli) -> None:
+    _call("knowledge_search", {"terms": "x", "limit": 5})
+    assert fake_cli.record()["argv"] == ["search", "--limit", "5", "x"]
 
 
 def test_index_prefixes_text(fake_cli: FakeCli) -> None:
@@ -386,6 +395,12 @@ def test_missing_cli_is_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
             {"slug": "p", "target": "t", "sections": "s", "writer": "w", "cases": "c"},
         ),
         ("knowledge_index", {"project": 3}),
+        ("knowledge_index", {"limit": -1}),
+        ("knowledge_index", {"limit": 1_000_000_000}),
+        ("knowledge_index", {"limit": True}),
+        ("knowledge_index", {"all": True, "limit": 5}),
+        ("knowledge_search", {"terms": "x", "limit": -1}),
+        ("knowledge_search", {"terms": "x", "limit": False}),
     ],
 )
 def test_bad_arguments_are_errors(

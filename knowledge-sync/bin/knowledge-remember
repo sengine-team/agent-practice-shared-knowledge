@@ -5,8 +5,8 @@
 #                 [--update] [--no-sync] <BODY
 #        knowledge-remember [--repo DIR] propose SLUG --target TARGET [--case PATH]... [--onboarding]
 #                 [--writer NAME] [--session TEXT] [--no-sync] <SECTIONS
-#        knowledge-remember [--repo DIR] search [--keyword] [--scope KIND:NAME | --project NAME | --all] TERM...
-#        knowledge-remember [--repo DIR] index [--scope KIND:NAME | --project NAME]
+#        knowledge-remember [--repo DIR] search [--keyword] [--scope KIND:NAME | --project NAME | --all] [--limit N] TERM...
+#        knowledge-remember [--repo DIR] index [--scope KIND:NAME | --project NAME] [--limit N | --all]
 #        knowledge-remember [--repo DIR] show SLUG
 #        knowledge-remember project [--] [DIR]
 #
@@ -27,7 +27,9 @@
 #          Search defaults to the current project. --scope or --project selects another scope.
 #          --all turns the boost off. Repeated or mixed selectors exit 2.
 #          Matching scoped facts from the best 40 appear first. All of the best 20 remain visible.
-# index    lists every fact the same way, tagged too; --scope KIND:NAME filters by the exact pair.
+#          --limit N caps output (0 for all up to 40). Output lines truncate at 200 characters.
+# index    lists facts the same way, tagged too; --scope KIND:NAME filters by the exact pair.
+#          Defaults to --limit 25 with a summary footer when more exist; --all or --limit 0 lists all.
 # show     prints knowledge/facts/SLUG.md as written; exit 1 if it does not exist.
 # project  prints the project name of DIR (default: the folder you run it from): the main
 #          checkout's directory name, worktrees included. It prints nothing outside git or when

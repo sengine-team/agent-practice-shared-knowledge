@@ -3,15 +3,10 @@
 
 list_facts() { # list_facts FILE... -> "SLUG: first body line" per file
   local f
-  for f in "$@"; do
-    printf '%s: %s\n' "$(basename "$f" .md)" "$(first_body_line "$f")"
-  done
+  for f in "$@"; do printf '%s: %s\n' "$(basename "$f" .md)" "$(first_body_line "$f")"; done
 }
 
-sql_quote() { # sql_quote TEXT -> TEXT as an SQL string literal
-  local s="${1//\'/\'\'}"
-  printf "'%s'" "$s"
-}
+sql_quote() { printf "'%s'" "${1//\'/\'\'}"; }
 
 fact_body() { # fact_body -> read stdin and print the lines after the frontmatter
   awk '{ sub(/\r$/, "") } NR == 1 && $0 == "---" { fm = 1; next }
@@ -67,10 +62,7 @@ emit_search_index_sql() {
   printf 'commit;\n'
 }
 
-build_search_index() {
-  local db="$1" head="$2"
-  emit_search_index_sql "$head" | sqlite3 -bail "$db" >/dev/null 2>&1
-}
+build_search_index() { emit_search_index_sql "$2" | sqlite3 -bail "$1" >/dev/null 2>&1; }
 
 query_search_index() ( # Query in memory for edits and untracked drafts; cache clean commits.
   command -v sqlite3 >/dev/null 2>&1 || return 1
@@ -80,9 +72,7 @@ query_search_index() ( # Query in memory for edits and untracked drafts; cache c
   head="$(git rev-parse HEAD 2>/dev/null)" || return 1
   changes="$(git status --porcelain --untracked-files=all --ignored -- knowledge/facts)" || return 1
   if [[ -n $changes ]]; then
-    {
-      emit_search_index_sql "" && printf '%s\n' "$select_sql"
-    } | sqlite3 -bail -list :memory: 2>/dev/null
+    { emit_search_index_sql "" && printf '%s\n' "$select_sql"; } | sqlite3 -bail -list :memory: 2>/dev/null
   else
     if ! search_index_current "$db" "$head"; then
       tmpdb="$(mktemp "$db.XXXXXX")" || return 1
@@ -99,10 +89,10 @@ grep_search() { # grep_search TERM... -> facts containing every term, in name or
   for f in knowledge/facts/*.md; do
     keep=1
     for term in "$@"; do
-      grep -qiF -- "$term" "$f" || {
+      if ! grep -qiF -- "$term" "$f"; then
         keep=0
         break
-      }
+      fi
     done
     [ "$keep" -eq 0 ] || files+=("$f")
   done
@@ -157,20 +147,26 @@ fuse() {
   ' "$1" "$2" | sort -t "$(printf '\t')" -k1,1gr -k2,2 | sed -n '1,40p' | cut -f2-
 }
 
-print_tagged() { # print_tagged "slug: first" -> the line, with its scope after the slug when tagged
-  local slug="${1%%: *}" tag
+parse_limit() {
+  local LC_ALL=C raw="$1"
+  [[ $raw =~ ^[0-9]+$ ]] || die 2 "bad limit: $1"
+  raw="${raw#"${raw%%[!0]*}"}"
+  [ "${#raw}" -le 9 ] || die 2 "bad limit: $1"
+  printf '%s' "${raw:-0}"
+}
+
+print_tagged() { # print_tagged "slug: first" -> tagged line, capped at 200 chars
+  local slug="${1%%: *}" tag out="$1"
   # Slugs can come from the remote semantic service: never build a path from a bad one.
   valid_slug "$slug" || return 0
   tag="$(fact_scope "knowledge/facts/$slug.md" 2>/dev/null)" || tag=""
-  if valid_scope "$tag"; then
-    printf '%s [%s]: %s\n' "$slug" "${tag#project:}" "${1#*: }"
-  else
-    printf '%s\n' "$1"
-  fi
+  if valid_scope "$tag"; then out="$slug [${tag#project:}]: ${1#*: }"; fi
+  if [ "${#out}" -gt 200 ]; then out="${out:0:197}..."; fi
+  printf '%s\n' "$out"
 }
 
 cmd_search() {
-  local keyword_only=0 scope="" selector="" project
+  local keyword_only=0 scope="" selector="" project limit=20 limit_set=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --keyword)
@@ -187,6 +183,13 @@ cmd_search() {
           shift
         fi
         ;;
+      --limit)
+        [ "$limit_set" -eq 0 ] || die 2 "use --limit only once"
+        [ "$#" -ge 2 ] || die 2 "$1 needs a value"
+        limit="$(parse_limit "$2")"
+        limit_set=1
+        shift 2
+        ;;
       *) break ;;
     esac
   done
@@ -194,9 +197,8 @@ cmd_search() {
     project="$(project_of "$caller_dir")"
     if valid_project "$project"; then scope="project:$project"; fi
   fi
-  [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember search [--keyword] [--scope KIND:NAME | --project NAME | --all] TERM..."
-  local kw sem out slug line
-  local lines=() shown=()
+  [ "$#" -ge 1 ] || die 2 "usage: knowledge-remember search [--keyword] [--scope KIND:NAME | --project NAME | --all] [--limit N] TERM..."
+  local kw sem out slug line lines=() shown=() rest=()
   kw="$(mktemp)"
   sem="$(mktemp)"
   trap 'rm -f "$kw" "$sem"' EXIT
@@ -207,50 +209,80 @@ cmd_search() {
       : >"$sem"
     fi
   fi
-  if [ -s "$sem" ]; then
-    out="$(fuse "$kw" "$sem")"
-  else
-    out="$(cat "$kw")"
-  fi
+  if [ -s "$sem" ]; then out="$(fuse "$kw" "$sem")"; else out="$(<"$kw")"; fi
   rm -f "$kw" "$sem"
   trap - EXIT
-  [ -n "$out" ] || {
+  if [ -z "$out" ]; then
     printf 'knowledge-remember: no fact matches\n' >&2
     return 0
-  }
-  mapfile -t lines <<<"$out"
-  if [ -z "$scope" ]; then
-    shown=("${lines[@]:0:20}")
-  else
-    for line in "${lines[@]}"; do
-      slug="${line%%: *}"
-      [ "$(fact_scope "knowledge/facts/$slug.md" 2>/dev/null)" = "$scope" ] && shown+=("$line")
-    done
-    for line in "${lines[@]:0:20}"; do
-      slug="${line%%: *}"
-      [ "$(fact_scope "knowledge/facts/$slug.md" 2>/dev/null)" = "$scope" ] || shown+=("$line")
-    done
   fi
-  for line in "${shown[@]}"; do
-    print_tagged "$line"
+  mapfile -t lines <<<"$out"
+  if [ -n "$scope" ]; then
+    local i
+    for i in "${!lines[@]}"; do
+      slug="${lines[i]%%: *}"
+      if [ "$(fact_scope "knowledge/facts/$slug.md" 2>/dev/null)" = "$scope" ]; then
+        shown+=("${lines[i]}")
+      elif [ "$limit_set" -eq 1 ] || [ "$i" -lt 20 ]; then
+        rest+=("${lines[i]}")
+      fi
+    done
+    shown+=("${rest[@]}")
+  else
+    shown=("${lines[@]}")
+  fi
+  if { [ -z "$scope" ] || [ "$limit_set" -eq 1 ]; } && [ "$limit" -gt 0 ]; then shown=("${shown[@]:0:limit}"); fi
+  for line in "${shown[@]}"; do print_tagged "$line"; done
+}
+
+collect_index_files() { # SCOPE -> appends valid fact files in C order to caller's files
+  local LC_ALL=C f slug
+  shopt -s nullglob
+  for f in knowledge/facts/*.md; do
+    slug="${f#knowledge/facts/}"
+    if ! [ -f "$f" ] || ! valid_slug "${slug%.md}"; then continue; fi
+    [ -z "$1" ] || [ "$(fact_scope "$f" 2>/dev/null)" = "$1" ] || continue
+    files+=("$f")
   done
 }
 
 cmd_index() {
-  local scope="" f line
-  if [[ ${1-} == --scope || ${1-} == --project ]]; then
-    [ "$#" -ge 2 ] || die 2 "$1 needs a value"
-    scope="$(selected_scope "$1" "$2")"
-    shift 2
-  fi
-  [ "$#" -eq 0 ] || die 2 "usage: knowledge-remember index [--scope KIND:NAME | --project NAME]"
-  shopt -s nullglob
-  local files=()
-  for f in knowledge/facts/*.md; do
-    [ -z "$scope" ] || [ "$(fact_scope "$f")" = "$scope" ] || continue
-    files+=("$f")
+  local scope="" selector="" limit=25 limit_set=0 line
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --scope | --project)
+        [[ -z $selector ]] || die 2 "use only one scope selector: $selector and $1"
+        [ "$#" -ge 2 ] || die 2 "$1 needs a value"
+        selector="$1"
+        scope="$(selected_scope "$1" "$2")"
+        shift 2
+        ;;
+      --all)
+        [ "$limit_set" -eq 0 ] || die 2 "use only one of --all or --limit"
+        limit_set=1
+        limit=0
+        shift
+        ;;
+      --limit)
+        [ "$limit_set" -eq 0 ] || die 2 "use only one of --all or --limit"
+        [ "$#" -ge 2 ] || die 2 "$1 needs a value"
+        limit="$(parse_limit "$2")"
+        limit_set=1
+        shift 2
+        ;;
+      *) die 2 "usage: knowledge-remember index [--scope KIND:NAME | --project NAME] [--limit N | --all]" ;;
+    esac
   done
-  [ "${#files[@]}" -eq 0 ] || list_facts "${files[@]}" | while IFS= read -r line; do print_tagged "$line"; done
+  local files=() total
+  collect_index_files "$scope"
+  total="${#files[@]}"
+  [ "$total" -gt 0 ] || return 0
+  if [ "$limit" -gt 0 ] && [ "$total" -gt "$limit" ]; then files=("${files[@]:0:limit}"); fi
+  list_facts "${files[@]}" | while IFS= read -r line; do print_tagged "$line"; done
+  if [ "$limit" -gt 0 ] && [ "$total" -gt "$limit" ]; then
+    printf '... showing %d of %d facts%s (filter with --project NAME or --scope KIND:NAME, or pass --all / --limit 0)\n' \
+      "$limit" "$total" "${scope:+ in $scope}"
+  fi
 }
 
 cmd_show() {

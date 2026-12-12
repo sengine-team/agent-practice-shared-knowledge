@@ -23,7 +23,7 @@ METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
 INTERNAL_ERROR = -32603
 _SCOPE_SELECTOR_KEYS = frozenset({"scope", "project", "no_scope", "no_project"})
-_SEARCH_SELECTOR_KEYS = _SCOPE_SELECTOR_KEYS | {"all"}
+_READ_SELECTOR_KEYS = _SCOPE_SELECTOR_KEYS | {"all", "limit"}
 
 
 class _ToolOutcome(Protocol):
@@ -99,7 +99,9 @@ def _tools_call(request_id: Json, params: dict[str, Json]) -> dict[str, Json]:
             "tools/call needs a name and an arguments object",
         )
     selector_keys = (
-        _SEARCH_SELECTOR_KEYS if name == "knowledge_search" else _SCOPE_SELECTOR_KEYS
+        _READ_SELECTOR_KEYS
+        if name in {"knowledge_search", "knowledge_index"}
+        else _SCOPE_SELECTOR_KEYS
     )
     duplicate_selectors: frozenset[str] = (
         arguments.duplicate_keys & selector_keys

@@ -82,7 +82,7 @@ main() {
   IFS= read -r project <"$listing_file" || [ -n "${project-}" ] || return 0
   [ -n "$project" ] || return 0
 
-  (cd "$dir" && run_cli "$CLI_TIMEOUT" "$listing_file" index --scope "project:$project") || return 0
+  (cd "$dir" && run_cli "$CLI_TIMEOUT" "$listing_file" index --scope "project:$project" --all) || return 0
   listing="$(<"$listing_file")" || return 0
   print_facts "$project" "$listing"
 }

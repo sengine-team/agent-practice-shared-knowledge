@@ -936,6 +936,74 @@ index_project_filter() {
   check "${FUNCNAME[0]} bad project exit 2" test "$code" -eq 2
 }
 
+index_bounded_default_and_flags() {
+  local i long_body
+  for i in $(seq -w 1 30); do
+    if [ "$((10#$i))" -le 6 ]; then
+      mkf "idx-$i" p "Scoped index fact $i."
+    else
+      mkf "idx-$i" - "Plain index fact $i."
+    fi
+  done
+  long_body="$(printf 'L%.0s' $(seq 1 250))"
+  mkf aaa-long - "$long_body"
+  printf 'Not a fact.\n' >"$A/knowledge/facts/README.md"
+  run index
+  check "${FUNCNAME[0]} default exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} default prints 25 facts plus footer" test "$(wc -l <<<"$out")" -eq 26
+  check "${FUNCNAME[0]} non-slug README skipped from total" \
+    grep -Fq '... showing 25 of 32 facts (filter with --project NAME or --scope KIND:NAME, or pass --all / --limit 0)' <<<"$(tail -n1 <<<"$out")"
+  check "${FUNCNAME[0]} long line capped at 200 chars" test "$(head -n1 <<<"$out" | wc -m)" -eq 201
+  check "${FUNCNAME[0]} long line ends with ellipsis" grep -Eq '\.\.\.$' <<<"$(head -n1 <<<"$out")"
+  run index --limit 5
+  check "${FUNCNAME[0]} explicit limit prints 5 plus footer" test "$(wc -l <<<"$out")" -eq 6
+  check "${FUNCNAME[0]} explicit limit footer" grep -Fq '... showing 5 of 32 facts' <<<"$(tail -n1 <<<"$out")"
+  run index --all
+  check "${FUNCNAME[0]} --all prints all 32 without footer" test "$(wc -l <<<"$out")" -eq 32
+  check "${FUNCNAME[0]} --all has no footer" bash -c '! grep -q "^\\.\\.\\. showing" <<<"$1"' _ "$out"
+  run index --limit 0
+  check "${FUNCNAME[0]} --limit 0 prints all 32 without footer" test "$(wc -l <<<"$out")" -eq 32
+  run index --project p --limit 3
+  check "${FUNCNAME[0]} scoped limit prints 3 plus footer" test "$(wc -l <<<"$out")" -eq 4
+  check "${FUNCNAME[0]} scoped footer names scope" grep -Fq '... showing 3 of 6 facts in project:p' <<<"$(tail -n1 <<<"$out")"
+  run index --project p --all
+  check "${FUNCNAME[0]} scoped --all prints all 6" test "$(wc -l <<<"$out")" -eq 6
+  run index --all --limit 5
+  check "${FUNCNAME[0]} --all with --limit exit 2" test "$code" -eq 2
+  run index --limit -1
+  check "${FUNCNAME[0]} negative limit exit 2" test "$code" -eq 2
+  run index --limit nope
+  check "${FUNCNAME[0]} non-numeric limit exit 2" test "$code" -eq 2
+  run index --limit 18446744073709551617
+  check "${FUNCNAME[0]} overflowing limit exit 2" test "$code" -eq 2
+  run index --limit '٢'
+  check "${FUNCNAME[0]} non-ASCII digit limit exit 2" test "$code" -eq 2
+}
+
+search_limit_and_line_truncation() {
+  local i long_body
+  for i in $(seq -w 1 10); do mkf "lim-$i" - "Limitword entry $i."; done
+  mkf lim-p p "Limitword scoped entry."
+  long_body="Limitword $(printf 'x%.0s' $(seq 1 250))"
+  mkf lim-long - "$long_body"
+  run search --all --limit 3 limitword
+  check "${FUNCNAME[0]} --limit 3 exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} --limit 3 prints 3" test "$(wc -l <<<"$out")" -eq 3
+  run search --project p --limit 3 limitword
+  check "${FUNCNAME[0]} scoped --limit 3 prints 3" test "$(wc -l <<<"$out")" -eq 3
+  check "${FUNCNAME[0]} scoped --limit 3 puts tagged first" test "$(first_slug)" = lim-p
+  run search --all --limit 0 limitword
+  check "${FUNCNAME[0]} --limit 0 prints all 12" test "$(wc -l <<<"$out")" -eq 12
+  check "${FUNCNAME[0]} long search line capped at 200" \
+    test "$(grep '^lim-long:' <<<"$out" | wc -m)" -eq 201
+  check "${FUNCNAME[0]} long search line ends with ellipsis" \
+    grep -Eq '^lim-long: .*\.\.\.$' <<<"$out"
+  run search --all --limit -1 limitword
+  check "${FUNCNAME[0]} bad limit exit 2" test "$code" -eq 2
+  run search --all --limit 2 --limit 3 limitword
+  check "${FUNCNAME[0]} repeated limit exit 2" test "$code" -eq 2
+}
+
 search_grep_fallback_many_matches() {
   local i
   for i in $(seq -w 1 45); do mkf "bulk-$i" - "Bulk fact $i."; done
@@ -1125,7 +1193,7 @@ for test_fn in typed_scope_lifecycle scope_selector_conflicts \
   search_line_with_colon_and_bracket semantic_never_gets_project_param \
   search_boost_never_hides_with_semantic semantic_slug_traversal_skipped search_boost_on_fts5_path \
   search_discards_restored_fact_edits search_includes_ignored_draft_until_removed search_rebuilds_legacy_fts_cache \
-  project_value_trimmed_like_fact_check index_project_filter \
+  project_value_trimmed_like_fact_check index_project_filter index_bounded_default_and_flags search_limit_and_line_truncation \
   search_grep_fallback_many_matches search_project_and_all_refused show_prints_file show_missing_exits_1 \
   project_prints_main_checkout_name project_needs_no_libs reads_need_no_write_libs project_prints_nothing_otherwise project_bad_use_exits_2 project_of_bare_and_separate_git_dir semantic_failures_fall_back_to_keywords; do
   with_fresh_repo "$test_fn"

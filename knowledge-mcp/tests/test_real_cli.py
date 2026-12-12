@@ -157,6 +157,28 @@ def test_index_lists_the_fact() -> None:
     assert "sunshine-port [demo]" in outcome.text
 
 
+def test_index_and_search_limits(data_repo: Path) -> None:
+    for i in range(1, 29):
+        (data_repo / "knowledge" / "facts" / f"bulk-{i:02d}.md").write_text(
+            FACT.replace("Sunshine listens on port 47989.", f"Bulk entry {i:02d}."),
+            newline="\n",
+        )
+    bounded = _call("knowledge_index", {})
+    assert not bounded.is_error, bounded.text
+    lines = bounded.text.removeprefix(LINES_PREFIX).splitlines()
+    assert len(lines) == 26
+    assert "showing 25 of 29 facts" in lines[-1]
+    full = _call("knowledge_index", {"all": True})
+    assert not full.is_error, full.text
+    assert len(full.text.removeprefix(LINES_PREFIX).splitlines()) == 29
+    capped = _call(
+        "knowledge_search",
+        {"terms": "bulk", "all": True, "limit": 4, "keyword": True},
+    )
+    assert not capped.is_error, capped.text
+    assert len(capped.text.removeprefix(LINES_PREFIX).splitlines()) == 4
+
+
 @pytest.mark.usefixtures("data_repo")
 def test_show_has_the_data_prefix() -> None:
     outcome = _call("knowledge_show", {"slug": "sunshine-port"})
