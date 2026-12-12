@@ -23,8 +23,14 @@ FACT = (
 )
 
 
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+def _git(repo: Path, *args: str) -> str:
+    git = shutil.which("git") or "git"
+    target = str(repo)
+    if repo.drive:
+        target = subprocess.check_output(["cygpath", "-u", target], text=True).strip()
+    return subprocess.run(
+        [git, "-C", target, *args], check=True, capture_output=True, text=True
+    ).stdout
 
 
 @pytest.fixture
@@ -67,10 +73,24 @@ def data_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (repo / "knowledge" / "facts" / "sunshine-port.md").write_text(FACT, newline="\n")
     (repo / "agents" / "cases" / "case-one.md").write_text("# Case one\n")
     _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "core.autocrlf", "false")
+    _git(repo, "config", "core.filemode", "false")
     _git(repo, "config", "user.name", "Owner")
     _git(repo, "config", "user.email", "owner@example.invalid")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "seed")
+    assert (
+        _git(
+            repo,
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--ignored",
+            "--",
+            "knowledge/facts",
+        )
+        == ""
+    )
 
     monkeypatch.setenv("KNOWLEDGE_REMEMBER", str(REAL_CLI))
     monkeypatch.chdir(tmp_path)
@@ -86,7 +106,11 @@ def _call(name: str, args: dict[str, Json]) -> ToolOutcome:
 def test_search_finds_the_fact(data_repo: Path) -> None:
     outcome = _call("knowledge_search", {"terms": "sunshine", "keyword": True})
     assert not outcome.is_error, outcome.text
-    assert (data_repo / ".git" / "knowledge-search.sqlite").is_file()
+    assert (data_repo / ".git" / "knowledge-search.sqlite").is_file(), (
+        sorted(p.name for p in (data_repo / ".git").iterdir()),
+        outcome.text,
+        outcome.diagnostics,
+    )
     bash = shutil.which("bash")
     assert bash is not None
     direct = subprocess.run(

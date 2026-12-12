@@ -94,10 +94,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          command -v bash git jq sqlite3
+          command -v bash git jq sqlite3 cygpath
           sqlite3 --version
           printf "create virtual table t using fts5(x, tokenize='porter unicode61');\ninsert into t values ('sunshine');\nselect x from t where t match '\"sunshine\" OR \"--all\"';\n" |
             sqlite3 -bail -list :memory: | tr -d '\r' | grep -qx 'sunshine'
+          probe_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$probe_dir"' EXIT
+          mkdir -p "$probe_dir/facts checkout/.git"
+          probe_tmp="$(mktemp "$probe_dir/facts checkout/.git/knowledge-search.sqlite.XXXXXX")"
+          probe_db="$probe_dir/facts checkout/.git/knowledge-search.sqlite"
+          printf "pragma journal_mode = memory;\npragma temp_store = memory;\nbegin;\ncreate virtual table t using fts5(x, tokenize='porter unicode61');\ninsert into t values ('sunshine');\ncommit;\n" |
+            sqlite3 -bail "$(cygpath -am -- "$probe_tmp")" >/dev/null
+          mv -fT -- "$probe_tmp" "$probe_db"
+          printf "select x from t where t match '\"sunshine\"';\n" |
+            sqlite3 -bail -readonly -list "$(cygpath -am -- "$probe_db")" | tr -d '\r' | grep -qx 'sunshine'
 
       - name: Python semantic tests
         shell: bash

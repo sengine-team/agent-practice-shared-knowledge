@@ -14,11 +14,16 @@ fact_body() { # fact_body -> read stdin and print the lines after the frontmatte
        !fm'
 }
 
+sqlite_db_path() { # Convert MSYS/Cygwin paths to mixed C:/... paths for sqlite3.
+  if [[ ${OSTYPE-} == msys* || ${OSTYPE-} == cygwin* ]] && command -v cygpath >/dev/null 2>&1; then cygpath -am -- "$1"; else printf '%s\n' "$1"; fi
+}
+
 search_index_current() {
-  local db="$1" head="$2" built
+  local db="$1" head="$2" sql_db built
   [ -s "$db" ] || return 1
+  sql_db="$(sqlite_db_path "$db")" || return 1
   # Older indexes used 'commit' even when they contained uncommitted text.
-  built="$(sqlite3 -readonly -list "$db" "select value from meta where key = 'commit-v2'" 2>/dev/null)" || return 1
+  built="$(printf "select value from meta where key = 'commit-v2';\n" | sqlite3 -bail -readonly -list "$sql_db" 2>/dev/null)" || return 1
   [ "${built%$'\r'}" = "$head" ]
 }
 
@@ -53,24 +58,21 @@ write_search_index_facts() { # COMMIT (empty for the current working files)
 }
 
 emit_search_index_sql() {
-  local head="$1"
-  printf 'begin;\n'
-  printf "create virtual table facts using fts5(slug, body, first unindexed, tokenize='porter unicode61');\n"
-  printf 'create table meta (key text primary key, value text);\n'
-  printf "insert into meta values ('commit-v2', %s);\n" "$(sql_quote "$head")"
-  write_search_index_facts "$head" || return 1
+  printf "begin;\ncreate virtual table facts using fts5(slug, body, first unindexed, tokenize='porter unicode61');\ncreate table meta (key text primary key, value text);\ninsert into meta values ('commit-v2', %s);\n" "$(sql_quote "$1")"
+  write_search_index_facts "$1" || return 1
   printf 'commit;\n'
 }
 
-build_search_index() { emit_search_index_sql "$2" | sqlite3 -bail "$1" >/dev/null 2>&1; }
+build_search_index() {
+  local sql_db && sql_db="$(sqlite_db_path "$1")" || return 1
+  { printf 'pragma journal_mode = memory;\npragma temp_store = memory;\n' && emit_search_index_sql "$2"; } | sqlite3 -bail "$sql_db" >/dev/null 2>&1
+}
 
 query_search_index() ( # Query in memory for edits and untracked drafts; cache clean commits.
-  command -v sqlite3 >/dev/null 2>&1 || return 1
-  local query="$1" db head changes tmpdb select_sql
+  local query="$1" db sql_db head changes tmpdb select_sql
   select_sql="select first from facts where facts match $(sql_quote "$query") order by bm25(facts, 3.0, 1.0) limit 40;"
-  db="$(git rev-parse --git-path knowledge-search.sqlite)" || return 1
-  head="$(git rev-parse HEAD 2>/dev/null)" || return 1
-  changes="$(git status --porcelain --untracked-files=all --ignored -- knowledge/facts)" || return 1
+  command -v sqlite3 >/dev/null 2>&1 && db="$(git rev-parse --git-path knowledge-search.sqlite)" && head="$(git rev-parse HEAD 2>/dev/null)" && changes="$(git status --porcelain --untracked-files=all --ignored -- knowledge/facts)" || return 1
+  db="${db%$'\r'}" head="${head%$'\r'}"
   if [[ -n $changes ]]; then
     { emit_search_index_sql "" && printf '%s\n' "$select_sql"; } | sqlite3 -bail -list :memory: 2>/dev/null
   else
@@ -79,7 +81,8 @@ query_search_index() ( # Query in memory for edits and untracked drafts; cache c
       trap 'rm -f -- "$tmpdb"' EXIT
       build_search_index "$tmpdb" "$head" && mv -fT -- "$tmpdb" "$db" || return 1
     fi
-    printf '%s\n' "$select_sql" | sqlite3 -bail -readonly -list "$db" 2>/dev/null
+    sql_db="$(sqlite_db_path "$db")" || return 1
+    printf '%s\n' "$select_sql" | sqlite3 -bail -readonly -list "$sql_db" 2>/dev/null
   fi
 )
 
@@ -203,11 +206,9 @@ cmd_search() {
   sem="$(mktemp)"
   trap 'rm -f "$kw" "$sem"' EXIT
   keyword_search "$@" >"$kw"
-  if [ "$keyword_only" -eq 0 ] && jq -e '.semantic.enabled' <<<"$settings" >/dev/null; then
-    if ! semantic_search "$@" >"$sem"; then
-      printf 'knowledge-remember: semantic search unavailable; using keyword results\n' >&2
-      : >"$sem"
-    fi
+  if [ "$keyword_only" -eq 0 ] && jq -e '.semantic.enabled' <<<"$settings" >/dev/null && ! semantic_search "$@" >"$sem"; then
+    printf 'knowledge-remember: semantic search unavailable; using keyword results\n' >&2
+    : >"$sem"
   fi
   if [ -s "$sem" ]; then out="$(fuse "$kw" "$sem")"; else out="$(<"$kw")"; fi
   rm -f "$kw" "$sem"

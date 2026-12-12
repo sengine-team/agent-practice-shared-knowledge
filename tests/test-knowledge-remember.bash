@@ -1171,6 +1171,21 @@ semantic_failures_fall_back_to_keywords() {
   check "${FUNCNAME[0]} missing jq names dependency" grep -q 'install jq' "$scratch/err"
 }
 
+search_converts_msys_sqlite_path() {
+  local bin="$scratch/msys-bin" got
+  mkdir -p "$bin"
+  cat >"$bin/cygpath" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = -am ] && [ "$2" = -- ] || exit 1
+printf 'C:/converted/%s\n' "$3"
+EOF
+  chmod +x "$bin/cygpath"
+  got="$(bash -c 'source "$1"; OSTYPE=linux-gnu PATH="$2:$PATH" sqlite_db_path ".git/knowledge-search.sqlite"' _ "$ROOT/knowledge-sync/lib/knowledge-remember-read.sh" "$bin")"
+  check "${FUNCNAME[0]} posix unchanged" test "$got" = '.git/knowledge-search.sqlite'
+  got="$(bash -c 'source "$1"; OSTYPE=msys PATH="$2:$PATH" sqlite_db_path ".git/knowledge-search.sqlite"' _ "$ROOT/knowledge-sync/lib/knowledge-remember-read.sh" "$bin")"
+  check "${FUNCNAME[0]} msys converts with cygpath -am" test "$got" = 'C:/converted/.git/knowledge-search.sqlite'
+}
+
 for test_fn in typed_scope_lifecycle scope_selector_conflicts \
   fact_new_is_written_committed_and_accepted fact_existing_needs_update \
   fact_update_replaces_and_redates fact_update_of_missing_refused \
@@ -1195,7 +1210,7 @@ for test_fn in typed_scope_lifecycle scope_selector_conflicts \
   search_discards_restored_fact_edits search_includes_ignored_draft_until_removed search_rebuilds_legacy_fts_cache \
   project_value_trimmed_like_fact_check index_project_filter index_bounded_default_and_flags search_limit_and_line_truncation \
   search_grep_fallback_many_matches search_project_and_all_refused show_prints_file show_missing_exits_1 \
-  project_prints_main_checkout_name project_needs_no_libs reads_need_no_write_libs project_prints_nothing_otherwise project_bad_use_exits_2 project_of_bare_and_separate_git_dir semantic_failures_fall_back_to_keywords; do
+  project_prints_main_checkout_name project_needs_no_libs reads_need_no_write_libs project_prints_nothing_otherwise project_bad_use_exits_2 project_of_bare_and_separate_git_dir semantic_failures_fall_back_to_keywords search_converts_msys_sqlite_path; do
   with_fresh_repo "$test_fn"
 done
 
