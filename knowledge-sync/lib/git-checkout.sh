@@ -20,19 +20,22 @@ ak_git_checkout_root() {
   [[ $top == "$checkout" ]]
 }
 
+ak_git_lock_matches() {
+  local identity
+  [[ /dev/fd/9 -ef "$1" ]] && return 0
+  # Darwin's /dev/fd entries describe devices. BSD stat without a path uses fstat on stdin.
+  [[ $OSTYPE == darwin* ]] && identity="$(/usr/bin/stat -f '%d:%i' 2>/dev/null <&9)" &&
+    [[ $identity == "$(/usr/bin/stat -Lf '%d:%i' "$1")" ]]
+}
+
 ak_git_lock() {
-  local lock="$1/knowledge.lock" wait="$2"
-  if [[ ${3-} == inherit && /dev/fd/9 -ef "$lock" ]]; then
-    wait=0
-  else
-    exec 9>>"$lock" || return 1
-  fi
   # Homebrew flock rejects -w 0. Both implementations support -n.
-  if [[ $wait == 0 ]]; then
-    flock -E 75 -n 9
-  else
-    flock -E 75 -w "$wait" 9
+  local lock="$1/knowledge.lock" options=(-n)
+  if [[ ${3-} != inherit ]] || ! ak_git_lock_matches "$lock"; then
+    exec 9>>"$lock" || return 1
+    [[ $2 == 0 ]] || options=(-w "$2")
   fi
+  flock -E 75 "${options[@]}" 9
 }
 
 ak_git_head_matches() {

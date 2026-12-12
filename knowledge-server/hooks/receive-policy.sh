@@ -75,12 +75,11 @@ stage_approver_rejection() { # commit parent id prop index
   blob="$(git rev-parse -q --verify "$c:$path")" || reject "rejection of $id does not add $path"
   git cat-file blob "$blob" >"$tmp/rejected.$id"
   # The rejected file is the proposal, unchanged, then a ## Rejected section with the reason.
-  cmp -s -n "$(wc -c <"$prop")" "$prop" "$tmp/rejected.$id" ||
-    reject "$path does not start with the proposal, unchanged"
-  printf '\n## Rejected\n\n' >"$tmp/rejected-head"
-  tail -c +"$(($(wc -c <"$prop") + 1))" "$tmp/rejected.$id" | head -c "$(wc -c <"$tmp/rejected-head")" |
+  cat "$prop" >"$tmp/rejected-head"
+  printf '\n## Rejected\n\n' >>"$tmp/rejected-head"
+  head -c "$(wc -c <"$tmp/rejected-head")" "$tmp/rejected.$id" |
     cmp -s - "$tmp/rejected-head" ||
-    reject "$path does not add a ## Rejected section after the proposal"
+    reject "$path must start with the unchanged proposal followed by a ## Rejected section"
   GIT_INDEX_FILE="$index" git update-index --add --cacheinfo "100644,$blob,$path"
 }
 
