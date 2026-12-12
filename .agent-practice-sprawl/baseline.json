@@ -1,5 +1,6 @@
 {
   "graph_rule": 1,
+  "identity_origin": "5889639fbdd9493a8890cd24742559ee30cadaab",
   "sections": {
     "arch-api-break": {},
     "arch-crossing": {},
@@ -24,27 +25,32 @@
     "edges": {
       "knowledge-semantic-http -> semantic-contracts : knowledge-semantic/knowledge_semantic/contracts.py": {
         "accepted": "2026-12-11",
-        "reason": "HTTP and the semantic service import the shared scope grammar, and the service imports the extracted embedder.",
+        "expires": "2027-06-09",
+        "reason": "HTTP server imports the shared semantic scope grammar from semantic-contracts (re-accepted 2026-12-12, ap:ovr)",
         "value": 1
       },
       "knowledge_mcp -> knowledge-mcp-protocol : knowledge-mcp/knowledge_mcp/protocol.py": {
-        "accepted": "2026-12-10",
-        "reason": "Existing __main__.py import of serve crosses new knowledge-mcp-protocol boundary (h-20261210-1443-40d6)",
+        "accepted": "2026-12-11",
+        "expires": "2027-06-09",
+        "reason": "__main__.py imports serve across the knowledge-mcp-protocol boundary (re-accepted 2026-12-12, ap:ovr)",
         "value": 1
       },
       "knowledge_semantic -> knowledge-semantic-http : knowledge-semantic/knowledge_semantic/server.py": {
-        "accepted": "2026-12-10",
-        "reason": "Existing cli.py import of HTTP server entry points crosses new knowledge-semantic-http boundary (h-20261210-1443-40d6)",
+        "accepted": "2026-12-11",
+        "expires": "2027-06-09",
+        "reason": "cli.py imports HTTP server entry points across the knowledge-semantic-http boundary (re-accepted 2026-12-12, ap:ovr)",
         "value": 1
       },
       "knowledge_semantic -> semantic-contracts : knowledge-semantic/knowledge_semantic/contracts.py": {
         "accepted": "2026-12-11",
-        "reason": "HTTP and the semantic service import the shared scope grammar, and the service imports the extracted embedder.",
+        "expires": "2027-06-09",
+        "reason": "Semantic service imports the shared semantic scope grammar from semantic-contracts (re-accepted 2026-12-12, ap:ovr)",
         "value": 1
       },
       "knowledge_semantic -> semantic-embedder : knowledge-semantic/knowledge_semantic/embedder.py": {
         "accepted": "2026-12-11",
-        "reason": "HTTP and the semantic service import the shared scope grammar, and the service imports the extracted embedder.",
+        "expires": "2027-06-09",
+        "reason": "Semantic service imports the extracted embedder module from semantic-embedder (re-accepted 2026-12-12, ap:ovr)",
         "value": 1
       }
     },
