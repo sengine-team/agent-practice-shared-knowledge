@@ -89,6 +89,16 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           'C:\msys64\usr\bin' >> $env:GITHUB_PATH
 
+      - name: Verify MSYS2 CLI tools on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v bash git jq sqlite3
+          sqlite3 --version
+          printf "create virtual table t using fts5(x, tokenize='porter unicode61');\ninsert into t values ('sunshine');\nselect x from t where t match '\"sunshine\" OR \"--all\"';\n" |
+            sqlite3 -bail -list :memory: | tr -d '\r' | grep -qx 'sunshine'
+
       - name: Python semantic tests
         shell: bash
         working-directory: knowledge-semantic

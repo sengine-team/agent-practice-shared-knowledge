@@ -14,7 +14,7 @@ sql_quote() { # sql_quote TEXT -> TEXT as an SQL string literal
 }
 
 fact_body() { # fact_body -> read stdin and print the lines after the frontmatter
-  awk 'NR == 1 && $0 == "---" { fm = 1; next }
+  awk '{ sub(/\r$/, "") } NR == 1 && $0 == "---" { fm = 1; next }
        fm && $0 == "---" { fm = 0; next }
        !fm'
 }
@@ -23,8 +23,8 @@ search_index_current() {
   local db="$1" head="$2" built
   [ -s "$db" ] || return 1
   # Older indexes used 'commit' even when they contained uncommitted text.
-  built="$(sqlite3 -readonly "$db" "select value from meta where key = 'commit-v2'" 2>/dev/null)" || return 1
-  [ "$built" = "$head" ]
+  built="$(sqlite3 -readonly -list "$db" "select value from meta where key = 'commit-v2'" 2>/dev/null)" || return 1
+  [ "${built%$'\r'}" = "$head" ]
 }
 
 fact_insert_sql() { # FILENAME CONTENTS
@@ -57,34 +57,40 @@ write_search_index_facts() { # COMMIT (empty for the current working files)
   fi
 }
 
-build_search_index() {
-  local db="$1" head="$2"
-  {
-    printf 'begin;\n'
-    printf "create virtual table facts using fts5(slug, body, first unindexed, tokenize='porter unicode61');\n"
-    printf 'create table meta (key text primary key, value text);\n'
-    printf "insert into meta values ('commit-v2', %s);\n" "$(sql_quote "$head")"
-    write_search_index_facts "$head" || return 1
-    printf 'commit;\n'
-  } | sqlite3 -bail "$db" >/dev/null 2>&1
+emit_search_index_sql() {
+  local head="$1"
+  printf 'begin;\n'
+  printf "create virtual table facts using fts5(slug, body, first unindexed, tokenize='porter unicode61');\n"
+  printf 'create table meta (key text primary key, value text);\n'
+  printf "insert into meta values ('commit-v2', %s);\n" "$(sql_quote "$head")"
+  write_search_index_facts "$head" || return 1
+  printf 'commit;\n'
 }
 
-query_search_index() ( # Use a disposable index for edits and untracked drafts.
+build_search_index() {
+  local db="$1" head="$2"
+  emit_search_index_sql "$head" | sqlite3 -bail "$db" >/dev/null 2>&1
+}
+
+query_search_index() ( # Query in memory for edits and untracked drafts; cache clean commits.
   command -v sqlite3 >/dev/null 2>&1 || return 1
-  local query="$1" db head changes tmpdb
+  local query="$1" db head changes tmpdb select_sql
+  select_sql="select first from facts where facts match $(sql_quote "$query") order by bm25(facts, 3.0, 1.0) limit 40;"
   db="$(git rev-parse --git-path knowledge-search.sqlite)" || return 1
   head="$(git rev-parse HEAD 2>/dev/null)" || return 1
   changes="$(git status --porcelain --untracked-files=all --ignored -- knowledge/facts)" || return 1
-  if [[ -n $changes ]] || ! search_index_current "$db" "$head"; then
-    tmpdb="$(mktemp "$db.XXXXXX")" || return 1
-    trap 'rm -f -- "$tmpdb"' EXIT
-    if [[ -n $changes ]]; then
-      build_search_index "$tmpdb" "" && db="$tmpdb"
-    else
-      build_search_index "$tmpdb" "$head" && mv -fT -- "$tmpdb" "$db"
-    fi || return 1
+  if [[ -n $changes ]]; then
+    {
+      emit_search_index_sql "" && printf '%s\n' "$select_sql"
+    } | sqlite3 -bail -list :memory: 2>/dev/null
+  else
+    if ! search_index_current "$db" "$head"; then
+      tmpdb="$(mktemp "$db.XXXXXX")" || return 1
+      trap 'rm -f -- "$tmpdb"' EXIT
+      build_search_index "$tmpdb" "$head" && mv -fT -- "$tmpdb" "$db" || return 1
+    fi
+    printf '%s\n' "$select_sql" | sqlite3 -bail -readonly -list "$db" 2>/dev/null
   fi
-  sqlite3 -readonly "$db" "select first from facts where facts match $(sql_quote "$query") order by bm25(facts, 3.0, 1.0) limit 40" 2>/dev/null
 )
 
 grep_search() { # grep_search TERM... -> facts containing every term, in name order
@@ -112,6 +118,7 @@ keyword_search() { # keyword_search TERM... -> "slug: first" lines, best first
     query="${query:+$query OR }\"$term\""
   done
   if out="$(query_search_index "$query")"; then
+    out="${out//$'\r'/}"
     [ -z "$out" ] || printf '%s\n' "$out"
   else
     local found=()

@@ -83,10 +83,10 @@ def _call(name: str, args: dict[str, Json]) -> ToolOutcome:
     return outcome
 
 
-@pytest.mark.usefixtures("data_repo")
-def test_search_finds_the_fact() -> None:
+def test_search_finds_the_fact(data_repo: Path) -> None:
     outcome = _call("knowledge_search", {"terms": "sunshine", "keyword": True})
     assert not outcome.is_error, outcome.text
+    assert (data_repo / ".git" / "knowledge-search.sqlite").is_file()
     bash = shutil.which("bash")
     assert bash is not None
     direct = subprocess.run(
@@ -126,7 +126,27 @@ def test_search_later_dash_term_is_a_word_not_an_option(data_repo: Path) -> None
         .startswith("flag-fact")
     )
     # The demo boost is still on: the tagged fact comes first despite the rank.
-    assert lines[0].startswith("sunshine-port")
+    assert lines[0].startswith("sunshine-port"), lines
+
+
+def test_search_boosts_crlf_fact(data_repo: Path) -> None:
+    (data_repo / "knowledge" / "facts" / "sunshine-port.md").write_text(
+        FACT, newline="\r\n"
+    )
+    (data_repo / "knowledge" / "facts" / "flag-fact.md").write_text(
+        FACT.replace(
+            "Sunshine listens on port 47989.", "Sunshine beacon accepts --all here."
+        ).replace("project: demo", "project: other"),
+        newline="\r\n",
+    )
+    outcome = _call(
+        "knowledge_search",
+        {"terms": "sunshine --all", "project": "demo", "keyword": True},
+    )
+    assert not outcome.is_error, outcome.text
+    lines = outcome.text.removeprefix(LINES_PREFIX).splitlines()
+    assert lines[0] == "sunshine-port [demo]: Sunshine listens on port 47989.", lines
+    assert lines[1] == "flag-fact [other]: Sunshine beacon accepts --all here.", lines
 
 
 @pytest.mark.usefixtures("data_repo")

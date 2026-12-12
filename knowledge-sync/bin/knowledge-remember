@@ -148,7 +148,7 @@ fi
 valid_slug() { [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,79}$ ]]; }
 
 first_body_line() { # first_body_line FILE -> first non-empty line after the frontmatter
-  awk 'NR == 1 && $0 == "---" { fm = 1; next }
+  awk '{ sub(/\r$/, "") } NR == 1 && $0 == "---" { fm = 1; next }
        fm && $0 == "---" { fm = 0; next }
        !fm && NF { print; exit }' "$1"
 }
@@ -156,7 +156,7 @@ first_body_line() { # first_body_line FILE -> first non-empty line after the fro
 # Normalize legacy project metadata at the read boundary.
 fact_scope() {
   awk 'function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
-       NR == 1 && $0 != "---" { exit }
+       { sub(/\r$/, "") } NR == 1 && $0 != "---" { exit }
        NR > 1 && $0 == "---" { closed = 1; exit }
        NR > 1 && /^project:/ { sub(/^project:/, ""); scope = "project:" trim($0); count++ }
        NR > 1 && /^scope:/ { sub(/^scope:/, ""); scope = trim($0); count++ }
