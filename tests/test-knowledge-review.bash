@@ -547,7 +547,25 @@ HOOK
   check "review restores the pre-approval commit after losing the race" test "$(git -C "$A" rev-parse HEAD)" = "$before"
 }
 
-for fn in review_uses_configured_remote_and_branch review_refuses_push_to_stale_destination approve_syncs_under_its_own_lock approve_refuses_while_locked approve_refuses_extra_local_commit \
+prefilter_integrates_with_managed_review() {
+  local before
+  before="$(git -C "$A" rev-parse HEAD)"
+  printf -- '---\nkind: fact\nmachine: m1\nchecked: 2026-12-12\nsource: test\n---\nBackup schedule runs at 03:00 via restic.\n' \
+    >"$A/knowledge/facts/backup.md"
+  commit_and_push "$A" "Fact: backup"
+  run prefilter --since "$before" --json
+  check "${FUNCNAME[0]} clean fact exits 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} clean fact skip_llm" jq -e '.verdict=="OK" and .skip_llm==true' <<<"$out"
+
+  before="$(git -C "$A" rev-parse HEAD)"
+  run approve 20261029-m1-good
+  check "${FUNCNAME[0]} approve succeeded" test "$code" -eq 0
+  run prefilter --since "$before" --no-sync --json
+  check "${FUNCNAME[0]} approval exits 1" test "$code" -eq 1
+  check "${FUNCNAME[0]} approval classifies rules" jq -e '.skip_llm==false and .fact_only==false and (.categories.rules|length)==1' <<<"$out"
+}
+
+for fn in review_uses_configured_remote_and_branch review_refuses_push_to_stale_destination prefilter_integrates_with_managed_review approve_syncs_under_its_own_lock approve_refuses_while_locked approve_refuses_extra_local_commit \
   reset_after_failed_push_keeps_untracked_files failed_push_preserves_new_head approve_allows_decision_target \
   approve_skill_without_decision_refused approve_skill_decision_with_block_marker_refused \
   approve_skill_existing_decision_refused approver_role_pushes_approvals approver_handles_dotted_mixed_case_host approver_refuses_tampered_commits \

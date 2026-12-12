@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Review agent proposals in knowledge/inbox/ and recent facts.
 #
-# Usage: knowledge-review [--config FILE] [--repo DIR] list|facts|approve|reject
+# Usage: knowledge-review [--config FILE] [--repo DIR] list|facts|approve|reject|prefilter
 # Approval and rejection require enabled managed sync. Git supplies the commit identity and SSH
 # settings, with optional KNOWLEDGE_OWNER_SSH for the approval/rejection push only.
 # Exit 0: done. Exit 1: review refused or push failed. Exit 2: bad usage or unavailable settings.
@@ -39,7 +39,7 @@ while [[ "${1-}" == --config || "${1-}" == --repo ]]; do
   options+=("$1" "$2")
   shift 2
 done
-[ "$#" -ge 1 ] || die 2 "usage: knowledge-review list|facts|approve|reject"
+[ "$#" -ge 1 ] || die 2 "usage: knowledge-review list|facts|approve|reject|prefilter"
 cmd="$1"
 shift
 
@@ -222,5 +222,12 @@ case "$cmd" in
   facts) cmd_facts "$@" ;;
   approve) cmd_approve "$@" ;;
   reject) cmd_reject "$@" ;;
+  prefilter)
+    _pf="$here/../../knowledge-triage/lib/review-prefilter.sh"
+    [ -f "$_pf" ] || _pf="$here/../lib/review-prefilter.sh"
+    # shellcheck source=knowledge-triage/lib/review-prefilter.sh
+    . "$_pf"
+    cmd_prefilter "$@"
+    ;;
   *) die 2 "unknown command: $cmd" ;;
 esac

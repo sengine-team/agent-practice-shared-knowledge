@@ -3,15 +3,15 @@
 
 # shellcheck source=knowledge-server/lib/proposal.sh
 . "$(find_lib proposal.sh)"
+# shellcheck source=knowledge-triage/lib/propose-scaffold.sh
+. "$(find_lib propose-scaffold.sh)"
 
 check_proposal_body() {
   local target="$1" body="$2" heading
   for heading in Change Failure Cause Risk 'Case results'; do
     grep -qx "## $heading" <<<"$body" || die 1 "the proposal needs a ## $heading section"
   done
-  if [[ "$target" == skill:* ]] && ! grep -qx '## Decision' <<<"$body"; then
-    die 1 "a skill: proposal needs a ## Decision section"
-  fi
+  if [[ "$target" == skill:* ]] && ! grep -qx '## Decision' <<<"$body"; then die 1 "a skill: proposal needs a ## Decision section"; fi
 }
 
 resolved_case() { # resolved_case PATH -> 0 when PATH is the file itself, not a symlink
@@ -108,12 +108,14 @@ cmd_propose() {
 
   local target="${write_options["--target"]-}"
   proposal_target_allowed "$target" || die 2 "target must be agents/AGENTS.md, agents/machines/<host>.md, agents/projects/<file>.md, knowledge/decisions/<slug>.md or skill:<repo-path>:<file>"
-  if [[ -v 'write_options[--onboarding]' ]]; then onboarding=true; fi
-  if [ "${#write_cases[@]}" -eq 0 ] && [ "$onboarding" = false ]; then
-    die 2 "name at least one --case agents/cases/<slug>.md, or pass --onboarding"
+  if [[ -v 'write_options[--scaffold]' ]]; then
+    propose_assemble_body "$target" 1
+    return 0
   fi
+  if [[ -v 'write_options[--onboarding]' ]]; then onboarding=true; fi
+  if [ "${#write_cases[@]}" -eq 0 ] && [ "$onboarding" = false ]; then die 2 "name at least one --case agents/cases/<slug>.md, or pass --onboarding"; fi
   w="$(writer "${write_options["--writer"]-}")"
-  body="$(read_body)"
+  if propose_has_scaffold_opts; then body="$(propose_assemble_body "$target" 0)"; else body="$(read_body)"; fi
   check_proposal_body "$target" "$body"
   id="$(date +%Y%m%d)-$host-$slug"
   path="knowledge/inbox/$id.md"

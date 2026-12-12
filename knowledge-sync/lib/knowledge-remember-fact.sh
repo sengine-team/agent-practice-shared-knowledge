@@ -5,6 +5,8 @@
 . "$(find_lib agent-paths.sh)"
 # shellcheck source=knowledge-server/lib/fact-check.sh
 . "$(find_lib fact-check.sh)"
+# shellcheck source=knowledge-triage/lib/fact-dedup.sh
+. "$(find_lib fact-dedup.sh)"
 
 resolve_fact_project() {
   local project="$1"
@@ -85,9 +87,9 @@ cmd_fact() {
     previous="$(fact_scope "$path")" || die 1 "$path has invalid scope metadata"
     if [[ -z $scope && ! -v 'write_options[--no-scope]' ]]; then scope="$previous"; fi
     [[ -z $scope ]] || valid_scope "$scope" || die 1 "$path has a bad scope: $scope"
-    if [[ -v 'write_options[--no-project]' && $scope == project:* ]]; then
-      scope=""
-    fi
+    if [[ -v 'write_options[--no-project]' && $scope == project:* ]]; then scope=""; fi
+  elif [[ ! -v 'write_options[--no-dedup]' ]]; then
+    fact_dedup_guard "$slug" "$body" "${write_options["--fail-on-dup"]-0}"
   fi
 
   tmp="$(mktemp "knowledge/facts/.knowledge-remember.XXXXXX")"

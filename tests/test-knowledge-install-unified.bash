@@ -16,7 +16,7 @@ mkdir -p "$scratch/path" "$scratch/src/scripts" "$scratch/src/knowledge-mcp"
 for tool in awk bash cat chmod cp cut dirname env find flock git head install jq ln ls mkdir mktemp mv pwd readlink realpath rm rmdir sed sha256sum sort touch tr uname xargs; do
   ln -s "$(real_command "$tool")" "$scratch/path/$tool"
 done
-cp -R "$root"/{install.sh,VERSION,knowledge-sync,knowledge-server,plugin} "$scratch/src/"
+cp -R "$root"/{install.sh,VERSION,knowledge-sync,knowledge-server,knowledge-triage,plugin} "$scratch/src/"
 cp "$root"/scripts/{build-plugin,install-runtime.sh} "$scratch/src/scripts/"
 cp -R "$root"/knowledge-mcp/{run.py,knowledge_mcp} "$scratch/src/knowledge-mcp/"
 installer="$scratch/src/install.sh"

@@ -54,7 +54,8 @@ lint-bash:
     new_tests=(tests/test-knowledge-plugin.bash tests/test-knowledge-docs.bash
       tests/test-knowledge-semantic-install.bash tests/test-knowledge-project-names.bash
       tests/test-knowledge-config.bash tests/test-knowledge-local.bash tests/test-knowledge-adopt.bash
-      tests/test-knowledge-build-scratch.bash tests/test-knowledge-install-unified.bash tests/test-knowledge-install-hosts.bash)
+      tests/test-knowledge-build-scratch.bash tests/test-knowledge-install-unified.bash tests/test-knowledge-install-hosts.bash
+      tests/test-knowledge-prefilter.bash)
     # Bash files written in this repo: ShellCheck and shfmt -i 2 -ci. Add each new file here.
     new_bash=(plugin/hooks/session-start plugin/mcp/knowledge-mcp knowledge-mcp/bin/knowledge-mcp
       scripts/build-plugin scripts/package-release scripts/with-build-scratch.sh scripts/clean-build-scratch
@@ -63,7 +64,7 @@ lint-bash:
       knowledge-sync/bin/agent-knowledge knowledge-sync/lib/config.sh "${new_tests[@]}")
     client_libs=(knowledge-sync/lib/knowledge-remember-*.sh knowledge-sync/lib/adopt.sh
       knowledge-sync/lib/git-checkout.sh knowledge-sync/lib/git-net.sh knowledge-sync/lib/local-*.sh
-      knowledge-sync/lib/review-git.sh knowledge-sync/lib/sync-*.sh)
+      knowledge-sync/lib/review-git.sh knowledge-sync/lib/sync-*.sh knowledge-triage/lib/*.sh)
     # Bash files moved from machine-configuration-common: ShellCheck only, never reformatted, so
     # their history stays readable. Every tests/test-knowledge-*.bash not in new_tests is one.
     moved_bash=(knowledge-semantic/deploy/install.sh knowledge-server/git-shell-commands/knowledge-shell

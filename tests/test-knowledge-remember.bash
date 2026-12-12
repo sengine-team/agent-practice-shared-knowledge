@@ -1186,7 +1186,66 @@ EOF
   check "${FUNCNAME[0]} msys converts with cygpath -am" test "$got" = 'C:/converted/.git/knowledge-search.sqlite'
 }
 
+fact_near_duplicate_guard() {
+  run fact sunshine-port --source 'ss -tlnp' --no-sync <<<"Sunshine listens on port 47989 on omarchy-main."
+  check "${FUNCNAME[0]} distinct fact exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} distinct fact no warning" test ! -s "$scratch/err"
+  run fact sunshine-stream --source 'ss -tlnp' --fail-on-dup --no-sync <<<"Sunshine listens on port 47989 on omarchy-main for Moonlight."
+  check "${FUNCNAME[0]} fail-on-dup exit 1" test "$code" -eq 1
+  check "${FUNCNAME[0]} fail-on-dup warns slug" grep -q 'sunshine-port' "$scratch/err"
+  check "${FUNCNAME[0]} fail-on-dup no file" test ! -e "$A/knowledge/facts/sunshine-stream.md"
+  run fact sunshine-stream --source 'ss -tlnp' --no-sync <<<"Sunshine listens on port 47989 on omarchy-main for Moonlight."
+  check "${FUNCNAME[0]} default warns and writes" test "$code" -eq 0
+  check "${FUNCNAME[0]} default warning printed" grep -q 'possible near-duplicate' "$scratch/err"
+  run fact sunshine-extra --source 'ss -tlnp' --no-dedup --no-sync <<<"Sunshine listens on port 47989 on omarchy-main extra."
+  check "${FUNCNAME[0]} no-dedup silent" test "$code" -eq 0 -a ! -s "$scratch/err"
+  run fact sunshine-port --update --no-sync <<<"Sunshine listens on port 47989 on omarchy-main updated."
+  check "${FUNCNAME[0]} update skips dedup" test "$code" -eq 0 -a ! -s "$scratch/err"
+}
+
+propose_from_file_scaffolder() {
+  local proposed="$scratch/proposed-agents.md" new_proj="$scratch/new-proj.md"
+  printf 'better rules\n' >"$proposed"
+  printf 'project guidance\n' >"$new_proj"
+  local before
+  before="$(commits)"
+  run propose scaf --target agents/AGENTS.md --from-file "$proposed" --case agents/cases/a-case.md --scaffold </dev/null
+  check "${FUNCNAME[0]} scaffold exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} scaffold has diff" grep -q '^+better rules$' <<<"$out"
+  check "${FUNCNAME[0]} scaffold has sections" grep -q '^## Case results$' <<<"$out"
+  check "${FUNCNAME[0]} scaffold makes no commit" test "$(commits)" -eq "$before"
+
+  run propose from-stdin --target agents/AGENTS.md --from-file "$proposed" --case agents/cases/a-case.md --no-sync <<'EOF'
+## Failure
+Old rule failed.
+## Cause
+Missing detail.
+## Risk
+Low risk.
+## Case results
+Re-ran a-case: pass.
+EOF
+  check "${FUNCNAME[0]} from-file+stdin exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} from-file+stdin accepted by server" agent_push
+  check "${FUNCNAME[0]} from-file+stdin has diff" grep -q '^+better rules$' "$A/$out"
+
+  run propose from-flags --target agents/projects/demo.md --from-file "$new_proj" --case agents/cases/a-case.md \
+    --failure 'Missing project note.' --cause 'Not yet added.' --risk 'Low.' --case-results 'a-case pass.' --no-sync </dev/null
+  check "${FUNCNAME[0]} new-file+flags exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} new-file uses /dev/null" grep -q '^--- /dev/null$' "$A/$out"
+  check "${FUNCNAME[0]} new-file accepted by server" agent_push
+
+  printf 'rules\n' >"$scratch/same.md"
+  run propose same --target agents/AGENTS.md --from-file "$scratch/same.md" --case agents/cases/a-case.md --scaffold </dev/null
+  check "${FUNCNAME[0]} identical file exits 2" test "$code" -eq 2
+  run propose bad --target agents/AGENTS.md --from-file "$scratch/missing.md" --case agents/cases/a-case.md --scaffold </dev/null
+  check "${FUNCNAME[0]} missing file exits 2" test "$code" -eq 2
+  run propose dup-change --target agents/AGENTS.md --from-file "$proposed" --case agents/cases/a-case.md --no-sync <<<"$(proposal_body)"
+  check "${FUNCNAME[0]} duplicate ## Change exits 2" test "$code" -eq 2
+}
+
 for test_fn in typed_scope_lifecycle scope_selector_conflicts \
+  fact_near_duplicate_guard propose_from_file_scaffolder \
   fact_new_is_written_committed_and_accepted fact_existing_needs_update \
   fact_update_replaces_and_redates fact_update_of_missing_refused \
   fact_update_preserves_ignored_draft fact_update_preserves_tracked_edits \

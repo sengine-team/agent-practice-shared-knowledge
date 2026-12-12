@@ -345,6 +345,13 @@ capabilities = []
 consumers = []
 
 [[module]]
+name = "knowledge-triage"
+paths = ["knowledge-triage/**"]
+budget_lines = 810
+reason = "704 measured lines plus 15%, rounded up."
+owns = "Prefilter review commits, warn on near-duplicate facts, and scaffold proposal diffs."
+
+[[module]]
 name = "plugin"
 paths = ["plugin/**", "scripts/build-plugin"]
 budget_lines = 290

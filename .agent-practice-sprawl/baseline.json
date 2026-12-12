@@ -25,31 +25,31 @@
     "edges": {
       "knowledge-semantic-http -> semantic-contracts : knowledge-semantic/knowledge_semantic/contracts.py": {
         "accepted": "2026-12-11",
-        "expires": "2027-06-09",
+        "expires": "2027-03-11",
         "reason": "HTTP server imports the shared semantic scope grammar from semantic-contracts (re-accepted 2026-12-12, ap:ovr)",
         "value": 1
       },
       "knowledge_mcp -> knowledge-mcp-protocol : knowledge-mcp/knowledge_mcp/protocol.py": {
         "accepted": "2026-12-11",
-        "expires": "2027-06-09",
+        "expires": "2027-03-11",
         "reason": "__main__.py imports serve across the knowledge-mcp-protocol boundary (re-accepted 2026-12-12, ap:ovr)",
         "value": 1
       },
       "knowledge_semantic -> knowledge-semantic-http : knowledge-semantic/knowledge_semantic/server.py": {
         "accepted": "2026-12-11",
-        "expires": "2027-06-09",
+        "expires": "2027-03-11",
         "reason": "cli.py imports HTTP server entry points across the knowledge-semantic-http boundary (re-accepted 2026-12-12, ap:ovr)",
         "value": 1
       },
       "knowledge_semantic -> semantic-contracts : knowledge-semantic/knowledge_semantic/contracts.py": {
         "accepted": "2026-12-11",
-        "expires": "2027-06-09",
+        "expires": "2027-03-11",
         "reason": "Semantic service imports the shared semantic scope grammar from semantic-contracts (re-accepted 2026-12-12, ap:ovr)",
         "value": 1
       },
       "knowledge_semantic -> semantic-embedder : knowledge-semantic/knowledge_semantic/embedder.py": {
         "accepted": "2026-12-11",
-        "expires": "2027-06-09",
+        "expires": "2027-03-11",
         "reason": "Semantic service imports the extracted embedder module from semantic-embedder (re-accepted 2026-12-12, ap:ovr)",
         "value": 1
       }

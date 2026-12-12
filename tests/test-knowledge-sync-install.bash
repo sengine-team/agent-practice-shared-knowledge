@@ -13,7 +13,7 @@ mkdir -p "$HOME"
 release="$scratch/unpacked release"
 mkdir -p "$release"
 mkdir -p "$release"/{scripts,knowledge-mcp}
-cp -R "$root"/{install.sh,VERSION,knowledge-sync,knowledge-server,plugin} "$release/"
+cp -R "$root"/{install.sh,VERSION,knowledge-sync,knowledge-server,knowledge-triage,plugin} "$release/"
 cp "$root"/scripts/{build-plugin,install-host-receipt.sh,install-hosts.sh,install-runtime.sh} "$release/scripts/"
 cp -R "$root"/knowledge-mcp/{run.py,knowledge_mcp} "$release/knowledge-mcp/"
 

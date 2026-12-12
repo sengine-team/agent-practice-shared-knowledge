@@ -21,7 +21,7 @@ temporary=$(mktemp "$out/.agent-knowledge-archive.XXXXXXXX")
 trap 'rm -f -- "$temporary"' EXIT
 # Only user-facing runtime code and manuals belong in the distribution.
 paths=(
-  VERSION install.sh docs/install.md docs/grok-support.md knowledge-sync
+  VERSION install.sh docs/install.md docs/grok-support.md knowledge-sync knowledge-triage
   knowledge-server/README.md knowledge-server/install-server.sh knowledge-server/server.conf
   knowledge-server/git-shell-commands knowledge-server/hooks knowledge-server/lib
   knowledge-server/setup knowledge-server/sshd knowledge-server/keys/README.md

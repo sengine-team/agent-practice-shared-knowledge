@@ -130,6 +130,7 @@ cp "$remember" "$bundle/bin/"
 cp "$root/knowledge-sync/lib/"{config.sh,config.jq,git-checkout.sh,git-net.sh} \
   "$root"/knowledge-sync/lib/knowledge-remember-*.sh "$bundle/lib/"
 cp "$root/knowledge-server/lib/"{agent-paths.sh,fact-check.sh,secret-scan.sh,proposal.sh} "$bundle/lib/"
+cp "$root/knowledge-triage/lib/"*.sh "$bundle/lib/"
 export SYNC_LOG="$scratch/sync.log"
 cat >"$bundle/bin/knowledge-sync" <<'SYNC'
 #!/bin/sh

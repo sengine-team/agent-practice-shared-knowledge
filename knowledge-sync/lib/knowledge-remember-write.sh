@@ -3,7 +3,7 @@
 
 find_lib() { # find_lib NAME -> prints path of the first existing candidate
   local c
-  for c in "$here/../../knowledge-server/lib/$1" "$here/../lib/$1" "$here/$1"; do
+  for c in "$here/../../knowledge-server/lib/$1" "$here/../../knowledge-triage/lib/$1" "$here/../lib/$1" "$here/$1"; do
     if [ -f "$c" ]; then
       printf '%s\n' "$c"
       return 0
@@ -122,11 +122,11 @@ check_value_option() {
       return 0
       ;;
     fact:--machine) value_description='a host' ;;
-    fact:--source | propose:--session) value_description='text' ;;
+    fact:--source | propose:--session | propose:--failure | propose:--cause | propose:--risk | propose:--case-results) value_description='text' ;;
     fact:--scope) value_description='KIND:NAME' ;;
     fact:--project) value_description='a name' ;;
     propose:--target) value_description='a value' ;;
-    propose:--case) value_description='a path' ;;
+    propose:--case | propose:--from-file) value_description='a path' ;;
     *) die 2 "unknown option: $option" ;;
   esac
   [ "$#" -ge 3 ] || die 2 "$option needs $value_description"
@@ -145,7 +145,7 @@ parse_write_options() { # parse_write_options KIND [FLAG...]
         ;;
     esac
     case "$kind:$option" in
-      *:--no-sync | fact:--update | fact:--no-project | fact:--no-scope | propose:--onboarding)
+      *:--no-sync | fact:--update | fact:--no-project | fact:--no-scope | fact:--fail-on-dup | fact:--no-dedup | propose:--onboarding | propose:--scaffold)
         write_options[$option]=1
         ;;
       *)

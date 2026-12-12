@@ -140,6 +140,7 @@ build_has_layout() {
       check "${FUNCNAME[0]} ${p#"$out"/} $f is 0755" test "$(mode_of "$p/$f")" = 755
     done
     for f in lib/agent-paths.sh lib/fact-check.sh lib/proposal.sh lib/secret-scan.sh lib/alert.sh \
+      lib/fact-dedup.sh lib/fact-similarity.sh lib/pii-scan.sh lib/propose-scaffold.sh lib/review-prefilter.sh \
       lib/knowledge-remember-{read,write,fact,proposal}.sh lib/config.sh lib/config.jq \
       lib/git-checkout.sh lib/git-net.sh lib/review-git.sh lib/sync-git.sh \
       lib/sync-managed.sh lib/sync-managed-gate.sh \
@@ -206,7 +207,7 @@ build_versions_match() {
   local copy="$scratch/repo-copy" dcode=0
   rm -rf "$copy"
   mkdir -p "$copy"
-  cp -R "$ROOT/VERSION" "$ROOT/plugin" "$ROOT/scripts" "$ROOT/knowledge-sync" "$ROOT/knowledge-server" "$copy/"
+  cp -R "$ROOT/VERSION" "$ROOT/plugin" "$ROOT/scripts" "$ROOT/knowledge-sync" "$ROOT/knowledge-server" "$ROOT/knowledge-triage" "$copy/"
   # Only what the build reads from knowledge-mcp: not the whole folder, which holds a .venv.
   mkdir -p "$copy/knowledge-mcp"
   cp -R "$ROOT/knowledge-mcp/run.py" "$ROOT/knowledge-mcp/knowledge_mcp" "$copy/knowledge-mcp/"
