@@ -1,0 +1,10 @@
+[Unit]
+Description=Review the day's knowledge repo changes at 23:30
+
+[Timer]
+OnCalendar=*-*-* 23:30:00
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

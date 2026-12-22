@@ -1,0 +1,233 @@
+#!/usr/bin/env bash
+# Review agent proposals in knowledge/inbox/ and recent facts.
+#
+# Usage: knowledge-review [--config FILE] [--repo DIR] list|facts|approve|reject|prefilter
+# Approval and rejection require enabled managed sync. Git supplies the commit identity and SSH
+# settings, with optional KNOWLEDGE_OWNER_SSH for the approval/rejection push only.
+# Exit 0: done. Exit 1: review refused or push failed. Exit 2: bad usage or unavailable settings.
+set -euo pipefail
+
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+for _lib in "$here/../../knowledge-server/lib/proposal.sh" "$here/../lib/proposal.sh" "$here/proposal.sh"; do
+  if [ -f "$_lib" ]; then
+    # shellcheck source=/dev/null
+    . "$_lib"
+    break
+  fi
+done
+declare -F proposal_fm >/dev/null || {
+  printf 'knowledge-review: cannot find proposal.sh\n' >&2
+  exit 2
+}
+
+die() { # die CODE MESSAGE
+  local c="$1"
+  shift
+  printf 'knowledge-review: %s\n' "$*" >&2
+  exit "$c"
+}
+
+# shellcheck source=knowledge-sync/lib/config.sh
+. "$here/../lib/config.sh"
+# shellcheck source=knowledge-sync/lib/git-checkout.sh
+. "$here/../lib/git-checkout.sh"
+# shellcheck source=knowledge-sync/lib/review-git.sh
+. "$here/../lib/review-git.sh"
+options=()
+while [[ "${1-}" == --config || "${1-}" == --repo ]]; do
+  [ -n "${2-}" ] || die 2 "$1 needs a value"
+  options+=("$1" "$2")
+  shift 2
+done
+[ "$#" -ge 1 ] || die 2 "usage: knowledge-review list|facts|approve|reject|prefilter"
+cmd="$1"
+shift
+
+settings="$(ak_config_resolve "${options[@]}")" || exit 2
+repo="$(jq -r .facts_repo <<<"$settings")"
+config="$(jq -r .config_path <<<"$settings")"
+mode="$(jq -r .sync.mode <<<"$settings")"
+transport="$(jq -r .sync.transport <<<"$settings")"
+remote="$(jq -r .sync.remote <<<"$settings")"
+branch="$(jq -r .branch <<<"$settings")"
+branch_ref="refs/heads/$branch"
+remote_ref="refs/remotes/$remote/$branch"
+
+diff_file=""
+trap '[ -z "$diff_file" ] || rm -f "$diff_file" "$diff_file.err"' EXIT
+
+ak_git_clear_checkout_env
+cd -- "$repo" 2>/dev/null || die 2 "cannot enter $repo"
+ak_git_checkout_root . || die 2 "$repo is not a Git checkout root"
+
+section_first_line() { # section_first_line FILE HEADING -> first non-empty line
+  awk -v h="## $2" '
+    $0 == h { on = 1; next }
+    on && /^## / { exit }
+    on && NF { print; exit }
+  ' "$1"
+}
+
+body_first_line() { # first non-empty line after the frontmatter
+  awk '
+    NR == 1 && $0 == "---" { inside = 1; next }
+    inside { if ($0 == "---") inside = 0; next }
+    NF { print; exit }
+  ' "$1"
+}
+
+find_proposal() { # find_proposal ID -> prints path
+  local f
+  for f in knowledge/inbox/*.md; do
+    [ -f "$f" ] || continue
+    if [ "$(proposal_fm "$f" id)" = "$1" ] && [ "$(basename "$f" .md)" = "$1" ]; then
+      printf '%s\n' "$f"
+      return 0
+    fi
+  done
+  die 2 "unknown proposal id: $1"
+}
+
+cmd_list() {
+  local json=0 f
+  [ "${1-}" = --json ] && json=1
+  review_sync
+  local rows=""
+  for f in knowledge/inbox/*.md; do
+    [ -f "$f" ] || continue
+    local row
+    row="$(jq -nc --arg id "$(proposal_fm "$f" id)" --arg target "$(proposal_fm "$f" target)" \
+      --arg machine "$(proposal_fm "$f" machine)" --arg date "$(proposal_fm "$f" date)" \
+      --arg summary "$(section_first_line "$f" Failure)" --arg path "$f" \
+      '{id: $id, target: $target, machine: $machine, date: $date, summary: $summary, path: $path}')"
+    rows+="$row"$'\n'
+  done
+  if [ "$json" -eq 1 ]; then
+    printf '%s' "$rows" | jq -s '.'
+  else
+    printf '%s' "$rows" | jq -r '[.id, .target, .machine, .summary] | @tsv'
+  fi
+}
+
+cmd_facts() {
+  local since="" json=0 days f
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --since) since="${2-}"; shift 2 || die 2 "--since needs a value" ;;
+      --json) json=1; shift ;;
+      *) die 2 "unknown argument: $1" ;;
+    esac
+  done
+  [[ "$since" =~ ^[0-9]+d$ ]] || die 2 "--since takes Nd (days), for example 1d"
+  days="${since%d}"
+  review_sync
+  local rows=""
+  while IFS= read -r f; do
+    [ -n "$f" ] && [ -f "$f" ] || continue
+    rows+="$(jq -nc --arg path "$f" --arg machine "$(proposal_fm "$f" machine)" \
+      --arg checked "$(proposal_fm "$f" checked)" --arg first_line "$(body_first_line "$f")" \
+      '{path: $path, machine: $machine, checked: $checked, first_line: $first_line}')"$'\n'
+  done < <(git log --since="$days days ago" --diff-filter=AM --name-only --format= -- knowledge/facts/ | awk 'NF && !seen[$0]++')
+  if [ "$json" -eq 1 ]; then
+    printf '%s' "$rows" | jq -s '.'
+  else
+    printf '%s' "$rows" | jq -r '[.path, .machine, .checked, .first_line] | @tsv'
+  fi
+}
+
+# reinstall_instructions TARGET: an approval is already in this checkout, so the next
+# knowledge-sync sees nothing new and would not reassemble ~/.agents/AGENTS.md. Do it here when the
+# approval changed a part of it: the shared rules, a machine file or an approved decision.
+reinstall_instructions() {
+  local enabled
+  enabled="$(git config --local --type=bool --get knowledge.regenerateInstructions)" || return 0
+  [[ $enabled == true ]] || return 0
+  case "$1" in
+    agents/AGENTS.md | agents/machines/*.md | knowledge/decisions/*.md | skill:*) ;;
+    *) return 0 ;;
+  esac
+  command -v install-agent-instructions >/dev/null 2>&1 || return 0
+  KNOWLEDGE_REPO="$repo" KNOWLEDGE_UNATTENDED=1 install-agent-instructions >/dev/null ||
+    printf 'knowledge-review: approved, but install-agent-instructions failed; run it by hand\n' >&2
+}
+
+cmd_approve() {
+  [ "$#" -eq 1 ] || die 2 "usage: approve ID"
+  local id="$1" f target pre changed tree diff header="Diff to be pushed with the review credential:"
+  review_prepare
+  f="$(find_proposal "$id")"
+  pre="$(git rev-parse HEAD)"
+  target="$(proposal_fm "$f" target)"
+  proposal_target_allowed "$target" || die 1 "target $target is not one a proposal may change; refusing, nothing changed"
+  diff="$(mktemp)"
+  diff_file="$diff"
+  if [[ "$target" == skill:* ]]; then
+    # Every session loads the decision file, so it holds only the ## Decision text, shown to the
+    # owner before the touch. The full proposal stays in the history of the approval commit.
+    local dec="knowledge/decisions/$id.md" text
+    text="$(proposal_section "$f" Decision)"
+    [ -n "$text" ] || die 1 "skill proposal $id has no text under ## Decision; refusing, nothing changed"
+    if grep -q -e '<!-- >>>' -e '<!-- <<<' <<<"$text"; then
+      die 1 "the ## Decision of $id contains a managed-block marker; refusing, nothing changed"
+    fi
+    [[ ! -e "$dec" && ! -L "$dec" ]] || die 1 "$dec already exists; refusing, nothing changed"
+    mkdir -p knowledge/decisions
+    printf -- '---\nkind: decision\nid: %s\ntarget: %s\nmachine: %s\nproposed: %s\napproved: %s\n---\n%s\n' \
+      "$id" "$target" "$(proposal_fm "$f" machine)" "$(proposal_fm "$f" date)" "$(date +%F)" "$text" >"$dec"
+    git rm -q "$f"
+    git add "$dec"
+    changed="$dec"
+    printf '%s\n' "$text" >"$diff"
+    header="Decision to be loaded into every agent session:"
+  else
+    proposal_diff "$f" >"$diff"
+    local problem
+    problem="$(proposal_diff_problem "$diff" "$target")" || die 1 "$problem; refusing, nothing changed"
+    if [ ! -s "$diff" ] || ! git apply --check -p1 "$diff" 2>"$diff.err"; then
+      printf 'knowledge-review: diff does not apply to the current tree (stale?); nothing changed\n' >&2
+      cat "$diff.err" >&2 2>/dev/null || true
+      exit 1
+    fi
+    git apply --index -p1 "$diff"
+    changed="$target"
+    git rm -q "$f"
+  fi
+  tree="$(git write-tree)" || die 1 "cannot read the staged review"
+  review_commit "Approve $id" "$pre" "$f" "$changed"
+  review_publish "$pre" "$tree" "$diff" "$header"
+  printf 'Approved %s\n' "$id"
+  reinstall_instructions "$target"
+}
+
+cmd_reject() {
+  [ "$#" -eq 2 ] && [ -n "$2" ] || die 2 "usage: reject ID REASON"
+  local id="$1" reason="$2" f dest pre tree
+  review_prepare
+  f="$(find_proposal "$id")"
+  pre="$(git rev-parse HEAD)"
+  dest="knowledge/rejected/$id.md"
+  [[ ! -e "$dest" && ! -L "$dest" ]] || die 1 "$dest already exists"
+  mkdir -p knowledge/rejected
+  git mv "$f" "$dest"
+  printf '\n## Rejected\n\n%s %s\n' "$(date +%F)" "$reason" >>"$dest"
+  git add "$dest"
+  tree="$(git write-tree)" || die 1 "cannot read the staged review"
+  review_commit "Reject $id" "$pre" "$f" "$dest"
+  review_publish "$pre" "$tree"
+  printf 'Rejected %s\n' "$id"
+}
+
+case "$cmd" in
+  list) cmd_list "$@" ;;
+  facts) cmd_facts "$@" ;;
+  approve) cmd_approve "$@" ;;
+  reject) cmd_reject "$@" ;;
+  prefilter)
+    _pf="$here/../../knowledge-triage/lib/review-prefilter.sh"
+    [ -f "$_pf" ] || _pf="$here/../lib/review-prefilter.sh"
+    # shellcheck source=knowledge-triage/lib/review-prefilter.sh
+    . "$_pf"
+    cmd_prefilter "$@"
+    ;;
+  *) die 2 "unknown command: $cmd" ;;
+esac

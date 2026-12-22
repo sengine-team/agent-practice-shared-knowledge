@@ -1,0 +1,10 @@
+{
+  "name": "agent-knowledge",
+  "description": "Shared agent facts across machines: search and write them, with a SessionStart list of this project's facts.",
+  "author": {
+    "name": "Agent Knowledge"
+  },
+  "license": "MIT",
+  "keywords": ["knowledge", "facts", "mcp"],
+  "skills": "./skills/"
+}

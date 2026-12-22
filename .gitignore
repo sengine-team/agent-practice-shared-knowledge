@@ -1,0 +1,10 @@
+.superpowers/
+.docgraph/
+dist/
+__pycache__/
+.venv/
+.ruff_cache/
+.pytest_cache/
+/mise.local.toml
+/.env.just
+/.agent-practice-docs/

@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# Read and write local agent knowledge. Sync is optional.
+#
+# Usage: knowledge-remember [--config FILE] [--repo DIR] fact SLUG [--writer NAME] [--machine HOST] [--source TEXT] [--scope KIND:NAME | --project NAME | --no-scope | --no-project]
+#                 [--update] [--no-sync] <BODY
+#        knowledge-remember [--repo DIR] propose SLUG --target TARGET [--case PATH]... [--onboarding]
+#                 [--writer NAME] [--session TEXT] [--no-sync] <SECTIONS
+#        knowledge-remember [--repo DIR] search [--keyword] [--scope KIND:NAME | --project NAME | --all] [--limit N] TERM...
+#        knowledge-remember [--repo DIR] index [--scope KIND:NAME | --project NAME] [--limit N | --all]
+#        knowledge-remember [--repo DIR] show SLUG
+#        knowledge-remember project [--] [DIR]
+#
+# fact     writes knowledge/facts/SLUG.md with kind, machine, checked (today), writer and source.
+#          An existing SLUG needs --update, which replaces its body and dates it today.
+#          --scope KIND:NAME sets one case-sensitive scope. --project NAME selects project:NAME.
+#          --project . uses the main checkout name, including in worktrees, and exits 2 outside git.
+#          --update preserves scope. --no-scope clears it; --no-project clears only a project scope.
+# propose  writes knowledge/inbox/<YYYYMMDD>-<host>-SLUG.md. Stdin holds the sections
+#          ## Change, ## Failure, ## Cause, ## Risk and ## Case results (## Decision for skill:).
+#          Change needs an applicable diff touching only TARGET; skill: targets allow prose.
+#          Named new cases under agents/cases/ are committed with the proposal.
+# search   lists facts matching any TERM, best match first, as "SLUG: first body line". It merges
+#          a local full-text index (in the git directory, rebuilt when the checkout moves) with
+#          the configured semantic service when that answers within 3 s; --keyword skips the
+#          service. Without sqlite3 it lists the facts that contain every TERM. A fact with a
+#          scope prints as "SLUG [KIND:NAME]: ...", or "SLUG [NAME]: ..." for projects.
+#          Search defaults to the current project. --scope or --project selects another scope.
+#          --all turns the boost off. Repeated or mixed selectors exit 2.
+#          Matching scoped facts from the best 40 appear first. All of the best 20 remain visible.
+#          --limit N caps output (0 for all up to 40). Output lines truncate at 200 characters.
+# index    lists facts the same way, tagged too; --scope KIND:NAME filters by the exact pair.
+#          Defaults to --limit 25 with a summary footer when more exist; --all or --limit 0 lists all.
+# show     prints knowledge/facts/SLUG.md as written; exit 1 if it does not exist.
+# project  prints the project name of DIR (default: the folder you run it from): the main
+#          checkout's directory name, worktrees included. It prints nothing outside git or when
+#          the name is not a valid project name, and exits 0 either way; 2 only on bad use.
+#
+# fact commits its own file; propose also commits its named new cases under the sync lock.
+# Both request a push only in on-write mode, unless --no-sync. A failed push leaves the commit.
+# Exit codes: 0 done; 1 refused (invalid, exists, wrong path, checkout not ready); 2 bad use.
+# Environment: see agent-knowledge doctor for settings. KNOWLEDGE_WRITER, else VAULT_WRITER,
+# names the writer, e.g. agent:claude; KNOWLEDGE_HOSTNAME overrides hostname;
+# KNOWLEDGE_LOCK_WAIT (seconds to wait for the sync lock, default 30);
+# KNOWLEDGE_SEMANTIC_URL (empty turns semantic search off),
+# KNOWLEDGE_SEMANTIC_MIN (lowest similarity kept, default 0.45), KNOWLEDGE_SEMANTIC_TIMEOUT (s, 3).
+set -euo pipefail
+
+script_dir() { # script_dir PATH -> the script's directory, following symlinks without readlink -f
+  local source="$1" dir target hops=0
+  while [ -L "$source" ]; do
+    hops=$((hops + 1))
+    [ "$hops" -le 40 ] || return 1
+    dir="$(unset CDPATH; cd -- "$(dirname -- "$source")" && pwd)" || return 1
+    target="$(readlink -- "$source")" || return 1
+    case "$target" in
+      /*) source="$target" ;;
+      *) source="$dir/$target" ;;
+    esac
+  done
+  unset CDPATH
+  cd -- "$(dirname -- "$source")" && pwd
+}
+
+here="$(script_dir "${BASH_SOURCE[0]}")"
+
+die() { # die CODE MESSAGE
+  local c="$1"
+  shift
+  if declare -F release_write_lock >/dev/null 2>&1; then
+    release_write_lock || printf 'knowledge-remember: could not release the write lock\n' >&2
+  fi
+  printf 'knowledge-remember: %s\n' "$*" >&2
+  exit "$c"
+}
+
+abs_path() { # abs_path PATH -> an absolute path; GNU realpath -m when it exists
+  if command -v realpath >/dev/null 2>&1 && realpath -m -- / >/dev/null 2>&1; then
+    realpath -m -- "$1"
+    return
+  fi
+  if [ -d "$1" ]; then
+    (unset CDPATH; cd -- "$1" && pwd -P)
+    return
+  fi
+  case "$1" in
+    /*) printf '%s\n' "$1" ;;
+    *) printf '%s/%s\n' "$PWD" "$1" ;;
+  esac
+}
+
+options=()
+while [[ ${1-} == --repo || ${1-} == --config ]]; do
+  [[ -n ${2-} && $2 != --* ]] || die 2 "$1 needs a value"
+  options+=("$1" "$2")
+  shift 2
+done
+[ "$#" -ge 1 ] || die 2 "usage: knowledge-remember fact|propose|search|index|show|project (knowledge-remember --help)"
+cmd="$1"
+shift
+case "$cmd" in
+  -h | --help)
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$here/knowledge-remember"
+    exit 0
+    ;;
+esac
+caller_dir="$PWD"
+# The selected checkout owns its index and Git directory, including when called from a Git hook.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+
+valid_project() {
+  local LC_ALL=C
+  [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$ ]]
+}
+
+project_of() { # project_of DIR -> the main checkout's directory name; nothing outside a work tree
+  local common gitdir top
+  common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+  if [[ "$common" == */.git ]]; then
+    common="${common%/.git}"
+    printf '%s\n' "${common##*/}"
+  else
+    # A common dir not named .git has no main checkout beside it. A linked worktree of such a repo
+    # (a bare repo, or --separate-git-dir) has its own git dir, so it names no project.
+    gitdir="$(git -C "$1" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 0
+    [ "$gitdir" = "$common" ] || return 0
+    top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || return 0
+    [ -z "$top" ] || printf '%s\n' "${top##*/}"
+  fi
+}
+
+cmd_project() { # cmd_project [--] [DIR]: needs no data repo, so it runs before the cd below
+  if [ "${1-}" = -- ]; then
+    shift
+  else
+    case "${1-}" in -*) die 2 "unknown option: $1 (usage: knowledge-remember project [--] [DIR])" ;; esac
+  fi
+  [ "$#" -le 1 ] || die 2 "usage: knowledge-remember project [--] [DIR]"
+  if [ "$#" -eq 0 ]; then set -- "$caller_dir"; fi
+  local name
+  name="$(project_of "$1")"
+  if [ -n "$name" ] && valid_project "$name"; then printf '%s\n' "$name"; fi
+  return 0
+}
+# project runs before the libraries load, so a bundle that lacks them still names the project.
+if [ "$cmd" = project ]; then
+  cmd_project "$@"
+  exit 0
+fi
+
+valid_slug() { [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,79}$ ]]; }
+
+first_body_line() { # first_body_line FILE -> first non-empty line after the frontmatter
+  awk '{ sub(/\r$/, "") } NR == 1 && $0 == "---" { fm = 1; next }
+       fm && $0 == "---" { fm = 0; next }
+       !fm && NF { print; exit }' "$1"
+}
+
+# Normalize legacy project metadata at the read boundary.
+fact_scope() {
+  awk 'function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
+       { sub(/\r$/, "") } NR == 1 && $0 != "---" { exit }
+       NR > 1 && $0 == "---" { closed = 1; exit }
+       NR > 1 && /^project:/ { sub(/^project:/, ""); scope = "project:" trim($0); count++ }
+       NR > 1 && /^scope:/ { sub(/^scope:/, ""); scope = trim($0); count++ }
+       END { if (count > 1 || (count && (!closed || scope == ""))) exit 1; if (count) print scope }' "$1"
+}
+
+valid_scope() {
+  local LC_ALL=C
+  [[ "$1" =~ ^[a-z]+:[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$ ]]
+}
+
+selected_scope() {
+  if [[ $1 == --project ]]; then
+    valid_project "$2" || die 2 "bad project name: $2"
+    printf 'project:%s' "$2"
+  else
+    valid_scope "$2" || die 2 "bad scope: $2 (expected KIND:NAME)"
+    printf '%s' "$2"
+  fi
+}
+
+[[ -r "$here/../lib/config.sh" ]] || die 1 "cannot find config.sh"
+# shellcheck source=knowledge-sync/lib/config.sh
+. "$here/../lib/config.sh"
+settings="$(ak_config_resolve "${options[@]}")" || exit 2
+repo="$(abs_path "$(jq -r '.facts_repo' <<<"$settings")")"
+top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" || top=
+if [[ $top != "$repo" || ! -d "$repo/knowledge/facts" || -L "$repo/knowledge" || -L "$repo/knowledge/facts" ]]; then
+  die 2 "$repo (selected by $(jq -r '.sources.facts_repo' <<<"$settings")) is missing or is not an initialized facts checkout. Check --repo or run agent-knowledge setup."
+fi
+
+case "$cmd" in
+  fact | propose)
+    # shellcheck source=knowledge-sync/lib/knowledge-remember-write.sh
+    . "$here/../lib/knowledge-remember-write.sh"
+    ;;
+  search | index | show)
+    # shellcheck source=knowledge-sync/lib/knowledge-remember-read.sh
+    . "$here/../lib/knowledge-remember-read.sh"
+    ;;
+  *) die 2 "unknown command: $cmd" ;;
+esac
+
+cd "$repo" 2>/dev/null || die 2 "cannot enter $repo"
+
+case "$cmd" in
+  fact)
+    # shellcheck source=knowledge-sync/lib/knowledge-remember-fact.sh
+    . "$here/../lib/knowledge-remember-fact.sh"
+    cmd_fact "$@"
+    ;;
+  propose)
+    # shellcheck source=knowledge-sync/lib/knowledge-remember-proposal.sh
+    . "$here/../lib/knowledge-remember-proposal.sh"
+    cmd_propose "$@"
+    ;;
+  search) cmd_search "$@" ;;
+  index) cmd_index "$@" ;;
+  show) cmd_show "$@" ;;
+esac

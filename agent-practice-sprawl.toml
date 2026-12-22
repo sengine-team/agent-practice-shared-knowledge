@@ -1,0 +1,459 @@
+[growth]
+mode = "enforce"
+dup_min_lines = 8
+source = [
+  "*.py", "**/*.py", "*.sh", "**/*.sh", "*.bash", "**/*.bash",
+  "knowledge-mcp/bin/knowledge-mcp",
+  "knowledge-server/git-shell-commands/knowledge-shell",
+  "knowledge-server/hooks/pre-receive",
+  "knowledge-server/hooks/post-receive",
+  "knowledge-sync/bin/*", "knowledge-sync/lib/*.jq",
+  "plugin/hooks/session-start",
+  "plugin/mcp/knowledge-mcp",
+  "scripts/build-plugin", "scripts/package-release", "scripts/clean-build-scratch",
+  "scripts/check-diagrams",
+]
+tests = ["tests/**", "**/tests/**", "**/test_*.py", "**/*_test.py", "**/*.test.*", "**/*.spec.*"]
+generated = []
+vendor = []
+
+[sections.boundary]
+severity = "fail"
+
+[graph]
+# The launcher that puts knowledge_mcp on sys.path; it stays outside the package.
+loose = ["knowledge-mcp/run.py"]
+
+[hygiene]
+require_files = ["AGENTS.md"]
+# Off: there is no root pytest config to read. knowledge-semantic and knowledge-mcp each set
+# timeout = 60 in their own pyproject.toml, with pytest-timeout as a dev dependency.
+pytest_timeout = false
+max_unpushed_commits = 30
+
+[[module]]
+name = "tests-remember"
+paths = []
+tests = ["tests/test-knowledge-remember.bash"]
+budget_lines = 1188
+reason = "1033 measured test lines plus 15%, rounded up."
+owns = "Test fact recording, scoped search, and semantic fusion through the CLI."
+
+[[module]]
+name = "tests-approver-jobs"
+paths = []
+tests = ["tests/test-knowledge-auto-approve.bash", "tests/test-knowledge-approver-jobs.bash"]
+budget_lines = 571
+reason = "496 measured test lines plus 15%, rounded up."
+owns = "Test auto-approval, the nightly review and the install of their timers."
+
+[[module]]
+name = "tests-approval-record"
+paths = []
+tests = ["tests/test-knowledge-approval-record.bash", "tests/auto-approve-fixture.bash", "tests/kill-git.bash"]
+budget_lines = 310
+reason = "269 measured test lines plus 15%, rounded up."
+owns = "Test what is reported after an approval is stopped, with the scratch server both suites use."
+
+[[module]]
+name = "tests-review"
+paths = []
+tests = ["tests/test-knowledge-review.bash"]
+budget_lines = 592
+reason = "514 measured test lines plus 15%, rounded up."
+owns = "Test proposal audit, approval, and rejection."
+
+[[module]]
+name = "tests-sync"
+paths = []
+tests = ["tests/test-knowledge-sync.bash"]
+budget_lines = 787
+reason = "684 measured test lines plus 15%, rounded up."
+owns = "Test managed sync, recovery, and the sync lock."
+
+[[module]]
+name = "tests-semantic-index"
+paths = []
+tests = ["knowledge-semantic/tests/test_index.py"]
+budget_lines = 598
+reason = "524 measured lines. Retain the existing 598-line cap."
+owns = "Test index refresh and scoped semantic ranking."
+
+[[module]]
+name = "tests-mcp-tools"
+paths = []
+tests = ["knowledge-mcp/tests/test_tools.py"]
+budget_lines = 506
+reason = "441 measured lines. Retain the existing 506-line cap."
+owns = "Test the MCP tool arguments and CLI calls."
+
+[[module]]
+name = "tests-plugin"
+paths = []
+tests = ["tests/test-knowledge-plugin.bash"]
+budget_lines = 498
+reason = "433 measured test lines plus 15%, rounded up."
+owns = "Test plugin packaging and session-start behavior."
+
+[[module]]
+name = "tests-fact-imperative"
+paths = []
+tests = ["tests/test-knowledge-fact-imperative.bash"]
+budget_lines = 100
+reason = "Cover the fact body checker and receive hook within the granted cap."
+owns = "Test fact body validation for new, unchanged, and changed facts."
+
+[[module]]
+name = "tests-receive"
+paths = []
+tests = ["tests/test-knowledge-pre-receive.bash"]
+budget_lines = 452
+reason = "393 measured test lines plus 15%, rounded up."
+owns = "Test the receive hook's fact, scope, and role checks."
+
+[[module]]
+name = "tests-install-server"
+paths = []
+tests = ["tests/test-knowledge-install-server.bash"]
+budget_lines = 428
+reason = "372 measured test lines plus 15%, rounded up."
+owns = "Test server installation and enrolled SSH roles."
+
+[[module]]
+name = "tests-semantic-http"
+paths = []
+tests = ["knowledge-semantic/tests/test_server.py"]
+budget_lines = 411
+reason = "380 measured lines. Retain the existing 411-line cap."
+owns = "Test the semantic HTTP search and health routes."
+
+[[module]]
+name = "tests-docs"
+paths = []
+tests = ["tests/test-knowledge-docs.bash"]
+budget_lines = 333
+reason = "289 measured test lines plus 15%, rounded up."
+owns = "Test user-facing command help and documented flags."
+
+[[module]]
+name = "tests-mcp-protocol"
+paths = []
+tests = ["knowledge-mcp/tests/test_protocol.py"]
+budget_lines = 322
+reason = "280 measured test lines plus 15%, rounded up."
+owns = "Test JSON-RPC framing and scope-selector errors."
+
+[[module]]
+name = "tests"
+paths = ["tests/**", "**/tests/**", "**/test_*.py", "**/*_test.py", "**/*.test.*", "**/*.spec.*"]
+budget_lines = 1748
+reason = "1520 measured lines plus 15%, rounded up."
+
+[[module]]
+name = "knowledge-mcp-protocol"
+tests = ["knowledge-mcp/tests/test_tools.py", "knowledge-mcp/tests/test_protocol.py"]
+paths = ["knowledge-mcp/knowledge_mcp/protocol.py"]
+budget_lines = 197
+reason = "171 measured lines plus 15%, rounded up."
+owns = "Frame newline-delimited JSON-RPC 2.0 MCP requests and responses over stdio."
+capabilities = []
+consumers = ["knowledge_mcp"]
+
+[[module]]
+name = "knowledge_mcp"
+tests = ["knowledge-mcp/tests/test_tools.py", "knowledge-mcp/tests/test_protocol.py"]
+paths = ["knowledge-mcp/knowledge_mcp/**", "knowledge-mcp/**"]
+budget_lines = 465
+reason = "404 measured lines plus 15%, rounded up."
+owns = "The MCP server that exposes the knowledge commands as tools"
+capabilities = ["subprocess"]
+consumers = []
+
+[[module]]
+name = "semantic-embedder"
+tests = ["knowledge-semantic/tests/test_server.py", "knowledge-semantic/tests/test_index.py"]
+paths = ["knowledge-semantic/knowledge_semantic/embedder.py"]
+budget_lines = 57
+reason = "49 measured lines plus 15%, rounded up."
+owns = "Turn fact text into vectors for semantic search."
+consumers = ["knowledge_semantic"]
+
+[[module]]
+name = "semantic-contracts"
+tests = ["knowledge-semantic/tests/test_server.py", "knowledge-semantic/tests/test_index.py"]
+# Keep the package marker with its public contracts so generated Python rules
+# can forbid the individual implementation modules without forbidding contracts.
+paths = ["knowledge-semantic/knowledge_semantic/contracts.py", "knowledge-semantic/knowledge_semantic/__init__.py"]
+budget_lines = 22
+reason = "21 measured lines. Retain the existing 22-line cap."
+owns = "The shared KIND:NAME grammar and the focus a ranked search applies."
+consumers = ["knowledge_semantic", "knowledge-semantic-http"]
+
+[[module]]
+name = "knowledge-semantic-http"
+tests = ["knowledge-semantic/tests/test_server.py", "knowledge-semantic/tests/test_index.py"]
+paths = ["knowledge-semantic/knowledge_semantic/server.py"]
+budget_lines = 228
+reason = "198 measured lines plus 15%, rounded up."
+owns = "Serve the semantic search and health HTTP endpoints."
+capabilities = ["network"]
+may_import = ["semantic-contracts"]
+consumers = ["knowledge_semantic"]
+
+[[module]]
+name = "knowledge_semantic"
+tests = ["knowledge-semantic/tests/test_server.py", "knowledge-semantic/tests/test_index.py"]
+paths = ["knowledge-semantic/knowledge_semantic/**", "knowledge-semantic/**"]
+budget_lines = 932
+reason = "810 measured lines plus 15%, rounded up."
+owns = "The meaning-based search service over the facts"
+capabilities = ["database", "network", "subprocess"]
+may_import = ["knowledge-semantic-http", "semantic-contracts", "semantic-embedder", "settings"]
+consumers = []
+
+# Count specific owners before the parent path. New budgets use measured nonblank
+# source lines plus 15%, following the existing project convention.
+[[module]]
+name = "install-runtime"
+paths = ["scripts/install-runtime.sh"]
+budget_lines = 124
+reason = "107 measured lines plus 15%, rounded up."
+owns = "Publish and remove the staged runtime and its CLI links."
+
+[[module]]
+name = "approver-jobs"
+tests = ["tests/test-knowledge-approver-jobs.bash"]
+paths = ["scripts/install-approver-jobs.sh"]
+budget_lines = 60
+reason = "52 measured lines plus 15%, rounded up."
+owns = "Copy, upgrade and remove the auto-approve and nightly review user units."
+consumers = ["install-runtime"]
+
+[[module]]
+name = "replaced-unit"
+tests = ["tests/test-knowledge-approver-jobs.bash"]
+paths = ["scripts/keep-replaced-unit.sh"]
+budget_lines = 33
+reason = "28 measured lines plus 15%, rounded up."
+owns = "Save a replaced user unit and carry its checkout setting to a drop-in."
+consumers = ["approver-jobs"]
+
+[[module]]
+name = "host-receipt"
+paths = ["scripts/install-host-receipt.sh"]
+budget_lines = 40
+reason = "34 measured lines plus 15%, rounded up."
+owns = "Remember the marketplace paths registered for one host."
+consumers = ["host-registration"]
+
+[[module]]
+name = "host-registration"
+paths = ["scripts/install-hosts.sh"]
+budget_lines = 198
+reason = "172 measured lines plus 15%, rounded up."
+owns = "Register and remove host plugins, MCP servers, and hook trust."
+
+[[module]]
+name = "package-release"
+paths = ["scripts/package-release"]
+budget_lines = 42
+reason = "36 measured lines plus 15%, rounded up."
+owns = "Build the portable source archive from the current commit."
+
+[[module]]
+name = "release"
+paths = ["install.sh"]
+budget_lines = 97
+reason = "84 measured lines plus 15%, rounded up."
+owns = "Build the portable archive and install its local commands."
+
+[[module]]
+name = "build-scratch"
+paths = ["scripts/with-build-scratch.sh", "scripts/clean-build-scratch"]
+budget_lines = 55
+reason = "47 measured lines plus 15%, rounded up."
+owns = "Create, lock, and reclaim private scratch directories for builds and tests."
+
+[[module]]
+name = "diagrams"
+paths = ["scripts/check-diagrams"]
+budget_lines = 82
+reason = "71 measured lines plus 15%, rounded up."
+owns = "Render docs/diagrams from PlantUML and check the committed SVGs match."
+
+[[module]]
+name = "server-setup-enrollment"
+tests = ["tests/test-knowledge-install-server.bash"]
+paths = ["knowledge-server/setup/enrollment.sh"]
+budget_lines = 61
+reason = "53 measured lines plus 15%, rounded up."
+owns = "Validate enrolled operator and host public keys and compile authorized_keys."
+
+[[module]]
+name = "server-setup"
+tests = ["tests/test-knowledge-install-server.bash"]
+paths = ["knowledge-server/install-server.sh", "knowledge-server/setup/**", "knowledge-server/server.conf", "knowledge-server/keys/**"]
+budget_lines = 214
+reason = "186 measured lines plus 15%, rounded up."
+owns = "Provision the Git service and enrolled SSH roles."
+
+[[module]]
+name = "fact-imperative"
+paths = ["knowledge-server/lib/fact-imperative.sh"]
+tests = ["tests/test-knowledge-fact-imperative.bash"]
+budget_lines = 73
+reason = "Keep the fact body checker within its granted cap."
+owns = "Detect reader-directed sentences in fact bodies."
+consumers = ["record-validation", "knowledge-server", "managed-sync", "server-setup", "plugin", "tests-receive", "tests-remember", "tests-install-server", "tests-plugin"]
+
+[[module]]
+name = "record-validation"
+paths = ["knowledge-server/lib/**"]
+budget_lines = 280
+reason = "hunk line-count check added to the shared proposal validator"
+owns = "Validate fact and proposal content and the paths each role can write."
+
+[[module]]
+name = "knowledge-server-receive-validation"
+tests = ["tests/test-knowledge-pre-receive.bash"]
+paths = ["knowledge-server/hooks/receive-policy.sh"]
+budget_lines = 134
+reason = "116 measured lines plus 15%, rounded up."
+owns = "Validate pushed commit identities, secrets, facts, agent paths, and approver trees."
+
+[[module]]
+name = "knowledge-server"
+paths = ["knowledge-server/**"]
+budget_lines = 174
+reason = "151 measured lines plus 15%, rounded up."
+owns = "Authorize SSH Git sessions and check incoming pushes."
+capabilities = []
+consumers = []
+
+[[module]]
+name = "settings"
+paths = ["knowledge-sync/lib/config.*"]
+budget_lines = 214
+reason = "One shared resolver serves the CLI, sync and semantic service."
+owns = "Resolve versioned user settings, overrides and their provenance."
+
+[[module]]
+name = "checkout-setup"
+paths = ["knowledge-sync/bin/agent-knowledge", "knowledge-sync/install.sh", "knowledge-sync/lib/adopt.sh", "knowledge-sync/lib/local-*.sh"]
+budget_lines = 516
+reason = "Bootstrap, diagnose or explicitly adopt the user's selected checkout."
+owns = "Manage checkout setup, diagnosis and adoption."
+
+[[module]]
+name = "records-retrieval"
+tests = ["tests/test-knowledge-remember.bash"]
+paths = ["knowledge-sync/lib/knowledge-remember-read.sh"]
+budget_lines = 274
+reason = "238 measured lines plus 15%, rounded up."
+owns = "Look up facts, index and query local full-text search, and fuse semantic search results."
+
+[[module]]
+name = "records"
+tests = ["tests/test-knowledge-remember.bash"]
+paths = ["knowledge-sync/bin/knowledge-remember", "knowledge-sync/lib/knowledge-remember-*.sh"]
+budget_lines = 600
+reason = "521 measured lines plus 15%, rounded up."
+owns = "Record facts and proposals and read and rank the local facts."
+
+[[module]]
+name = "review"
+tests = ["tests/test-knowledge-review.bash"]
+paths = ["knowledge-sync/bin/knowledge-review", "knowledge-sync/lib/review*.sh"]
+budget_lines = 334
+reason = "Review uses a separate Git transaction to approve or reject a proposal."
+owns = "Apply or reject a proposal and publish the reviewed commit."
+consumers = ["auto-approve"]
+
+[[module]]
+name = "operator-alert"
+tests = ["tests/test-knowledge-sync.bash"]
+paths = ["knowledge-sync/lib/alert.sh"]
+budget_lines = 22
+reason = "19 measured lines plus 15%, rounded up."
+owns = "Tell the operator when managed sync is stuck or saved a conflict."
+consumers = ["managed-sync", "auto-approve", "nightly-review"]
+
+[[module]]
+name = "approval-record"
+tests = ["tests/test-knowledge-approval-record.bash", "tests/test-knowledge-auto-approve.bash"]
+paths = ["knowledge-sync/lib/approval-record.sh"]
+budget_lines = 57
+reason = "49 measured lines plus 15%, rounded up."
+owns = "Remember pending, retried and refused approvals so that each outcome is alerted."
+consumers = ["auto-approve"]
+
+[[module]]
+name = "auto-approve"
+tests = ["tests/test-knowledge-auto-approve.bash"]
+paths = ["knowledge-sync/bin/knowledge-auto-approve"]
+budget_lines = 174
+reason = "151 measured lines plus 15%, rounded up."
+owns = "Approve each inbox proposal with the approver key and alert the operator."
+consumers = []
+
+[[module]]
+name = "nightly-review"
+tests = ["tests/test-knowledge-auto-approve.bash"]
+paths = ["knowledge-sync/bin/knowledge-nightly-review"]
+budget_lines = 306
+reason = "266 measured lines plus 15%, rounded up."
+owns = "Have a read-only agent review new commits and report its verdict."
+consumers = []
+
+[[module]]
+name = "managed-sync"
+tests = ["tests/test-knowledge-sync.bash"]
+paths = ["knowledge-sync/lib/sync-managed.sh", "knowledge-sync/lib/sync-managed-gate.sh"]
+budget_lines = 201
+reason = "Managed transport adds role-aware recovery and operator alerts."
+owns = "Recover managed-server conflicts and alert the operator."
+
+[[module]]
+name = "git-net"
+paths = ["knowledge-sync/lib/git-net.sh"]
+budget_lines = 12
+reason = "10 measured lines plus 15%, rounded up."
+owns = "Bound remote Git calls and scrub URLs from their errors."
+consumers = ["knowledge-sync-checkout"]
+
+[[module]]
+name = "knowledge-sync-checkout"
+paths = ["knowledge-sync/lib/git-checkout.sh"]
+budget_lines = 49
+reason = "42 measured lines plus 15%, rounded up."
+owns = "Identify the selected Git worktree, lock cooperating writers, and guard remote Git calls."
+
+[[module]]
+name = "knowledge-sync"
+paths = ["knowledge-sync/**"]
+budget_lines = 207
+reason = "180 measured lines plus 15%, rounded up."
+owns = "Coordinate checkout locks and synchronize the selected Git branch through its remote."
+capabilities = []
+consumers = []
+
+[[module]]
+name = "knowledge-triage"
+paths = ["knowledge-triage/**"]
+budget_lines = 810
+reason = "704 measured lines plus 15%, rounded up."
+owns = "Prefilter review commits, warn on near-duplicate facts, and scaffold proposal diffs."
+
+[[module]]
+name = "plugin"
+tests = ["tests/test-knowledge-plugin.bash"]
+paths = ["plugin/**", "scripts/build-plugin"]
+budget_lines = 290
+reason = "252 measured lines plus 15%, rounded up."
+owns = "Package and launch the agent integrations and their session hooks."
+
+[[module]]
+name = "unassigned"
+paths = []
+budget_lines = 0
+reason = "Set by sprawl init 2026-11-27: current size plus 15%. Owner to review."

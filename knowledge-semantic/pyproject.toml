@@ -1,0 +1,66 @@
+[project]
+name = "knowledge-semantic"
+version = "0.1.0"
+description = "Semantic search service over shared agent facts"
+requires-python = ">=3.13"
+dependencies = [
+    "numpy",
+    "sentence-transformers",
+    "torch",
+]
+
+[project.scripts]
+knowledge-semantic = "knowledge_semantic.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["knowledge_semantic"]
+
+[dependency-groups]
+dev = [
+    "basedpyright",
+    "pytest",
+    "pytest-timeout>=2.4.0",
+    "ruff",
+]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.ruff]
+target-version = "py313"
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I", "B", "UP", "SIM", "C4", "PERF", "RET", "PT", "RUF",
+    "FA", "PTH", "TC", "PIE", "PLE",
+]
+ignore = [
+    "E501",
+    "COM812",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["PT011"]
+"**/__init__.py" = ["F401"]
+
+[tool.basedpyright]
+include = ["knowledge_semantic", "tests"]
+pythonVersion = "3.13"
+typeCheckingMode = "strict"
+reportUnnecessaryTypeIgnoreComment = true
+reportImplicitOverride = true
+reportUnannotatedClassAttribute = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+tmp_path_retention_policy = "none"
+timeout = 60

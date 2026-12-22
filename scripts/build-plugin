@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# Stage agent-knowledge for Claude, Codex, Grok, and Antigravity.
+#
+# Usage: scripts/build-plugin [--out DIR]
+#
+# DIR defaults to dist/<VERSION> in this repo. It holds:
+#   claude/.claude-plugin/marketplace.json   marketplace agent-knowledge-local
+#   claude/plugins/agent-knowledge/          .claude-plugin/plugin.json and .mcp.json
+#   codex/.agents/plugins/marketplace.json   marketplace agent-knowledge-local
+#   codex/plugins/agent-knowledge/           .codex-plugin/plugin.json (skill and hooks)
+#   agy/plugins/agent-knowledge/             Antigravity plugin with hooks.json and mcp_config.json
+# Claude discovers its bundled MCP server. For Codex, register the bundled launcher on the
+# destination with codex mcp add knowledge -- /path/to/codex/plugins/agent-knowledge/mcp/knowledge-mcp.
+# Each plugin carries bin/ (the six CLIs), lib/ (their support libraries), mcp/ (the MCP
+# server and its launcher), skills/, hooks/, README.md and VERSION. Files are 0644 and scripts 0755.
+# Manifest versions include VERSION and a hash of the staged files. An existing DIR is replaced only when an earlier build made
+# it, or it is empty.
+# Needs jq. Prints DIR. Exit codes: 0 built; 1 refused or failed; 2 bad use.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+PLUGIN=agent-knowledge
+MARKETPLACE=agent-knowledge-local
+MARKER=.agent-knowledge-build
+
+die() { # die CODE MESSAGE
+  local c="$1"
+  shift
+  printf 'build-plugin: %s\n' "$*" >&2
+  exit "$c"
+}
+
+out=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --out)
+      [ "$#" -ge 2 ] && [ -n "$2" ] || die 2 "--out needs a directory"
+      out="$2"
+      shift 2
+      ;;
+    -h | --help)
+      awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "${BASH_SOURCE[0]}"
+      exit 0
+      ;;
+    *) die 2 "unknown argument: $1 (usage: build-plugin [--out DIR])" ;;
+  esac
+done
+
+command -v jq >/dev/null 2>&1 || die 1 "jq is required"
+version="$(tr -d '[:space:]' <"$ROOT/VERSION")"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.-]+)?$ ]] || die 1 "VERSION is not a version: $version"
+[ -n "$out" ] || out="$ROOT/dist/$version"
+
+if [ -e "$out" ] || [ -L "$out" ]; then
+  [ -d "$out" ] && [ ! -L "$out" ] || die 1 "refusing to replace $out: not a directory"
+  if [ ! -f "$out/$MARKER" ] && [ -n "$(ls -A -- "$out")" ]; then
+    die 1 "refusing to replace $out: not empty and not an earlier build"
+  fi
+fi
+
+parent="$(dirname -- "$out")"
+mkdir -p -- "$parent"
+stage="$(mktemp -d "$parent/.build-plugin.XXXXXX")"
+old=""
+cleanup() {
+  [ -z "$stage" ] || rm -rf -- "$stage"
+  [ -z "$old" ] || rm -rf -- "$old"
+}
+trap cleanup EXIT
+
+stage_plugin() { # stage_plugin DEST: the files all hosts share
+  local dest="$1" f
+  mkdir -p "$dest/bin" "$dest/lib" "$dest/mcp/knowledge_mcp" "$dest/skills" "$dest/hooks"
+  cp -- "$ROOT"/knowledge-sync/bin/agent-knowledge "$ROOT"/knowledge-sync/bin/knowledge-remember "$ROOT"/knowledge-sync/bin/knowledge-review \
+    "$ROOT"/knowledge-sync/bin/{knowledge-sync,knowledge-auto-approve,knowledge-nightly-review} "$dest/bin/"
+  cp -- "$ROOT"/knowledge-server/lib/{agent-paths,fact-check,fact-imperative,proposal,secret-scan}.sh \
+    "$ROOT"/knowledge-triage/lib/{fact-dedup,fact-similarity,pii-scan,propose-scaffold,review-prefilter}.sh \
+    "$ROOT"/knowledge-sync/lib/{adopt,alert,approval-record,config,git-checkout,git-net,local-diagnostics,local-store,review-git,sync-git,sync-managed,sync-managed-gate}.sh \
+    "$ROOT"/knowledge-sync/lib/knowledge-remember-{fact,proposal,read,write}.sh "$dest/lib/"
+  cp -- "$ROOT/knowledge-sync/lib/config.jq" "$dest/lib/"
+  cp -- "$ROOT/knowledge-mcp/run.py" "$ROOT/plugin/mcp/knowledge-mcp" "$dest/mcp/"
+  cp -- "$ROOT"/knowledge-mcp/knowledge_mcp/*.py "$dest/mcp/knowledge_mcp/"
+  cp -R -- "$ROOT/plugin/skills/." "$dest/skills/"
+  cp -- "$ROOT/plugin/hooks/session-start" "$dest/hooks/"
+  cp -- "$ROOT/plugin/README.md" "$dest/README.md"
+  printf '%s\n' "$version" >"$dest/VERSION"
+  # Nothing generated, such as __pycache__, rides along from the source tree.
+  find "$dest" -name __pycache__ -prune -exec rm -rf {} +
+  find "$dest" -type d -exec chmod 0755 {} +
+  find "$dest" -type f -exec chmod 0644 {} +
+  for f in bin/agent-knowledge bin/knowledge-remember bin/knowledge-review bin/knowledge-sync bin/knowledge-auto-approve bin/knowledge-nightly-review hooks/session-start mcp/knowledge-mcp; do
+    chmod 0755 "$dest/$f"
+  done
+}
+
+json_file() { # json_file DEST JQ-FILTER: write a generated JSON file
+  jq -n --arg name "$MARKETPLACE" --arg plugin "$PLUGIN" "$2" >"$1"
+  chmod 0644 "$1"
+}
+
+# Claude: hooks/hooks.json and .mcp.json are found by convention. Grok installs from this tree too.
+cp_root="$stage/claude/plugins/$PLUGIN"
+stage_plugin "$cp_root"
+mkdir -p "$cp_root/.claude-plugin" "$stage/claude/.claude-plugin"
+install -m 0644 "$ROOT/plugin/.claude-plugin/plugin.json" "$cp_root/.claude-plugin/plugin.json"
+install -m 0644 "$ROOT/plugin/hooks/hooks.json" "$cp_root/hooks/hooks.json"
+cp -- "$ROOT/plugin/.mcp.json" "$cp_root/.mcp.json"
+chmod 0644 "$cp_root/.mcp.json"
+# shellcheck disable=SC2016 # a jq filter; $name and $plugin are jq variables
+json_file "$stage/claude/.claude-plugin/marketplace.json" '{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  name: $name,
+  description: "Local agent-knowledge plugin marketplace.",
+  owner: {name: "Agent Knowledge"},
+  plugins: [{
+    name: $plugin,
+    source: ("./plugins/" + $plugin),
+    description: "Shared agent facts: search and write them, and list this project'"'"'s facts at session start.",
+    author: {name: "Agent Knowledge"}
+  }]
+}'
+
+# Codex: the manifest names the hooks file. The destination registers the MCP launcher.
+xp_root="$stage/codex/plugins/$PLUGIN"
+stage_plugin "$xp_root"
+mkdir -p "$xp_root/.codex-plugin" "$stage/codex/.agents/plugins"
+install -m 0644 "$ROOT/plugin/.codex-plugin/plugin.json" "$xp_root/.codex-plugin/plugin.json"
+install -m 0644 "$ROOT/plugin/hooks/hooks.json" "$xp_root/hooks/hooks.json"
+# shellcheck disable=SC2016 # a jq filter; $name and $plugin are jq variables
+json_file "$stage/codex/.agents/plugins/marketplace.json" '{
+  name: $name,
+  interface: {displayName: "Agent Knowledge"},
+  plugins: [{
+    name: $plugin,
+    source: {source: "local", path: ("./plugins/" + $plugin)},
+    policy: {installation: "AVAILABLE", authentication: "ON_INSTALL"},
+    category: "Developer Tools"
+  }]
+}'
+
+ap_root="$stage/agy/plugins/$PLUGIN"
+stage_plugin "$ap_root"
+mkdir -p "$ap_root/.antigravity-plugin"
+install -m 0644 "$ROOT/plugin/.antigravity-plugin/plugin.json" "$ap_root/.antigravity-plugin/plugin.json"
+install -m 0644 "$ROOT/plugin/hooks.json" "$ROOT/plugin/mcp_config.json" "$ap_root/"
+
+# Hash relative paths and bytes so moving a checkout keeps host cache keys stable.
+digest="$(cd "$stage" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum -z | sha256sum)"
+local_version="$version+local.${digest:0:16}"
+if [[ $version == *+* ]]; then local_version="$version.local.${digest:0:16}"; fi
+for manifest in "$cp_root/.claude-plugin/plugin.json" "$xp_root/.codex-plugin/plugin.json" "$ap_root/.antigravity-plugin/plugin.json"; do
+  jq --arg v "$local_version" '.version = $v' "$manifest" >"$manifest.new"
+  chmod 0644 "$manifest.new"
+  mv -T -- "$manifest.new" "$manifest"
+done
+
+printf 'agent-knowledge plugin build %s\n' "$local_version" >"$stage/$MARKER"
+find "$stage" -type d -exec chmod 0755 {} +
+chmod 0644 "$stage/$MARKER"
+
+# Swap the finished build into place; the old one is removed only after the new one is there.
+if [ -e "$out" ]; then
+  old="$(mktemp -d "$parent/.build-plugin-old.XXXXXX")"
+  mv -- "$out" "$old/previous"
+fi
+if ! mv -- "$stage" "$out"; then
+  # Put the old build back; if even that fails, keep it where it is rather than delete it.
+  if [ -n "$old" ] && ! mv -- "$old/previous" "$out"; then
+    printf 'build-plugin: the previous build is kept in %s\n' "$old/previous" >&2
+    old=""
+  fi
+  die 1 "cannot move the build to $out"
+fi
+stage=""
+printf '%s\n' "$out"

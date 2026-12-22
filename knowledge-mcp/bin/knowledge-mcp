@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Start the agent-knowledge MCP server from a release checkout. It finds the checkout through
+# its own real path and points the server at that checkout's knowledge-remember
+# unless KNOWLEDGE_REMEMBER is already set. The working directory is left as the host set it.
+set -euo pipefail
+
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+checkout="$(cd "$here/../.." && pwd)"
+export KNOWLEDGE_REMEMBER="${KNOWLEDGE_REMEMBER:-$checkout/knowledge-sync/bin/knowledge-remember}"
+exec python3 "$checkout/knowledge-mcp/run.py" "$@"

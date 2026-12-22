@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# Approve every proposal in knowledge/inbox/ without waiting for the owner, then tell the owner.
+#
+# Usage: knowledge-auto-approve [--config FILE] [--repo DIR]
+# Runs on the one host that has the approver key, from knowledge-auto-approve.timer.
+# Each proposal goes through `knowledge-review approve`, so it gets the same checks and the same
+# one-commit push as a manual approval. Every approval raises an alert naming the commit to revert.
+# A busy lock, no network or a failed push stops the run; the next run tries again. After 6 such
+# runs in a row for one proposal it counts as refused, once the server confirms it did not land. A refusal leaves the proposal in the inbox,
+# raises one alert and moves on to the next proposal. It is retried when the proposal
+# or its target file changes, and after a temporary fault also once a day with a new alert. The nightly review (knowledge-nightly-review) rereads the approvals.
+# Exit codes: 0 done, or nothing to do; 2 bad use or unusable settings.
+# The user config or KNOWLEDGE_REPO names the checkout, as for knowledge-review. The push uses the
+# approver key ~/.ssh/id_ed25519_knowledge_approver, or KNOWLEDGE_OWNER_SSH when it is set.
+set -euo pipefail
+
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+# shellcheck source=knowledge-sync/lib/config.sh
+. "$here/../lib/config.sh"
+# shellcheck source=knowledge-sync/lib/git-checkout.sh
+. "$here/../lib/git-checkout.sh"
+# shellcheck source=knowledge-sync/lib/alert.sh
+. "$here/../lib/alert.sh"
+# shellcheck source=knowledge-sync/lib/approval-record.sh
+. "$here/../lib/approval-record.sh"
+
+die() {
+  printf 'knowledge-auto-approve: %s\n' "$*" >&2
+  exit 2
+}
+
+options=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --config | --repo) [ -n "${2-}" ] || die "$1 needs a value" ;;
+    *) die "usage: knowledge-auto-approve [--config FILE] [--repo DIR]" ;;
+  esac
+  options+=("$1" "$2")
+  shift 2
+done
+
+if [ -z "${KNOWLEDGE_OWNER_SSH:-}" ]; then
+  approver="$HOME/.ssh/id_ed25519_knowledge_approver"
+  if [ ! -f "$approver" ]; then
+    printf 'knowledge-auto-approve: no approver key on this machine; nothing to do\n' >&2
+    exit 0
+  fi
+  # The server takes from this key only commits that approve or reject one inbox proposal.
+  printf -v KNOWLEDGE_OWNER_SSH 'ssh -i %q -o IdentitiesOnly=yes -o ControlMaster=auto -o ControlPath=%q -o ControlPersist=8h -o ConnectTimeout=10' \
+    "$approver" "$HOME/.ssh/cm-knowledge-approver-%C"
+  export KNOWLEDGE_OWNER_SSH
+fi
+
+settings="$(ak_config_resolve "${options[@]}")" || exit 2
+jq -e '.sync.transport == "managed" and .sync.mode != "off"' >/dev/null <<<"$settings" ||
+  die "approval needs managed sync; run agent-knowledge setup --sync manual --transport managed"
+repo="$(jq -r .facts_repo <<<"$settings")"
+ak_git_clear_checkout_env
+# A pushed mise.toml must not choose or run anything when a tool on PATH is a mise shim.
+export MISE_IGNORED_CONFIG_PATHS="$repo${MISE_IGNORED_CONFIG_PATHS:+:$MISE_IGNORED_CONFIG_PATHS}"
+# Alerts read knowledge.alertCommand from the checkout, so work inside it.
+cd -- "$repo" 2>/dev/null || die "cannot enter $repo"
+options=(--config "$(jq -r .config_path <<<"$settings")" --repo "$repo")
+git_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || die "$repo is not a git repository"
+# One line per refused proposal: "<id> <proposal blob> <target blob or ->". A change to either
+# file gives a new key, so the proposal is tried again. After a temporary fault the line ends in
+# "retry <epoch>", and the proposal is also tried again from then on.
+failed_file="$git_dir/knowledge-auto-approve.failed"
+# Consecutive runs that could not read the inbox.
+list_fail_file="$git_dir/knowledge-auto-approve.list-failures"
+# Consecutive transient failures per proposal: "<id> <count>".
+transient_file="$git_dir/knowledge-auto-approve.transient"
+# Approvals started and not yet alerted: "<id> <commit before it> <target>". A push can reach the
+# server although this job dies or loses its connection, so only the remote branch decides.
+pending_file="$git_dir/knowledge-auto-approve.pending"
+remote="$(jq -r .sync.remote <<<"$settings")"
+branch="$(jq -r .branch <<<"$settings")"
+remote_ref="refs/remotes/$remote/$branch"
+touch "$failed_file" "$transient_file" "$pending_file"
+exec 8>>"$git_dir/knowledge-auto-approve.lock"
+flock -n 8 || { printf 'knowledge-auto-approve: another run is still going; nothing to do\n' >&2 && exit 0; }
+
+review() { "$here/knowledge-review" "${options[@]}" "$@"; }
+
+approved=0
+rc=0
+list="$(review list --json 2>"$git_dir/knowledge-auto-approve.err")" || rc=$?
+# Alert for approvals an earlier run could not confirm, even when the inbox cannot be read now.
+# Forget one that left the inbox another way.
+while read -r id _; do
+  if ! landed "$id" && [ "$rc" -eq 0 ] && [ "$(git rev-parse HEAD)" = "$(git rev-parse "$remote_ref")" ] &&
+    ! jq -e --arg id "$id" 'any(.[]; .id == $id)' >/dev/null <<<"$list"; then
+    forget_pending "$id"
+  fi
+done < <(cat "$pending_file")
+if [ "$rc" -ne 0 ]; then
+  n=$(($(cat "$list_fail_file" 2>/dev/null || echo 0) + 1))
+  printf '%s\n' "$n" >"$list_fail_file"
+  printf 'knowledge-auto-approve: could not list the inbox (exit %s, %s in a row)\n' "$rc" "$n" >&2
+  # Every 6th failed run in a row, about every 30 minutes, tells the owner, unless the sync already
+  # named uncommitted files as the cause.
+  if [ $((n % 6)) -eq 0 ] && [ ! -e "$git_dir/knowledge-sync.unclean-alerted" ]; then
+    knowledge_alert "knowledge:auto-approve-stuck" "Auto-approve cannot read the inbox" \
+      "$n runs in a row failed: $(reason "$rc" <"$git_dir/knowledge-auto-approve.err")" || true # Raised again later.
+  fi
+  exit 0
+fi
+printf '0\n' >"$list_fail_file"
+
+# Forget refusals for proposals that have left the inbox. "invalid <path>" lines stay while their
+# file is still in the inbox.
+awk -v ids="$(jq -r '[.[].id] | join(" ")' <<<"$list")" -v paths="$(jq -r '[.[].path] | join(" ")' <<<"$list")" '
+  BEGIN { n = split(ids, a, " "); for (i = 1; i <= n; i++) keep[a[i]] = 1
+          n = split(paths, b, " "); for (i = 1; i <= n; i++) keep[b[i]] = 1 }
+  ($1 == "invalid" && keep[$2]) || ($1 != "invalid" && keep[$1])
+' "$failed_file" >"$failed_file.new"
+mv -f "$failed_file.new" "$failed_file"
+
+# Fields are joined with the unit separator, which read does not collapse like a tab.
+while IFS=$'\x1f' read -r id target path; do
+  if [ -z "$id" ] || [ -z "$target" ] || [ -z "$path" ]; then
+    key="invalid ${path:-${id:-unknown}}"
+    refused "$key" || refuse "$key" "${id:-$path}" 2 "The proposal is missing its id, target or path."
+    continue
+  fi
+  blob="$(git -C "$repo" hash-object "$repo/$path" 2>/dev/null || echo missing)"
+  target_blob="$(git -C "$repo" rev-parse -q --verify "HEAD:$target" 2>/dev/null || echo -)"
+  key="$id $blob $target_blob"
+  if refused "$key"; then continue; fi
+  recorded=0
+  if ! awk -v id="$id" '$1 == id { found = 1 } END { exit !found }' "$pending_file"; then
+    recorded=1
+    printf '%s %s %s\n' "$id" "$(git rev-parse HEAD)" "$target" >>"$pending_file"
+  fi
+  rc=0
+  out="$(review approve "$id" 2>&1)" || rc=$?
+  if landed "$id" || [ "$rc" -eq 0 ]; then
+    transient_count "$id" 0
+    continue
+  fi
+  retry=""
+  if transient "$rc" "$out"; then
+    if [ "$recorded" -eq 1 ] && ! may_have_pushed "$rc" "$out"; then forget_pending "$id"; fi
+    n=$(($(transient_count "$id") + 1))
+    # Before giving up, ask the server whether a push landed after all.
+    if [ "$n" -lt 6 ] ||
+      ! ak_git_net git fetch -q --no-tags --refmap= -- "$remote" "+refs/heads/$branch:$remote_ref" 2>/dev/null; then
+      transient_count "$id" "$n"
+      printf 'knowledge-auto-approve: %s: %s; trying again next run (%s in a row)\n' "$id" "$(reason "$rc" <<<"$out")" "$n" >&2
+      break
+    fi
+    transient_count "$id" 0
+    if landed "$id"; then continue; fi
+    retry=" retry $(($(date +%s) + 86400))"
+  fi
+  forget_pending "$id"
+  refuse "$key$retry" "$id" "$rc" "$out"
+done < <(jq -r 'sort_by(.id)[] | [.id, .target, .path] | join("\u001f")' <<<"$list")
+
+printf 'knowledge-auto-approve: %s approved\n' "$approved"

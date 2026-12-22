@@ -1,0 +1,10 @@
+[Unit]
+Description=Approve agent proposals every 5 minutes, between knowledge syncs
+
+[Timer]
+OnCalendar=*:2/5
+OnStartupSec=3min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

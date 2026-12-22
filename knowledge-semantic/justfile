@@ -1,0 +1,29 @@
+# knowledge-semantic task runner. `just` lists the recipes; `just ci` is the full gate.
+
+set dotenv-filename := ".env.just"
+set shell := ["bash", "-euo", "pipefail", "-c"]
+set positional-arguments
+
+# List recipes
+default:
+    @just --list --unsorted
+
+# Run the linters
+lint:
+    uv run ruff check .
+    uv run ruff format --check .
+
+# Run the type checker
+typecheck:
+    uv run basedpyright
+
+# agent-practice-builds: pytest
+test *ARGS:
+    @../scripts/with-build-scratch.sh uv run pytest "$@"
+
+# Full gate; run before every commit
+ci:
+    @../scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv lint typecheck test
+
+# Run the same gate locally
+alias check := ci

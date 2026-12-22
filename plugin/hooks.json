@@ -1,0 +1,11 @@
+{
+  "agent-knowledge": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "bash ./hooks/session-start | jq -Rs 'if length == 0 then {} else {injectSteps: [{systemMessage: {systemMessage: .}}]} end'",
+        "timeout": 10
+      }
+    ]
+  }
+}

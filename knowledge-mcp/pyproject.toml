@@ -1,0 +1,48 @@
+[project]
+name = "knowledge-mcp"
+version = "0.1.0"
+description = "Stdlib MCP server exposing the knowledge-remember CLI as tools"
+requires-python = ">=3.13"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "basedpyright",
+    "pytest",
+    "pytest-timeout>=2.4.0",
+    "ruff",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+target-version = "py313"
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I", "B", "UP", "SIM", "C4", "PERF", "RET", "PT", "RUF",
+    "FA", "PTH", "TC", "PIE", "PLE",
+]
+ignore = [
+    "E501",
+    "COM812",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["PT011"]
+"**/__init__.py" = ["F401"]
+
+[tool.basedpyright]
+include = ["knowledge_mcp", "run.py", "tests"]
+pythonVersion = "3.13"
+typeCheckingMode = "strict"
+reportUnnecessaryTypeIgnoreComment = true
+reportImplicitOverride = true
+reportUnannotatedClassAttribute = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+tmp_path_retention_policy = "none"
+timeout = 60
+pythonpath = ["."]

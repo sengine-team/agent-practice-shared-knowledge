@@ -1,0 +1,10 @@
+[Unit]
+Description=Agent review of everything added to the knowledge repo today
+
+[Service]
+Type=oneshot
+# The agent CLIs come from mise, so its shims must be on PATH, after the system tools.
+Environment=PATH=/usr/bin:/bin:%h/.local/bin:/usr/local/bin:%h/.local/share/mise/shims
+# Longer than KNOWLEDGE_REVIEW_TOTAL, so the job can still report that its agents ran out of time.
+TimeoutStartSec=75min
+ExecStart=%h/.local/bin/knowledge-nightly-review

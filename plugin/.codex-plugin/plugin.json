@@ -1,0 +1,20 @@
+{
+  "name": "agent-knowledge",
+  "description": "Shared agent facts across machines: search and write them, with a SessionStart list of this project's facts.",
+  "author": {
+    "name": "Agent Knowledge"
+  },
+  "license": "MIT",
+  "keywords": ["knowledge", "facts", "mcp"],
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "displayName": "Agent Knowledge",
+    "shortDescription": "Search and write shared agent facts.",
+    "longDescription": "Searches and writes verified facts and lists the current project's facts when a session starts.",
+    "developerName": "Agent Knowledge",
+    "category": "Developer Tools",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "defaultPrompt": ["Search shared knowledge before working on a machine or device"]
+  }
+}

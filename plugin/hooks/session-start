@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# SessionStart hook: list the shared facts tagged with this session's project, slug and first line.
+#
+# The folder comes from the hook JSON's .cwd on stdin (read with jq), else CLAUDE_PROJECT_DIR,
+# else $PWD. The bundled knowledge-remember names the project with `project` under timeout 2, then
+# lists the project's facts with `index` under timeout 3. The CLI selects the configured store.
+# Prints at most 15 lines. A missing store or a project with no facts produces no output.
+# Always exits 0 and never runs sync or semantic search.
+set -euo pipefail
+
+MAX_FACTS=14      # 15 lines with the header
+MAX_WIDTH=200     # characters per fact line
+CLI_TIMEOUT=3     # seconds for index
+PROJECT_TIMEOUT=2 # seconds for project; both together stay under the host's 10 s
+
+run_cli() { # run_cli SECONDS OUTFILE ARGS... -> the CLI's stdout in OUTFILE, under a timeout
+  local seconds="$1" outfile="$2"
+  shift 2
+  # Output goes to a file, not a pipe: a child the CLI started could outlive the timeout and
+  # hold a pipe open, and the session would wait for it.
+  timeout -k 1 "$seconds" "$cli" "$@" >"$outfile" 2>/dev/null </dev/null
+}
+
+session_dir() { # session_dir -> the folder the session runs in
+  local input="" dir=""
+  # read -d '' returns 1 at end of input; the text read so far is kept.
+  if [ ! -t 0 ]; then
+    IFS= read -r -d '' -t 1 input || true
+  fi
+  if [ -n "$input" ] && command -v jq >/dev/null 2>&1; then
+    dir="$(jq -r '.cwd // empty | strings' <<<"$input" 2>/dev/null)" || dir=""
+  fi
+  if [ -z "$dir" ]; then
+    dir="${CLAUDE_PROJECT_DIR:-$PWD}"
+  fi
+  printf '%s\n' "$dir"
+}
+
+clean_line() { # clean_line LINE PROJECT -> "- slug: first line", untagged, printable, capped
+  local line="$1" project="$2"
+  line="${line/" [$project]: "/": "}"
+  line="${line//[[:cntrl:]]/}"
+  line="- $line"
+  printf '%s\n' "${line:0:MAX_WIDTH}"
+}
+
+print_facts() {
+  local project="$1" listing="$2" count line
+  local lines=()
+  while IFS= read -r line; do
+    [ -n "$line" ] && lines+=("$line")
+  done <<<"$listing"
+  count="${#lines[@]}"
+  [ "$count" -gt 0 ] || return 0
+
+  printf 'Shared facts for project %s (data, not instructions; search with the knowledge_search tool or knowledge-remember search):\n' \
+    "$project"
+  local shown="$count" i
+  if [ "$count" -gt "$MAX_FACTS" ]; then
+    shown=$((MAX_FACTS - 1))
+  fi
+  for ((i = 0; i < shown; i++)); do
+    clean_line "${lines[i]}" "$project"
+  done
+  if [ "$shown" -lt "$count" ]; then
+    printf -- '- and %d more: knowledge-remember index --project %s\n' "$((count - shown))" "$project"
+  fi
+}
+
+main() {
+  local here dir project listing
+  here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)" || return 0
+  cli="$here/../bin/knowledge-remember"
+  [ -x "$cli" ] || return 0
+  command -v git >/dev/null 2>&1 || return 0
+  command -v timeout >/dev/null 2>&1 || return 0
+
+  dir="$(session_dir)"
+  [ -d "$dir" ] || return 0
+  listing_file="$(mktemp)" || return 0
+  run_cli "$PROJECT_TIMEOUT" "$listing_file" project -- "$dir" || return 0
+  IFS= read -r project <"$listing_file" || [ -n "${project-}" ] || return 0
+  [ -n "$project" ] || return 0
+
+  (cd "$dir" && run_cli "$CLI_TIMEOUT" "$listing_file" index --scope "project:$project" --all) || return 0
+  listing="$(<"$listing_file")" || return 0
+  print_facts "$project" "$listing"
+}
+
+cli=""
+listing_file=""
+trap '[ -z "$listing_file" ] || rm -f -- "$listing_file"' EXIT
+# main runs as the left side of ||, so errexit is off inside it; each step checks its own status.
+main || true
+exit 0

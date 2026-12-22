@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Build a portable source distribution from a local commit.
+set -euo pipefail
+
+if (($# > 1)); then
+  echo 'usage: scripts/package-release [OUTPUT_DIRECTORY]' >&2
+  exit 2
+fi
+root=$(cd "$(dirname "$0")/.." && pwd)
+out=${1:-$root/dist}
+revision=$(git -C "$root" rev-parse --verify HEAD)
+version=$(git -C "$root" show "$revision:VERSION")
+if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]]; then
+  echo 'package-release: expected a release version in VERSION' >&2
+  exit 1
+fi
+mkdir -p -- "$out"
+out=$(cd "$out" && pwd)
+archive="$out/agent-knowledge-$version.tar.gz"
+temporary=$(mktemp "$out/.agent-knowledge-archive.XXXXXXXX")
+trap 'rm -f -- "$temporary"' EXIT
+# Only user-facing runtime code and manuals belong in the distribution.
+paths=(
+  VERSION install.sh docs/install.md docs/grok-support.md knowledge-sync knowledge-triage
+  knowledge-server/README.md knowledge-server/install-server.sh knowledge-server/server.conf
+  knowledge-server/git-shell-commands knowledge-server/hooks knowledge-server/lib
+  knowledge-server/setup knowledge-server/sshd knowledge-server/keys/README.md
+  knowledge-mcp/bin knowledge-mcp/run.py knowledge-mcp/knowledge_mcp
+  knowledge-semantic/deploy knowledge-semantic/knowledge_semantic
+  knowledge-semantic/pyproject.toml knowledge-semantic/uv.lock knowledge-semantic/README.md
+  plugin scripts/build-plugin scripts/install-hosts.sh scripts/install-host-receipt.sh scripts/install-runtime.sh
+  scripts/install-approver-jobs.sh
+)
+git -C "$root" archive --format=tar.gz --prefix="agent-knowledge-$version/" \
+  --output="$temporary" "$revision" -- "${paths[@]}"
+chmod 0644 "$temporary"
+mv -T -- "$temporary" "$archive"
+printf '%s\n' "$archive"

@@ -1,0 +1,149 @@
+name: ci
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Keep Unix line endings
+        if: runner.os == 'Windows'
+        shell: bash
+        run: git config --global core.autocrlf false
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up uv and Python 3.13
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: false
+
+      - name: Set up just
+        if: runner.os != 'Windows'
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+
+      - name: Install Bash suite tools
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends jq shellcheck
+
+      - name: Install Bash suite tools
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          brew install bash coreutils findutils flock gawk grep gnu-sed jq shellcheck sqlite
+          {
+            printf '%s\n' "$(brew --prefix coreutils)/libexec/gnubin"
+            printf '%s\n' "$(brew --prefix findutils)/libexec/gnubin"
+            printf '%s\n' "$(brew --prefix grep)/libexec/gnubin"
+            printf '%s\n' "$(brew --prefix gnu-sed)/libexec/gnubin"
+            printf '%s\n' "$(brew --prefix bash)/bin"
+            printf '%s\n' "$(brew --prefix sqlite)/bin"
+          } >> "$GITHUB_PATH"
+
+      - name: Git Bash smoke
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash --version
+          git --version
+          bash -n install.sh
+          bash -n tests/test-lib.bash
+          bash -n knowledge-sync/lib/config.sh
+          for suite in tests/test-knowledge-*.bash; do
+            bash -n "$suite"
+          done
+          bash tests/test-knowledge-docs.bash
+
+      - name: Set up MSYS2 tools for the Windows CLI tests
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Use one POSIX path namespace for Bash, Git, jq and SQLite.
+          & C:\msys64\usr\bin\bash.exe -lc 'pacman -Sy --needed --noconfirm git jq sqlite curl coreutils'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          'C:\msys64\usr\bin' >> $env:GITHUB_PATH
+
+      - name: Verify MSYS2 CLI tools on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v bash git jq sqlite3 cygpath
+          sqlite3 --version
+          printf "create virtual table t using fts5(x, tokenize='porter unicode61');\ninsert into t values ('sunshine');\nselect x from t where t match '\"sunshine\" OR \"--all\"';\n" |
+            sqlite3 -bail -list :memory: | tr -d '\r' | grep -qx 'sunshine'
+          probe_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$probe_dir"' EXIT
+          mkdir -p "$probe_dir/facts checkout/.git"
+          probe_tmp="$(mktemp "$probe_dir/facts checkout/.git/knowledge-search.sqlite.XXXXXX")"
+          probe_db="$probe_dir/facts checkout/.git/knowledge-search.sqlite"
+          printf "pragma journal_mode = memory;\npragma temp_store = memory;\nbegin;\ncreate virtual table t using fts5(x, tokenize='porter unicode61');\ninsert into t values ('sunshine');\ncommit;\n" |
+            sqlite3 -bail "$(cygpath -am -- "$probe_tmp")" >/dev/null
+          mv -fT -- "$probe_tmp" "$probe_db"
+          printf "select x from t where t match '\"sunshine\"';\n" |
+            sqlite3 -bail -readonly -list "$(cygpath -am -- "$probe_db")" | tr -d '\r' | grep -qx 'sunshine'
+
+      - name: Python semantic tests
+        shell: bash
+        working-directory: knowledge-semantic
+        run: |
+          set -euo pipefail
+          uv run --frozen ruff check .
+          uv run --frozen ruff format --check .
+          uv run --frozen basedpyright
+          uv run --frozen pytest
+
+      - name: Python MCP tests
+        shell: bash
+        working-directory: knowledge-mcp
+        run: |
+          set -euo pipefail
+          uv run --frozen ruff check .
+          uv run --frozen ruff format --check .
+          uv run --frozen basedpyright
+          uv run --frozen pytest
+
+      - name: Bash lint and suites
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          bash --version
+          command -v flock
+          command -v jq
+          command -v realpath
+          command -v shellcheck
+          command -v timeout
+          TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
+          export TMPDIR
+          just lint-bash
+          just test-bash
+
+      - name: Windows CLI configuration
+        if: runner.os == 'Windows'
+        shell: bash
+        run: bash tests/test-knowledge-config.bash

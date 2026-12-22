@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Exit 0 when synced, off, or locked. Exit 1 when managed recovery saves a conflict.
+# Exit 2 on failure. Local commits are retained.
+set -euo pipefail
+
+here="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
+# shellcheck source=knowledge-sync/lib/config.sh
+. "$here/../lib/config.sh"
+# shellcheck source=knowledge-sync/lib/git-checkout.sh
+. "$here/../lib/git-checkout.sh"
+# shellcheck source=knowledge-sync/lib/sync-git.sh
+. "$here/../lib/sync-git.sh"
+
+die() {
+  printf 'knowledge-sync: %s\n' "$*" >&2
+  if [[ ${transport-} == managed ]]; then sync_managed_failure "$*"; fi
+  exit 2
+}
+
+sync_require_unchanged() {
+  ak_git_head_matches "$branch_ref" "$1" ||
+    die "HEAD changed during the sync"
+  if ak_git_operation_active; then die "a Git operation is already in progress in $repo"; fi
+  ak_git_tree_clean || die "the working tree changed during the sync"
+}
+
+for ((i = 1; i <= $#; i += 2)); do
+  case "${!i}" in
+    --config | --repo | --sync | --remote | --branch) ;;
+    *) die "unknown argument: ${!i}" ;;
+  esac
+done
+settings="$(ak_config_resolve "$@")" || exit 2
+if [[ "$(jq -r .sync.mode <<<"$settings")" == off ]]; then
+  printf 'knowledge-sync: sync is off. To enable manual sync, run agent-knowledge setup --sync manual.\n' >&2
+  exit 0
+fi
+repo="$(jq -r .facts_repo <<<"$settings")"
+branch="$(jq -r .branch <<<"$settings")"
+remote="$(jq -r .sync.remote <<<"$settings")"
+transport="$(jq -r .sync.transport <<<"$settings")"
+host="$(jq -r .host <<<"$settings")"
+branch_ref="refs/heads/$branch"
+remote_ref="refs/remotes/$remote/$branch"
+
+fail_count_file=''
+if [[ $transport == managed ]]; then
+  # shellcheck source=knowledge-sync/lib/sync-managed.sh
+  . "$here/../lib/sync-managed.sh"
+  sync_managed_load_policy
+fi
+ak_git_clear_checkout_env
+# A pushed mise.toml must not choose or run anything when a tool on PATH is a mise shim.
+export MISE_IGNORED_CONFIG_PATHS="$repo${MISE_IGNORED_CONFIG_PATHS:+:$MISE_IGNORED_CONFIG_PATHS}"
+cd -- "$repo" || die "cannot enter $repo"
+ak_git_checkout_root . || die "$repo is not a Git checkout root"
+git_dir="$(git rev-parse --absolute-git-dir)" || die "cannot identify the Git directory"
+inherit=''
+if [[ ${KNOWLEDGE_SYNC_LOCKED:-0} == 1 ]]; then inherit=inherit; fi
+ak_git_lock "$git_dir" 0 "$inherit" || {
+  if [[ $? != 75 ]]; then die "could not lock $repo"; fi
+  printf 'knowledge-sync: another knowledge-sync or knowledge-review is running in %s; skipping\n' "$repo" >&2
+  exit 0
+}
+if [[ $transport == managed ]]; then fail_count_file="$git_dir/knowledge-sync.fail-count"; fi
+
+[[ "$(git symbolic-ref -q HEAD)" == "$branch_ref" ]] || die "$repo is not on branch $branch"
+if ak_git_operation_active; then die "a Git operation is already in progress in $repo"; fi
+unclean=''
+if ak_git_tree_clean; then
+  rm -f -- "$git_dir/knowledge-sync.unclean-alerted"
+else
+  unclean=1
+  die "uncommitted changes or untracked knowledge files in $repo; not syncing"
+fi
+push_url="$(git remote get-url --push --all "$remote" 2>/dev/null)" || die "configure the Git remote $remote first"
+[[ -n $push_url && $push_url != *$'\n'* ]] || die "$remote must have exactly one push URL"
+fetch_url="$(git remote get-url "$remote")" || die "configure the Git remote $remote first"
+start_head="$(git rev-parse --verify HEAD 2>/dev/null)" || die "$repo has no commits"
+
+if [[ $transport == managed ]]; then
+  tmp="$(mktemp -d)"
+  trap 'rm -rf -- "$tmp"' EXIT
+fi
+sync_run

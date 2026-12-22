@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Mirror the repo to an explicitly configured "mirror" remote after a managed update.
+# Never fails the push and never holds it longer than the time limit; failures go to
+# $GIT_DIR/mirror.log.
+set -euo pipefail
+
+git_dir="${GIT_DIR:-.}"
+# The managed branch is knowledge.branch. Unset, it is the branch HEAD names when that is main or
+# master, else main, so renaming main to master in the bare repo moves every rule with it.
+if ! branch="$(git config --local --get knowledge.branch)"; then
+  branch="$(git symbolic-ref --short -q HEAD)" || branch=main
+  case "$branch" in main | master) ;; *) branch=main ;; esac
+fi
+touch_mirror=0
+while read -r _old _new ref; do
+  case "$ref" in
+    "refs/heads/$branch" | refs/heads/conflict/*) touch_mirror=1 ;;
+    *) ;;
+  esac
+done
+
+[ "$touch_mirror" = 1 ] || exit 0
+git remote get-url mirror >/dev/null 2>&1 || exit 0
+
+# The pusher waits for this hook, so the mirror push gets at most knowledge.mirrorTimeout seconds
+# (default 60) in all: TERM five seconds before the limit, KILL at it. The limit comes from the
+# root-owned repo config, not the environment, so a client cannot raise it.
+limit=60
+configured="$(git config --local --get knowledge.mirrorTimeout 2>/dev/null || true)"
+if [[ "$configured" =~ ^[1-9][0-9]*$ ]]; then limit="$configured"; fi
+term=$((limit > 5 ? limit - 5 : 1))
+kill_after=$((limit - term > 0 ? limit - term : 1))
+rc=0
+out="$(timeout -k "$kill_after" "$term" git push --mirror mirror 2>&1)" || rc=$?
+if [ "$rc" -ne 0 ]; then
+  case "$rc" in 124 | 137) out="timed out after ${limit}s"$'\n'"$out" ;; esac
+  out="$(sed -E 's|[[:alpha:]][[:alnum:]+.-]*://[^[:space:]]+|[remote URL]|g' <<<"$out")"
+  printf '%s mirror push failed:\n%s\n' "$(date -u +%FT%TZ)" "$out" >>"$git_dir/mirror.log" || true
+fi
+exit 0

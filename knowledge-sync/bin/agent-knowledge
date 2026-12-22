@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+die() {
+  printf 'agent-knowledge: %s\n' "$*" >&2
+  exit 2
+}
+
+usage() {
+  cat <<'HELP'
+Usage:
+  agent-knowledge setup [--config FILE] [--repo DIR] [--sync off|manual|on-write]
+                        [--remote NAME] [--branch BRANCH] [--transport hosted|managed]
+                        [--adopt [--dry-run]]
+  agent-knowledge doctor [--config FILE] [--repo DIR]
+
+Setup creates a local facts checkout. Adoption writes settings for an existing checkout.
+Supply --adopt --dry-run to inspect the legacy installation before changing settings.
+HELP
+}
+
+case "${1-}" in
+  setup | doctor)
+    action="$1"
+    shift
+    ;;
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac
+
+options=()
+adopt=false dry_run=false setup_option=false
+while (($#)); do
+  case "$1" in
+    --config | --repo | --sync | --remote | --branch | --transport)
+      [[ -n ${2-} && $2 != --* ]] || die "$1 needs a value"
+      case "$1" in --config | --repo) ;; *) setup_option=true ;; esac
+      options+=("$1" "$2")
+      shift 2
+      ;;
+    --adopt)
+      adopt=true
+      setup_option=true
+      shift
+      ;;
+    --dry-run)
+      dry_run=true
+      setup_option=true
+      shift
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *) die "unknown option: $1" ;;
+  esac
+done
+[[ $action != doctor || $setup_option == false ]] || die 'doctor accepts --config and --repo'
+[[ $dry_run == false || $adopt == true ]] || die '--dry-run requires --adopt'
+
+here="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)"
+# shellcheck source=knowledge-sync/lib/config.sh
+. "$here/../lib/config.sh"
+# shellcheck source=knowledge-sync/lib/git-checkout.sh
+. "$here/../lib/git-checkout.sh"
+# shellcheck source=knowledge-sync/lib/local-store.sh
+. "$here/../lib/local-store.sh"
+# shellcheck source=knowledge-sync/lib/local-diagnostics.sh
+. "$here/../lib/local-diagnostics.sh"
+ak_git_clear_checkout_env
+
+if [[ $action == doctor ]]; then
+  settings="$(ak_config_resolve "${options[@]}")" || exit 2
+  local_doctor "$settings"
+else
+  if [[ $adopt == true ]]; then
+    # shellcheck source=knowledge-sync/lib/adopt.sh
+    . "$here/../lib/adopt.sh"
+  fi
+  release="$(cd -- "$here/../.." && pwd -P)"
+  # Setup must keep user data outside every build the installer can remove.
+  prefix=$(realpath -m -- "${XDG_DATA_HOME:-$HOME/.local/share}/agent-practices/agent-practice-shared-knowledge")
+  if [[ $here == "$prefix/"* && -f $prefix/.installer ]]; then release=$prefix; fi
+  settings="$(ak_config_resolve --allow-missing --snapshot "${options[@]}")" || exit 2
+  local_setup "$settings" "$release" "$adopt" "$dry_run"
+fi

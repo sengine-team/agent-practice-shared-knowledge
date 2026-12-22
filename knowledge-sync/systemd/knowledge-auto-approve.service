@@ -1,0 +1,9 @@
+[Unit]
+Description=Approve agent proposals in the knowledge inbox and alert the owner
+After=knowledge-sync.service
+
+[Service]
+Type=oneshot
+# System tools come first and mise shims are left out: this job holds the approver key.
+Environment=PATH=/usr/bin:/bin:%h/.local/bin:/usr/local/bin
+ExecStart=%h/.local/bin/knowledge-auto-approve

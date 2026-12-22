@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# The forced command in authorized_keys supplies ROLE HOST REPO.
+set -euo pipefail
+
+reject() {
+  printf 'knowledge-shell: %s\n' "$1" >&2
+  exit 1
+}
+
+[ "$#" -eq 3 ] || reject "expected role, host and repo"
+role="$1" host="$2" repo="$3"
+case "$role" in agent | approver | owner) ;; *) reject "bad role" ;; esac
+[[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || reject "bad host"
+[[ "$repo" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*[.]git$ ]] || reject "bad repo"
+
+cmd="${SSH_ORIGINAL_COMMAND:-}"
+pattern="^(git-receive-pack|git-upload-pack) '(/?)([^']+)'$"
+[[ "$cmd" =~ $pattern && "${BASH_REMATCH[3]}" = "$repo" ]] ||
+  reject "command not allowed"
+operation="${BASH_REMATCH[1]}"
+
+export KNOWLEDGE_ROLE="$role" KNOWLEDGE_HOST="$host"
+exec "$operation" "$HOME/$repo"

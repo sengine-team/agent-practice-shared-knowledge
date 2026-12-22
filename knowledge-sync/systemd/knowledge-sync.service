@@ -1,0 +1,9 @@
+[Unit]
+Description=Sync the knowledge repo with its configured Git remote
+
+[Service]
+Type=oneshot
+# Exit 1 means a conflict was recovered and an alert raised; that is not a unit failure.
+SuccessExitStatus=1
+Environment=PATH=/usr/bin:/bin:%h/.local/bin:/usr/local/bin:%h/.local/share/mise/shims
+ExecStart=%h/.local/bin/knowledge-sync
