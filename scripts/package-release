@@ -29,7 +29,7 @@ paths=(
   knowledge-semantic/deploy knowledge-semantic/knowledge_semantic
   knowledge-semantic/pyproject.toml knowledge-semantic/uv.lock knowledge-semantic/README.md
   plugin scripts/build-plugin scripts/install-hosts.sh scripts/install-host-receipt.sh scripts/install-runtime.sh
-  scripts/install-approver-jobs.sh
+  scripts/install-approver-jobs.sh scripts/keep-replaced-unit.sh
 )
 git -C "$root" archive --format=tar.gz --prefix="agent-knowledge-$version/" \
   --output="$temporary" "$revision" -- "${paths[@]}"

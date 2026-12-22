@@ -10,6 +10,11 @@ releases=("$scratch"/unpack/agent-knowledge-*)
 [[ ${#releases[@]} == 1 && -x ${releases[0]}/install.sh ]]
 release=${releases[0]}
 [[ ! -e $release/.git && ! -e $release/knowledge/facts ]]
+# Every script an installer runs or sources must be in the archive.
+while read -r name; do
+  [[ -f $release/scripts/$name ]] || { echo "release lacks scripts/$name" >&2 && exit 1; }
+done < <(grep -ohE '(release/scripts|BASH_SOURCE\[0\]\}"\)(" && pwd\))?)/[a-z][a-z.-]*' "$release/install.sh" "$release"/scripts/* |
+  sed 's|.*/||')
 if find "$release" -type f \( -name '*.pub' -o -name '*.pem' \) -print -quit | grep . >/dev/null; then
   echo 'release contains deployment key material' >&2
   exit 1
