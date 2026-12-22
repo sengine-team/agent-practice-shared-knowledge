@@ -171,6 +171,10 @@ lists them. The alert carries the verdict and that list. If every agent fails, t
 1, raises a critical alert, and keeps the marker, so the next run covers the same commits. The
 reasons are in `<date>.err` beside the report.
 
+The job waits up to 120 seconds (`KNOWLEDGE_LOCK_WAIT`) for another sync or review to finish. If the
+wait runs out or the sync fails, the verdict is never `OK`. Approvals and documents outside this repo
+are listed under "Could not check"; they alone do not change the verdict.
+
 Use `--date YYYY-MM-DD` to review one calendar day without moving the marker. Use `--dry-run` to
 write the change list and prompt without running an agent.
 

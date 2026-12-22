@@ -362,6 +362,36 @@ rc=0
 NOTIFY_FAIL=1 nightly_ok || rc=$?
 check "an undelivered verdict fails and keeps the marker" test "$rc $(cat "$nightly/last-reviewed")" = "1 $commit_before"
 
+# Records the reviewer cannot read are listed apart, and do not ask for a second approval.
+check "prompt: outside records are listed apart" grep -q '"## Could not check"' "$nightly/$day.prompt.md"
+check "prompt: no second approval" grep -q 'Do not ask the owner to approve' "$nightly/$day.prompt.md"
+
+# A held lock is waited for, and is stated when it outlasts the wait.
+flock "$A/.git/knowledge.lock" env KNOWLEDGE_LOCK_WAIT=1 KNOWLEDGE_REVIEW_AGENT="$ok_agent" KNOWLEDGE_ROLE=agent \
+  "$NIGHTLY" --repo "$A" >"$scratch/out" 2>&1 || bad "nightly review exits 0 beside a held lock"
+check "held lock: the report says so and is not OK" grep -q '^VERDICT: CHECK - another run held the checkout lock' "$nightly/$day.md"
+git clone -q "$server" "$scratch/other"
+git -C "$scratch/other" commit -q --allow-empty -m from-elsewhere
+KNOWLEDGE_ROLE=owner git -C "$scratch/other" push -q origin main >/dev/null 2>&1
+flock "$A/.git/knowledge.lock" sh -c 'touch "$1"; sleep 2' _ "$scratch/held" &
+while [ ! -e "$scratch/held" ]; do sleep 0.1; done
+nightly_ok || bad "nightly review exits 0 after waiting for the lock"
+wait
+check "released lock: the server commit is reviewed" grep -q ' from-elsewhere$' "$nightly/$day.work/changes.txt"
+
+# A first verdict that cannot be delivered keeps its start for the next night.
+chmod -R u+w "$XDG_STATE_HOME"
+fresh
+printf '#!/usr/bin/env bash\n[ -n "${FAKE_TODAY-}" ] && [ "$*" = +%%F ] && echo "$FAKE_TODAY" && exit 0\nexec %q "$@"\n' "$(command -v date)" >"$scratch/bin/date"
+chmod +x "$scratch/bin/date"
+GIT_COMMITTER_DATE=2026-10-20T13:00:00 git -C "$A" commit -q --allow-empty -m first-day
+KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
+FAKE_TODAY=2026-10-20 NOTIFY_FAIL=1 nightly_ok && bad "an undelivered first verdict fails"
+nightly_ok || bad "the night after an undelivered first verdict exits 0"
+check "undelivered first verdict: its commits are reviewed again" grep -q ' first-day$' "$nightly/$day.work/changes.txt"
+check "the marker then moves on" test "$(cat "$nightly/last-reviewed")" = "$(git -C "$A" rev-parse HEAD)"
+rm "$scratch/bin/date"
+
 # The nightly timer must find the agent CLIs that mise installs. Every unit must take jq and the
 # other system tools from the system, because a shim obeys the mise.toml of the folder it runs in.
 shims="$HOME/.local/share/mise/shims"
