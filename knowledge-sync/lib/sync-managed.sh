@@ -113,8 +113,8 @@ sync_managed_recover() {
     stats="$(sync_managed_replay "$commits" "$saved" "${author%%>*}" "${committer%%>*}")" || exit 2
   fi
   read -r picked skipped <<<"$stats"
-  knowledge_alert "knowledge-sync-conflict-$host" "Knowledge sync on $host: $reason" \
-    "Local commits were saved to $saved. Kept $picked, set aside $skipped. Review the saved commits by hand." || true # It is on stderr.
+  sync_conflict_alert "Knowledge sync on $host: $reason" \
+    "Local commits were saved to $saved. Kept $picked, set aside $skipped. Review the saved commits by hand."
 }
 
 sync_managed_rebase() {

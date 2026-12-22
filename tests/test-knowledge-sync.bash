@@ -544,6 +544,22 @@ undelivered_alert_keeps_the_exit_code() {
   recording_notify
 }
 
+conflict_alert_is_retried_until_delivered() {
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$stubs/notify-send"
+  echo A >>"$A/knowledge/inbox/i.md"; commit_fixture "$A" "inbox A"
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  echo B >>"$B/knowledge/inbox/i.md"; commit_fixture "$B" "inbox B"
+  sync "$B"
+  check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
+  recording_notify
+  : >"$calls"
+  sync "$B"
+  check "${FUNCNAME[0]} delivered later" grep -q 'rebase conflict.*saved to conflict/testhost/' "$calls"
+  : >"$calls"
+  sync "$B"
+  check "${FUNCNAME[0]} then quiet" test ! -s "$calls"
+}
+
 installer_gets_repo_and_runs_on_decisions() {
   # shellcheck disable=SC2016 # the stub expands these when it runs
   printf '#!/usr/bin/env bash\nprintf "install-agent-instructions repo=%%s unattended=%%s\\n" "${KNOWLEDGE_REPO-}" "${KNOWLEDGE_UNATTENDED-}" >>"%s"\n' "$calls" >"$stubs/install-agent-instructions"
@@ -757,7 +773,7 @@ for fn in managed_rename_says_how_to_follow push_local_fact pull_remote_fact non
   symlink_commit_set_aside_once copy_like_commit_kept_as_hook_sees_it \
   fetch_times_out_exit_2 push_times_out_exit_2 held_lock_exits_0_untouched \
   untracked_file_appearing_after_start_check_is_kept untracked_file_outside_knowledge_is_kept \
-  stuck_alert_every_third_exit_2 installer_gets_repo_and_runs_on_decisions; do
+  stuck_alert_every_third_exit_2 conflict_alert_is_retried_until_delivered installer_gets_repo_and_runs_on_decisions; do
   with_fresh_repo "$fn"
 done
 

@@ -24,6 +24,18 @@ sync_require_unchanged() {
   ak_git_tree_clean || die "the working tree changed during the sync"
 }
 
+# A conflict alert stays queued in the Git directory until it is delivered.
+sync_conflict_alert() { # sync_conflict_alert [TITLE BODY]
+  local queue="$git_dir/knowledge-sync.conflict-alert"
+  if (($#)); then
+    printf '%s\n' "$1" >"$queue.title"
+    printf '%s\n' "$2" >>"$queue"
+  fi
+  [[ -s $queue ]] || return 0
+  knowledge_alert "knowledge-sync-conflict-$host" "$(<"$queue.title")" "$(<"$queue")" || return 0 # It is on stderr.
+  rm -f -- "$queue" "$queue.title"
+}
+
 for ((i = 1; i <= $#; i += 2)); do
   case "${!i}" in
     --config | --repo | --sync | --remote | --branch) ;;
@@ -62,7 +74,10 @@ ak_git_lock "$git_dir" 0 "$inherit" || {
   printf 'knowledge-sync: another knowledge-sync or knowledge-review is running in %s; skipping\n' "$repo" >&2
   exit 0
 }
-if [[ $transport == managed ]]; then fail_count_file="$git_dir/knowledge-sync.fail-count"; fi
+if [[ $transport == managed ]]; then
+  fail_count_file="$git_dir/knowledge-sync.fail-count"
+  sync_conflict_alert
+fi
 
 [[ "$(git symbolic-ref -q HEAD)" == "$branch_ref" ]] || die "$repo is not on branch $branch"
 if ak_git_operation_active; then die "a Git operation is already in progress in $repo"; fi
