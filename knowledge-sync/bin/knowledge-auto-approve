@@ -70,7 +70,7 @@ failed_file="$git_dir/knowledge-auto-approve.failed"
 list_fail_file="$git_dir/knowledge-auto-approve.list-failures"
 # Consecutive transient failures per proposal: "<id> <count>".
 transient_file="$git_dir/knowledge-auto-approve.transient"
-# Approvals started and not yet alerted: "<id> <commit before it> <target>". A push can reach the
+# Approvals started and not yet alerted, as described in approval-record.sh. A push can reach the
 # server although this job dies or loses its connection, so only the remote branch decides.
 pending_file="$git_dir/knowledge-auto-approve.pending"
 remote="$(jq -r .sync.remote <<<"$settings")"
@@ -87,7 +87,8 @@ rc=0
 list="$(review list --json 2>"$git_dir/knowledge-auto-approve.err")" || rc=$?
 # Alert for approvals an earlier run could not confirm, even when the inbox cannot be read now.
 # Forget one that left the inbox another way.
-while read -r id _; do
+while read -r id _ _ until; do
+  [ -n "$until" ] || close_pending "$id" # That run died, so its commit was made before now.
   if ! landed "$id" && [ "$rc" -eq 0 ] && [ "$(git rev-parse HEAD)" = "$(git rev-parse "$remote_ref")" ] &&
     ! jq -e --arg id "$id" 'any(.[]; .id == $id)' >/dev/null <<<"$list"; then
     forget_pending "$id"
@@ -134,6 +135,7 @@ while IFS=$'\x1f' read -r id target path; do
   fi
   rc=0
   out="$(review approve "$id" 2>&1)" || rc=$?
+  if [ "$rc" -eq 0 ] || may_have_pushed "$rc" "$out"; then close_pending "$id"; fi
   if landed "$id" || [ "$rc" -eq 0 ]; then
     transient_count "$id" 0
     continue

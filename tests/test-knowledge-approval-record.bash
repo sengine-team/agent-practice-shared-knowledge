@@ -160,6 +160,29 @@ KNOWLEDGE_ROLE=owner "$ROOT/knowledge-sync/bin/knowledge-review" --repo "$A" app
 run_auto || true
 check "an approval by hand is not called automatic" test "$(alerts '^Auto-approved')" -eq 0
 
+# After a failed or killed push, a later approval by hand is not reported as automatic.
+for how in refused killed; do
+  fresh
+  add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"
+  if [ "$how" = refused ]; then
+    mv "$server/hooks/pre-receive" "$server/hooks/pre-receive.real"
+    printf '#!/usr/bin/env bash\nexit 1\n' >"$server/hooks/pre-receive"
+    chmod +x "$server/hooks/pre-receive"
+    run_auto || true
+    mv -f "$server/hooks/pre-receive.real" "$server/hooks/pre-receive"
+  else
+    kill_auto before push
+    git -C "$A" reset -q --keep HEAD^
+    git -C "$A" remote set-url origin "file://$scratch/nowhere.git"
+    run_auto || true
+    git -C "$A" remote set-url origin "file://$server"
+  fi
+  sleep 1 # commit times are whole seconds
+  KNOWLEDGE_ROLE=owner "$ROOT/knowledge-sync/bin/knowledge-review" --repo "$A" approve 20261113-m1-rule >/dev/null 2>&1 || bad "approve by hand"
+  run_auto || true
+  check "$how push: approval by hand is not automatic" test "$(alerts '^Auto-approved') $(wc -c <"$A/.git/knowledge-auto-approve.pending")" = "0 0"
+done
+
 # The last retry's push landed but its connection dropped: that is an approval, not a refusal.
 fresh
 add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"

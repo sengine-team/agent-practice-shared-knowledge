@@ -2,6 +2,13 @@
 # Remember what became of each approval, so that every outcome is alerted and none is retried in vain.
 # knowledge-auto-approve sets the files, remote_ref and approved, and supplies knowledge_alert.
 
+# A record is "<id> <commit before it> <target> [<epoch>]". Only a commit made by the epoch, when
+# our review had ended, can be ours; a later "Approve <id>" was made by hand.
+close_pending() {
+  awk -v id="$1" -v now="$(date +%s)" '$1 == id { $0 = $1 " " $2 " " $3 " " now } { print }' "$pending_file" >"$pending_file.new"
+  mv -f "$pending_file.new" "$pending_file"
+}
+
 forget_pending() {
   awk -v id="$1" '$1 != id' "$pending_file" >"$pending_file.new"
   mv -f "$pending_file.new" "$pending_file"
@@ -9,9 +16,10 @@ forget_pending() {
 
 landed() { # landed ID: true when its pending approval is on the remote branch; alerts, and forgets
   # it once the alert is delivered
-  local id="$1" base target sha
-  read -r base target < <(awk -v id="$id" '$1 == id { print $2, $3 }' "$pending_file") || return 1
-  sha="$(git log --format='%h %s' "$base..$remote_ref" | awk -v s="Approve $id" '{ h = $1; sub(/^[^ ]+ /, "") } $0 == s { print h }')"
+  local id="$1" base target until sha
+  read -r base target until < <(awk -v id="$id" '$1 == id { print $2, $3, $4 }' "$pending_file") || return 1
+  sha="$(git log --format='%h %ct %s' "$base..$remote_ref" |
+    awk -v s="Approve $id" -v u="$until" '{ h = $1; t = $2; sub(/^[^ ]+ [^ ]+ /, "") } $0 == s && (u == "" || t <= u + 0) { print h }')"
   [ -n "$sha" ] || return 1
   printf 'knowledge-auto-approve: approved %s (%s) as %s\n' "$id" "$target" "$sha"
   knowledge_alert "knowledge:auto-approved:$id" "Auto-approved: $id" \
