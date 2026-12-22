@@ -19,11 +19,20 @@ kill_auto() { # kill_auto WHEN WORD
 # Turn the kill into a dropped connection: the server took the push, but git reports a failure.
 drop='s|^stop() .*|stop() { git update-ref refs/remotes/origin/main "$(git rev-parse HEAD^)"; code=1; }|'
 alerts() { grep -c -- "$1" "$ALERT_LOG" || true; }
+one_rule() { fresh && add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"; }
+reject_pushes() {
+  mv "$server/hooks/pre-receive" "$server/hooks/pre-receive.real"
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$server/hooks/pre-receive"
+  chmod +x "$server/hooks/pre-receive"
+}
+accept_pushes() { mv -f "$server/hooks/pre-receive.real" "$server/hooks/pre-receive"; }
+# A commit dated after our review ended may still be ours, so it is alerted in neutral words.
+neutral='^Approved, by hand or automatically: 20261113-m1-rule'
+ahead() { GIT_COMMITTER_DATE="@$(($(date +%s) + $1)) +0000" "${@:2}"; }
 
 # An approval that lands while the job dies, or whose connection drops, is still alerted once.
 for how in killed dropped; do
-  fresh
-  add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"
+  one_rule
   rm -rf "$scratch/kill"
   git_killing after push "$scratch/kill"
   [ "$how" = killed ] || sed -i "$drop" "$scratch/kill/git"
@@ -39,8 +48,7 @@ for how in killed dropped; do
 done
 
 # The landed approval is alerted even when the inbox cannot be read.
-fresh
-add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"
+one_rule
 kill_auto after push
 echo "my edit" >"$A/agents/AGENTS.md"
 run_auto || bad "a run beside an edit exits 0"
@@ -48,8 +56,7 @@ check "landed approval alerted although the listing failed" test "$(alerts '^Aut
 check "the edit is kept" test "$(cat "$A/agents/AGENTS.md")" = "my edit"
 
 # A review killed before its commit stops the sync, with one alert per incident and nothing lost.
-fresh
-add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"
+one_rule
 kill_auto before commit
 left="$(git -C "$A" status --porcelain)"
 for _ in {1..14}; do run_auto || bad "a run after a killed review exits 0"; done
@@ -92,8 +99,7 @@ check "undelivered approval and refusal alerts are raised once later" test \
 
 # A temporary fault is never a refusal for good: it is tried again after a day, with a new alert.
 day_passes() { awk '{ if ($4 == "retry") $5 -= 90000; print }' "$A/.git/knowledge-auto-approve.failed" >"$scratch/f" && cp "$scratch/f" "$A/.git/knowledge-auto-approve.failed"; }
-fresh
-add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"
+one_rule
 touch "$A/.git/index.lock"
 for _ in {1..5}; do run_auto || true; done
 check "stale index.lock: five tries without a refusal" test "$(wc -l <"$ALERT_LOG")" -eq 0
@@ -108,8 +114,7 @@ run_auto || true
 check "stale index.lock: approved once it is gone" test "$(git -C "$server" show main:agents/AGENTS.md)" = "new line"
 
 # A knowledge-review that a signal stops says nothing; the alert still gives a reason.
-fresh
-add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"
+one_rule
 killed="$scratch/killed"
 rm -rf "$killed"
 mkdir "$killed"
@@ -125,8 +130,7 @@ run_auto || true
 check "signal exit: approved after a day" test "$(git -C "$server" show main:agents/AGENTS.md)" = "new line"
 
 # A busy checkout commits nothing, so a later approval by hand is not reported as automatic.
-fresh
-add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"
+one_rule
 printf '#!/usr/bin/env bash\necho "knowledge-review: another knowledge-sync or knowledge-review is running" >&2\nexit 2\n' >"$killed/busy"
 sed -i 's|kill -9 [$][$]|exec bash "${BASH_SOURCE[0]%/*}/../../busy"|' "$killed/knowledge-sync/bin/knowledge-review"
 KNOWLEDGE_ROLE=approver "$killed/knowledge-sync/bin/knowledge-auto-approve" --repo "$A" >"$scratch/out" 2>&1 || true
@@ -136,8 +140,7 @@ run_auto || true
 check "nothing committed: approval by hand is not automatic" test ! -s "$ALERT_LOG"
 
 # One killed after its commit is saved on a conflict branch by the next agent sync, not lost.
-fresh
-add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"
+one_rule
 kill_auto before push
 git -C "$A" config user.name "$GIT_AUTHOR_NAME"
 git -C "$A" config user.email "$OWNER_EMAIL"
@@ -148,58 +151,51 @@ check "killed before the push: the commit is saved on the server" test \
 check "killed before the push: one alert" test "$(wc -l <"$ALERT_LOG")" -eq 1
 
 # A proposal refused after retries and then approved by hand is not reported as automatic.
-fresh
-add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"
-mv "$server/hooks/pre-receive" "$server/hooks/pre-receive.real"
-printf '#!/usr/bin/env bash\nexit 1\n' >"$server/hooks/pre-receive"
-chmod +x "$server/hooks/pre-receive"
+one_rule
+reject_pushes
 for _ in {1..6}; do run_auto || true; done
 check "refused after retries" test "$(alerts '^Could not auto-approve 20261113-m1-rule')" -eq 1
-mv -f "$server/hooks/pre-receive.real" "$server/hooks/pre-receive"
+accept_pushes
 KNOWLEDGE_ROLE=owner "$ROOT/knowledge-sync/bin/knowledge-review" --repo "$A" approve 20261113-m1-rule >/dev/null 2>&1 || bad "approve by hand"
 run_auto || true
 check "an approval by hand is not called automatic" test "$(alerts '^Auto-approved')" -eq 0
 
-# After a failed or killed push, a later approval by hand is not reported as automatic.
-for how in refused killed; do
-  fresh
-  add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"
-  if [ "$how" = refused ]; then
-    mv "$server/hooks/pre-receive" "$server/hooks/pre-receive.real"
-    printf '#!/usr/bin/env bash\nexit 1\n' >"$server/hooks/pre-receive"
-    chmod +x "$server/hooks/pre-receive"
-    run_auto || true
-    mv -f "$server/hooks/pre-receive.real" "$server/hooks/pre-receive"
-  else
-    kill_auto before push
-    git -C "$A" reset -q --keep HEAD^
-    git -C "$A" remote set-url origin "file://$scratch/nowhere.git"
-    run_auto || true
-    git -C "$A" remote set-url origin "file://$server"
-  fi
-  sleep 1 # commit times are whole seconds
-  KNOWLEDGE_ROLE=owner "$ROOT/knowledge-sync/bin/knowledge-review" --repo "$A" approve 20261113-m1-rule >/dev/null 2>&1 || bad "approve by hand"
-  run_auto || true
-  check "$how push: approval by hand is not automatic" test "$(alerts '^Auto-approved') $(wc -c <"$A/.git/knowledge-auto-approve.pending")" = "0 0"
-done
-
-# A retry that is killed after its push landed is alerted, despite the earlier attempt's end time.
-fresh
-add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"
-mv "$server/hooks/pre-receive" "$server/hooks/pre-receive.real"
-printf '#!/usr/bin/env bash\nexit 1\n' >"$server/hooks/pre-receive"
-chmod +x "$server/hooks/pre-receive"
+# After a failed push, a later approval by hand is not reported as automatic.
+one_rule
+reject_pushes
 run_auto || true
-mv -f "$server/hooks/pre-receive.real" "$server/hooks/pre-receive"
+accept_pushes
 sleep 1 # commit times are whole seconds
-kill_auto after push
-check "killed retry: landed without an alert" test "$(git -C "$server" show main:agents/AGENTS.md) $(alerts '^Auto-approved')" = "new line 0"
+KNOWLEDGE_ROLE=owner "$ROOT/knowledge-sync/bin/knowledge-review" --repo "$A" approve 20261113-m1-rule >/dev/null 2>&1 || bad "approve by hand"
 run_auto || true
-check "killed retry: the next run alerts" test "$(alerts '^Auto-approved: 20261113-m1-rule')" -eq 1
+check "refused push: approval by hand is not called automatic" test \
+  "$(alerts '^Auto-approved') $(alerts "$neutral") $(wc -c <"$A/.git/knowledge-auto-approve.pending")" = "0 1 0"
+
+# The clock steps back during an approval: the commit is dated after the end of the review.
+one_rule
+ahead 3 run_auto || bad "a run with the clock stepped back exits 0"
+check "commit ahead of the clock: alerted" test "$(alerts '^Auto-approved: 20261113-m1-rule')" -eq 1
+one_rule
+ahead 20 kill_auto after push
+run_auto || true
+check "killed, commit ahead of the clock: alerted" test "$(alerts "$neutral")" -eq 1
+
+# A local approval left by a killed job is rebased and pushed by a later sync, with a new date.
+one_rule
+kill_auto before push
+git -C "$A" config user.name "$GIT_AUTHOR_NAME"
+git -C "$A" config user.email "$OWNER_EMAIL"
+git -C "$A" remote set-url origin "file://$scratch/nowhere.git"
+run_auto || true
+git -C "$A" remote set-url origin "file://$server"
+git -C "$server" update-ref refs/heads/main "$(git -C "$server" commit-tree -m elsewhere -p main 'main^{tree}')"
+sleep 1
+run_auto || true
+check "leftover approval pushed later: alerted" test \
+  "$(git -C "$server" show main:agents/AGENTS.md) $(alerts "$neutral")" = "new line 1"
 
 # The last retry's push landed but its connection dropped: that is an approval, not a refusal.
-fresh
-add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"
+one_rule
 printf '20261113-m1-rule 5\n' >"$A/.git/knowledge-auto-approve.transient"
 rm -rf "$scratch/kill"
 git_killing after push "$scratch/kill"
@@ -208,8 +204,7 @@ KNOWLEDGE_ROLE=approver run_killed "$scratch/kill" "$AUTO" --repo "$A" || true
 check "a landed last retry is reported as approved" test "$(alerts '^Auto-approved') $(alerts '^Could not')" = "1 0"
 
 # Two runs never overlap.
-fresh
-add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"
+one_rule
 flock "$A/.git/knowledge-auto-approve.lock" "$AUTO" --repo "$A" >"$scratch/out" 2>&1 || bad "a second run exits 0"
 check "a second run does nothing" grep -q 'another run is still going' "$scratch/out"
 

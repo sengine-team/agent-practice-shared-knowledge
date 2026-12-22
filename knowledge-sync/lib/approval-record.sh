@@ -2,8 +2,8 @@
 # Remember what became of each approval, so that every outcome is alerted and none is retried in vain.
 # knowledge-auto-approve sets the files, remote_ref and approved, and supplies knowledge_alert.
 
-# A record is "<id> <commit before it> <target> [<epoch>]". Only a commit made by the epoch, when
-# our review had ended, can be ours; a later "Approve <id>" was made by hand.
+# A record is "<id> <commit before it> <target> [<epoch>]". Any "Approve <id>" after that commit is
+# alerted. The epoch, when our review ended, only picks the words: clocks step and rebases redate.
 close_pending() { # close_pending ID [EPOCH]: an empty EPOCH reopens the record before another attempt
   awk -v id="$1" -v at="${2-$(date +%s)}" '$1 == id { $0 = $1 " " $2 " " $3 (at == "" ? "" : " " at) } { print }' "$pending_file" >"$pending_file.new"
   mv -f "$pending_file.new" "$pending_file"
@@ -16,13 +16,14 @@ forget_pending() {
 
 landed() { # landed ID: true when its pending approval is on the remote branch; alerts, and forgets
   # it once the alert is delivered
-  local id="$1" base target until sha
+  local id="$1" base target until sha how
   read -r base target until < <(awk -v id="$id" '$1 == id { print $2, $3, $4 }' "$pending_file") || return 1
-  sha="$(git log --format='%h %ct %s' "$base..$remote_ref" |
-    awk -v s="Approve $id" -v u="$until" '{ h = $1; t = $2; sub(/^[^ ]+ [^ ]+ /, "") } $0 == s && (u == "" || t <= u + 0) { print h }')"
+  read -r sha how < <(git log --format='%h %ct %s' "$base..$remote_ref" | awk -v s="Approve $id" -v u="$until" '
+    { h = $1; t = $2; sub(/^[^ ]+ [^ ]+ /, "") }
+    $0 == s { print h, (u == "" || t <= u + 0 ? "Auto-approved" : "Approved, by hand or automatically"); exit }')
   [ -n "$sha" ] || return 1
   printf 'knowledge-auto-approve: approved %s (%s) as %s\n' "$id" "$target" "$sha"
-  knowledge_alert "knowledge:auto-approved:$id" "Auto-approved: $id" \
+  knowledge_alert "knowledge:auto-approved:$id" "$how: $id" \
     "Changed $target in commit $sha. To undo it, in an owner clone: git revert $sha, then push with an owner key." && forget_pending "$id"
   approved=$((approved + 1))
 }

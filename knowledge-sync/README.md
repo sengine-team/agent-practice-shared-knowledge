@@ -157,6 +157,10 @@ and the next run tries again. After six such runs in a row, the proposal counts 
 Git directory keeps this state in `knowledge-auto-approve.failed` and
 `knowledge-auto-approve.transient`.
 
+Every `Approve <id>` commit made after an attempt started raises an alert. If it is dated after the
+attempt ended, the alert says "Approved, by hand or automatically", because a clock can step back and a
+rebase can redate a commit.
+
 ### Review the day's changes at night
 
 `knowledge-nightly-review.timer` runs `knowledge-nightly-review` at 23:30 local time. It reviews every
