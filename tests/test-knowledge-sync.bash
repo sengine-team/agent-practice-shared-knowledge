@@ -573,6 +573,17 @@ conflict_alert_survives_a_failed_reset() {
   check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
   check "${FUNCNAME[0]} names the saved branch" grep -q 'saved to conflict/testhost/' "$calls"
 }
+unwritable_conflict_alert_fails_loudly() {
+  echo A >>"$A/knowledge/inbox/i.md"; commit_fixture "$A" "inbox A"
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  echo B >>"$B/knowledge/inbox/i.md"; commit_fixture "$B" "inbox B"
+  local head; head="$(git -C "$B" rev-parse HEAD)"
+  mkdir "$B/.git/knowledge-sync.alert-$head~"
+  sync "$B"
+  check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
+  check "${FUNCNAME[0]} says why" grep -q 'could not queue the conflict alert' "$scratch/sync.out"
+  check "${FUNCNAME[0]} keeps the commits" test "$(git -C "$B" rev-parse HEAD)" = "$head"
+}
 conflict_alert_is_sent_without_the_lock() {
   printf '#!/usr/bin/env bash\nif flock -n %q true; then echo free; else echo held; fi >>%q\n' "$B/.git/knowledge.lock" "$calls" >"$stubs/notify-send"
   echo A >>"$A/knowledge/inbox/i.md"; commit_fixture "$A" "inbox A"
@@ -796,7 +807,7 @@ for fn in managed_rename_says_how_to_follow push_local_fact pull_remote_fact non
   symlink_commit_set_aside_once copy_like_commit_kept_as_hook_sees_it \
   fetch_times_out_exit_2 push_times_out_exit_2 held_lock_exits_0_untouched \
   untracked_file_appearing_after_start_check_is_kept untracked_file_outside_knowledge_is_kept \
-  stuck_alert_every_third_exit_2 conflict_alert_is_retried_until_delivered conflict_alert_survives_a_failed_reset conflict_alert_is_sent_without_the_lock installer_gets_repo_and_runs_on_decisions; do
+  stuck_alert_every_third_exit_2 conflict_alert_is_retried_until_delivered conflict_alert_survives_a_failed_reset conflict_alert_is_sent_without_the_lock unwritable_conflict_alert_fails_loudly installer_gets_repo_and_runs_on_decisions; do
   with_fresh_repo "$fn"
 done
 

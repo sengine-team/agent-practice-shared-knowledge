@@ -27,8 +27,8 @@ sync_require_unchanged() {
 # A conflict alert is a file in the Git directory, title then body, until it is delivered.
 sync_conflict_queue() { # sync_conflict_queue SAVED_COMMIT REASON WHERE [COUNTS]
   local file="$git_dir/knowledge-sync.alert-$1"
-  printf '%s\n' "Knowledge sync on $host: $2" "Local commits were saved to $3.${4-} Review the saved commits by hand." >"$file~" &&
-    mv -f -- "$file~" "$file"
+  { printf '%s\n' "Knowledge sync on $host: $2" "Local commits were saved to $3.${4-} Review the saved commits by hand." >"$file~" &&
+    mv -f -- "$file~" "$file"; } || die "could not queue the conflict alert; local commits were saved to $3"
 }
 
 sync_conflict_send() { # On exit: send without the lock. A caller that still holds it leaves them queued.
