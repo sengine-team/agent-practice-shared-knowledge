@@ -37,6 +37,7 @@ chmod +x "$scratch/bin/agent-quota"
 cat >"$scratch/bin/notify-send" <<'FAKE'
 #!/usr/bin/env bash
 [ -z "${NOTIFY_FAIL-}" ] || exit 1
+[[ -z ${NOTIFY_FAIL_ON-} || "$*" != *"$NOTIFY_FAIL_ON"* ]] || exit 1
 urgency=normal
 while [ "$#" -gt 2 ]; do
   case "$1" in

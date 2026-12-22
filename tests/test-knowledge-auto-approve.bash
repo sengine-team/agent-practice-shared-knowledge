@@ -152,7 +152,7 @@ chmod +x "$scratch/bin/alert-hook"
 git -C "$A" config knowledge.alertCommand "$scratch/bin/alert-hook"
 run_auto || bad "auto-approve exits 0 with an alert command"
 check "the checkout's alert command gets the approval" \
-  grep -qx 'knowledge:auto-approved:20261113-m1-rule|Auto-approved: 20261113-m1-rule' "$scratch/hook-log"
+  grep -qx 'knowledge:auto-approved:20261113-m1-rule:[0-9a-f]*|Auto-approved: 20261113-m1-rule' "$scratch/hook-log"
 
 # Local commits the sync could not send are transient: nothing is pushed and nothing is refused.
 fresh

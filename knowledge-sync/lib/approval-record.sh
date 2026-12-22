@@ -1,31 +1,38 @@
-# shellcheck shell=bash
+# shellcheck shell=bash disable=SC2016 # the awk programs are single-quoted
 # Remember what became of each approval, so that every outcome is alerted and none is retried in vain.
 # knowledge-auto-approve sets the files, remote_ref and approved, and supplies knowledge_alert.
 
 # A record is "<id> <commit before it> <target> [<epoch>]". Any "Approve <id>" after that commit is
 # alerted. The epoch, when our review ended, only picks the words: clocks step and rebases redate.
+edit_pending() { # edit_pending AWK_ARGS...: rewrite the record file through one awk program
+  awk "$@" "$pending_file" >"$pending_file.new" && mv -f "$pending_file.new" "$pending_file"
+}
 close_pending() { # close_pending ID [EPOCH]: an empty EPOCH reopens the record before another attempt
-  awk -v id="$1" -v at="${2-$(date +%s)}" '$1 == id { $0 = $1 " " $2 " " $3 (at == "" ? "" : " " at) } { print }' "$pending_file" >"$pending_file.new"
-  mv -f "$pending_file.new" "$pending_file"
+  edit_pending -v id="$1" -v at="${2-$(date +%s)}" '$1 == id { $0 = $1 " " $2 " " $3 (at == "" ? "" : " " at) } { print }'
 }
+forget_pending() { edit_pending -v id="$1" '$1 != id'; }
 
-forget_pending() {
-  awk -v id="$1" '$1 != id' "$pending_file" >"$pending_file.new"
-  mv -f "$pending_file.new" "$pending_file"
-}
-
-landed() { # landed ID: true when its pending approval is on the remote branch; alerts, and forgets
-  # it once the alert is delivered
-  local id="$1" base target until sha how
+landed() { # landed ID: alert each "Approve ID" commit on the remote, oldest first, moving the record
+  # past each one delivered. Status 0: one was found. 1: none, or one is unpushed. 2: Git failed.
+  local id="$1" base target until log sha at how files unpushed left=""
   read -r base target until < <(awk -v id="$id" '$1 == id { print $2, $3, $4 }' "$pending_file") || return 1
-  read -r sha how < <(git log --format='%h %ct %s' "$base..$remote_ref" | awk -v s="Approve $id" -v u="$until" '
-    { h = $1; t = $2; sub(/^[^ ]+ [^ ]+ /, "") }
-    $0 == s { print h, (u == "" || t <= u + 0 ? "Auto-approved" : "Approved, by hand or automatically"); exit }')
-  [ -n "$sha" ] || return 1
-  printf 'knowledge-auto-approve: approved %s (%s) as %s\n' "$id" "$target" "$sha"
-  knowledge_alert "knowledge:auto-approved:$id" "$how: $id" \
-    "Changed $target in commit $sha. To undo it, in an owner clone: git revert $sha, then push with an owner key." && forget_pending "$id"
-  approved=$((approved + 1))
+  log="$(git log --reverse --topo-order --format='%h %ct %s' "$base..$remote_ref")" || return 2
+  log="$(awk -v s="Approve $id" '{ h = $1; t = $2; sub(/^[^ ]+ [^ ]+ /, "") } $0 == s { print h, t }' <<<"$log")"
+  [ -n "$log" ] || return 1
+  while read -r sha at <&3; do
+    files="$(git diff-tree -r --no-commit-id --name-only "$sha" -- . ':(exclude)knowledge/inbox')" || return 2
+    how="Auto-approved"
+    [ -z "$until" ] || [ "$at" -le "$until" ] || how="Approved, by hand or automatically"
+    printf 'knowledge-auto-approve: approved %s (%s) as %s\n' "$id" "$target" "$sha"
+    approved=$((approved + 1))
+    knowledge_alert "knowledge:auto-approved:$id:$sha" "$how: $id" \
+      "Changed ${files//$'\n'/ } in commit $sha. To undo it, in an owner clone: git revert $sha, then push with an owner key." ||
+      { left=1 && break; }
+    edit_pending -v id="$id" -v sha="$sha" '$1 == id { $2 = sha } { print }'
+  done 3<<<"$log"
+  unpushed="$(git log --format=%s "$remote_ref..HEAD")" || return 2
+  ! grep -qxF "Approve $id" <<<"$unpushed" || return 1
+  [ -n "$left" ] || forget_pending "$id"
 }
 
 transient() { # transient RC OUTPUT: true when a later run may succeed with nothing changed
@@ -37,17 +44,6 @@ transient() { # transient RC OUTPUT: true when a later run may succeed with noth
 
 may_have_pushed() { # may_have_pushed RC OUTPUT
   [ "$1" -ge 128 ] || tail -n 2 <<<"$2" | grep -qE '^knowledge-review: .*(push failed|local commits were kept|commit is still local)'
-}
-
-transient_count() { # transient_count ID [NEW]: print the count, or set it to NEW (0 removes it)
-  [ "$#" -eq 2 ] || { awk -v id="$1" '$1 == id { n = $2 } END { print n + 0 }' "$transient_file" && return; }
-  awk -v id="$1" '$1 != id' "$transient_file" >"$transient_file.new"
-  [ "$2" -eq 0 ] || printf '%s %s\n' "$1" "$2" >>"$transient_file.new"
-  mv -f "$transient_file.new" "$transient_file"
-}
-
-reason() { # reason RC: the last lines on stdin that say something, or the exit code
-  grep -E '[^[:space:]]' | tail -n 3 | tr '\n' ' ' || printf 'It ended with exit %s and no message. ' "$1"
 }
 
 refused() { # refused KEY: true while a refusal stands

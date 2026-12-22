@@ -82,6 +82,17 @@ flock -n 8 || { printf 'knowledge-auto-approve: another run is still going; noth
 
 review() { "$here/knowledge-review" "${options[@]}" "$@"; }
 
+transient_count() { # transient_count ID [NEW]: print the count, or set it to NEW (0 removes it)
+  [ "$#" -eq 2 ] || { awk -v id="$1" '$1 == id { n = $2 } END { print n + 0 }' "$transient_file" && return; }
+  awk -v id="$1" '$1 != id' "$transient_file" >"$transient_file.new"
+  [ "$2" -eq 0 ] || printf '%s %s\n' "$1" "$2" >>"$transient_file.new"
+  mv -f "$transient_file.new" "$transient_file"
+}
+
+reason() { # reason RC: the last lines on stdin that say something, or the exit code
+  grep -E '[^[:space:]]' | tail -n 3 | tr '\n' ' ' || printf 'It ended with exit %s and no message. ' "$1"
+}
+
 approved=0
 rc=0
 list="$(review list --json 2>"$git_dir/knowledge-auto-approve.err")" || rc=$?
@@ -89,7 +100,9 @@ list="$(review list --json 2>"$git_dir/knowledge-auto-approve.err")" || rc=$?
 # Forget one that left the inbox another way.
 while read -r id _ _ until; do
   [ -n "$until" ] || close_pending "$id" # That run died, so its commit was made before now.
-  if ! landed "$id" && [ "$rc" -eq 0 ] && [ "$(git rev-parse HEAD)" = "$(git rev-parse "$remote_ref")" ] &&
+  st=0
+  landed "$id" || st=$?
+  if [ "$st" -eq 1 ] && [ "$rc" -eq 0 ] && [ "$(git rev-parse HEAD)" = "$(git rev-parse "$remote_ref")" ] &&
     ! jq -e --arg id "$id" 'any(.[]; .id == $id)' >/dev/null <<<"$list"; then
     forget_pending "$id"
   fi
@@ -136,7 +149,9 @@ while IFS=$'\x1f' read -r id target path; do
   [ "$recorded" -eq 1 ] || close_pending "$id" "" # This attempt may push after the earlier end time.
   rc=0
   out="$(review approve "$id" 2>&1)" || rc=$?
-  if landed "$id" || [ "$rc" -eq 0 ]; then
+  st=0
+  landed "$id" || st=$?
+  if [ "$st" -eq 0 ] || [ "$rc" -eq 0 ]; then
     transient_count "$id" 0
     continue
   fi
@@ -153,10 +168,13 @@ while IFS=$'\x1f' read -r id target path; do
       break
     fi
     transient_count "$id" 0
-    if landed "$id"; then continue; fi
+    st=0
+    landed "$id" || st=$?
+    [ "$st" -ne 0 ] || continue
     retry=" retry $(($(date +%s) + 86400))"
   fi
-  forget_pending "$id"
+  # Keep the record when the push may still land, or Git could not say what did.
+  [ "$st" -eq 2 ] || may_have_pushed "$rc" "$out" || forget_pending "$id"
   refuse "$key$retry" "$id" "$rc" "$out"
 done < <(jq -r 'sort_by(.id)[] | [.id, .target, .path] | join("\u001f")' <<<"$list")
 
