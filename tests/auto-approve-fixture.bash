@@ -79,3 +79,25 @@ add_proposal() { # add_proposal ID TARGET OLD NEW: an agent commit, pushed as ow
 }
 
 run_auto() { KNOWLEDGE_ROLE=approver "$AUTO" --repo "$A" >"$scratch/out" 2>&1; }
+
+# Stops and faults shared by the approval record suites; kill_auto needs tests/kill-git.bash.
+kill_auto() { # kill_auto WHEN WORD
+  rm -rf "$scratch/kill"
+  git_killing "$1" "$2" "$scratch/kill"
+  KNOWLEDGE_ROLE=approver run_killed "$scratch/kill" "$AUTO" --repo "$A" || true
+  flock "$A/.git/knowledge.lock" true
+  flock "$A/.git/knowledge-auto-approve.lock" true
+}
+# Turn the kill into a dropped connection: the server took the push, but git reports a failure.
+drop='s|^stop() .*|stop() { git update-ref refs/remotes/origin/main "$(git rev-parse HEAD^)"; code=1; }|'
+alerts() { grep -c -- "$1" "$ALERT_LOG" || true; }
+one_rule() { fresh && add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"; }
+reject_pushes() {
+  mv "$server/hooks/pre-receive" "$server/hooks/pre-receive.real"
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$server/hooks/pre-receive"
+  chmod +x "$server/hooks/pre-receive"
+}
+accept_pushes() { mv -f "$server/hooks/pre-receive.real" "$server/hooks/pre-receive"; }
+# A commit dated after our review ended may still be ours, so it is alerted in neutral words.
+neutral='^Approved, by hand or automatically: 20261113-m1-rule'
+ahead() { GIT_COMMITTER_DATE="@$(($(date +%s) + $1)) +0000" "${@:2}"; }

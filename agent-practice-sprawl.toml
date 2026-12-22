@@ -52,8 +52,16 @@ name = "tests-approval-record"
 paths = []
 tests = ["tests/test-knowledge-approval-record.bash", "tests/auto-approve-fixture.bash", "tests/kill-git.bash"]
 budget_lines = 310
-reason = "269 measured test lines plus 15%, rounded up."
+reason = "291 measured lines. Retain the existing 310-line cap, below the usual 15% margin."
 owns = "Test what is reported after an approval is stopped, with the scratch server both suites use."
+
+[[module]]
+name = "tests-approval-delivery"
+paths = []
+tests = ["tests/test-knowledge-approval-delivery.bash"]
+budget_lines = 64
+reason = "64 measured test lines."
+owns = "Test that every approval commit on the server is alerted once, after faults and retries."
 
 [[module]]
 name = "tests-review"
@@ -380,7 +388,7 @@ consumers = ["managed-sync", "auto-approve", "nightly-review"]
 
 [[module]]
 name = "approval-record"
-tests = ["tests/test-knowledge-approval-record.bash", "tests/test-knowledge-auto-approve.bash"]
+tests = ["tests/test-knowledge-approval-record.bash", "tests/test-knowledge-approval-delivery.bash", "tests/test-knowledge-auto-approve.bash"]
 paths = ["knowledge-sync/lib/approval-record.sh"]
 budget_lines = 57
 reason = "49 measured lines plus 15%, rounded up."

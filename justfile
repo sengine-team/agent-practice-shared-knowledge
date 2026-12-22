@@ -57,7 +57,7 @@ lint-bash:
       tests/test-knowledge-build-scratch.bash tests/test-knowledge-install-unified.bash tests/test-knowledge-install-hosts.bash
       tests/test-knowledge-prefilter.bash tests/test-knowledge-fact-imperative.bash
       tests/test-knowledge-auto-approve.bash tests/test-knowledge-approver-jobs.bash
-      tests/test-knowledge-approval-record.bash)
+      tests/test-knowledge-approval-record.bash tests/test-knowledge-approval-delivery.bash)
     # Bash files written in this repo: ShellCheck and shfmt -i 2 -ci. Add each new file here.
     new_bash=(plugin/hooks/session-start plugin/mcp/knowledge-mcp knowledge-mcp/bin/knowledge-mcp
       scripts/build-plugin scripts/package-release scripts/with-build-scratch.sh scripts/clean-build-scratch
