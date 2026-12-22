@@ -560,6 +560,29 @@ conflict_alert_is_retried_until_delivered() {
   check "${FUNCNAME[0]} then quiet" test ! -s "$calls"
 }
 
+conflict_alert_survives_a_failed_reset() {
+  recording_notify
+  echo A >>"$A/knowledge/inbox/i.md"; commit_fixture "$A" "inbox A"
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  echo B >>"$B/knowledge/inbox/i.md"; commit_fixture "$B" "inbox B"
+  printf '#!/usr/bin/env bash\n[[ " $* " != *" reset -q --keep "* ]] || exit 1\nexec %q "$@"\n' "$(PATH="$ORIG_PATH" command -v git)" >"$stubs/git"
+  chmod +x "$stubs/git"
+  : >"$calls"
+  sync "$B"
+  rm "$stubs/git"; hash -r
+  check "${FUNCNAME[0]} exit 2" test "$code" -eq 2
+  check "${FUNCNAME[0]} names the saved branch" grep -q 'saved to conflict/testhost/' "$calls"
+}
+conflict_alert_is_sent_without_the_lock() {
+  printf '#!/usr/bin/env bash\nif flock -n %q true; then echo free; else echo held; fi >>%q\n' "$B/.git/knowledge.lock" "$calls" >"$stubs/notify-send"
+  echo A >>"$A/knowledge/inbox/i.md"; commit_fixture "$A" "inbox A"
+  git -C "$A" push -q origin main >/dev/null 2>&1
+  echo B >>"$B/knowledge/inbox/i.md"; commit_fixture "$B" "inbox B"
+  : >"$calls"
+  sync "$B"
+  check "${FUNCNAME[0]}" test "$(cat "$calls")" = free
+}
+
 installer_gets_repo_and_runs_on_decisions() {
   # shellcheck disable=SC2016 # the stub expands these when it runs
   printf '#!/usr/bin/env bash\nprintf "install-agent-instructions repo=%%s unattended=%%s\\n" "${KNOWLEDGE_REPO-}" "${KNOWLEDGE_UNATTENDED-}" >>"%s"\n' "$calls" >"$stubs/install-agent-instructions"
@@ -773,7 +796,7 @@ for fn in managed_rename_says_how_to_follow push_local_fact pull_remote_fact non
   symlink_commit_set_aside_once copy_like_commit_kept_as_hook_sees_it \
   fetch_times_out_exit_2 push_times_out_exit_2 held_lock_exits_0_untouched \
   untracked_file_appearing_after_start_check_is_kept untracked_file_outside_knowledge_is_kept \
-  stuck_alert_every_third_exit_2 conflict_alert_is_retried_until_delivered installer_gets_repo_and_runs_on_decisions; do
+  stuck_alert_every_third_exit_2 conflict_alert_is_retried_until_delivered conflict_alert_survives_a_failed_reset conflict_alert_is_sent_without_the_lock installer_gets_repo_and_runs_on_decisions; do
   with_fresh_repo "$fn"
 done
 

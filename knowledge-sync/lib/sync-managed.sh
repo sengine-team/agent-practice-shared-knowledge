@@ -105,6 +105,7 @@ sync_managed_recover() {
   else
     saved="$saved on the server"
   fi
+  sync_conflict_queue "$original" "$reason" "$saved" # Before the reset, so a later failure cannot lose it.
   sync_require_unchanged "$original"
   sync_managed_require_safe_target "$upstream"
   git reset -q --keep "$upstream" ||
@@ -113,8 +114,7 @@ sync_managed_recover() {
     stats="$(sync_managed_replay "$commits" "$saved" "${author%%>*}" "${committer%%>*}")" || exit 2
   fi
   read -r picked skipped <<<"$stats"
-  sync_conflict_alert "Knowledge sync on $host: $reason" \
-    "Local commits were saved to $saved. Kept $picked, set aside $skipped. Review the saved commits by hand."
+  sync_conflict_queue "$original" "$reason" "$saved" " Kept $picked, set aside $skipped."
 }
 
 sync_managed_rebase() {
