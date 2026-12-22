@@ -178,5 +178,15 @@ one_rule
 flock "$A/.git/knowledge-auto-approve.lock" "$AUTO" --repo "$A" >"$scratch/out" 2>&1 || bad "a second run exits 0"
 check "a second run does nothing" grep -q 'another run is still going' "$scratch/out"
 
+# A commit with thousands of files is still alerted, with a cut file list.
+one_rule
+NOTIFY_FAIL=1 run_auto || true
+mkdir -p "$A/many"
+(cd "$A/many" && seq -f 'a-long-file-name-that-fills-the-argument-%05g' 4500 | xargs touch)
+commit_fixture "$A" "Approve 20261113-m1-rule"
+KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
+run_auto || true
+check "huge commit: both commits are alerted" test "$(alerts '^Auto-approved: 20261113-m1-rule')" -eq 2
+
 require_no_failures
 printf 'all checks passed\n'

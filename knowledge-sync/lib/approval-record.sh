@@ -21,6 +21,7 @@ landed() { # landed ID: alert each "Approve ID" commit on the remote, oldest fir
   [ -n "$log" ] || return 1
   while read -r sha at <&3; do
     files="$(git diff-tree -r --no-commit-id --name-only "$sha" -- . ':(exclude)knowledge/inbox')" || return 2
+    [ "${#files}" -le 2000 ] || files="${files:0:2000} and more" # an over-long argument is never delivered
     how="Auto-approved"
     [ -z "$until" ] || [ "$at" -le "$until" ] || how="Approved, by hand or automatically"
     printf 'knowledge-auto-approve: approved %s (%s) as %s\n' "$id" "$target" "$sha"
