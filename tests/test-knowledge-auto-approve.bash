@@ -363,8 +363,12 @@ NOTIFY_FAIL=1 nightly_ok || rc=$?
 check "an undelivered verdict fails and keeps the marker" test "$rc $(cat "$nightly/last-reviewed")" = "1 $commit_before"
 
 # Records the reviewer cannot read are listed apart, and do not ask for a second approval.
-check "prompt: outside records are listed apart" grep -q '"## Could not check"' "$nightly/$day.prompt.md"
-check "prompt: no second approval" grep -q 'Do not ask the owner to approve' "$nightly/$day.prompt.md"
+prompt_text="$(tr '\n' ' ' <"$nightly/$day.prompt.md")"
+for want in 'widens what agents may do or weakens a safety rule is at least CHECK, whatever it cites' \
+  '"approval record not readable here: <document>"' 'do not ask the owner to approve it again' \
+  'Only for work done outside this repo, such as an install on a machine'; do
+  check "prompt says: $want" grep -qF -- "$want" <<<"$prompt_text"
+done
 
 # A held lock is waited for, and is stated when it outlasts the wait.
 flock "$A/.git/knowledge.lock" env KNOWLEDGE_LOCK_WAIT=1 KNOWLEDGE_REVIEW_AGENT="$ok_agent" KNOWLEDGE_ROLE=agent \

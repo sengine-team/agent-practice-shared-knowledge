@@ -183,6 +183,20 @@ for how in refused killed; do
   check "$how push: approval by hand is not automatic" test "$(alerts '^Auto-approved') $(wc -c <"$A/.git/knowledge-auto-approve.pending")" = "0 0"
 done
 
+# A retry that is killed after its push landed is alerted, despite the earlier attempt's end time.
+fresh
+add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"
+mv "$server/hooks/pre-receive" "$server/hooks/pre-receive.real"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$server/hooks/pre-receive"
+chmod +x "$server/hooks/pre-receive"
+run_auto || true
+mv -f "$server/hooks/pre-receive.real" "$server/hooks/pre-receive"
+sleep 1 # commit times are whole seconds
+kill_auto after push
+check "killed retry: landed without an alert" test "$(git -C "$server" show main:agents/AGENTS.md) $(alerts '^Auto-approved')" = "new line 0"
+run_auto || true
+check "killed retry: the next run alerts" test "$(alerts '^Auto-approved: 20261113-m1-rule')" -eq 1
+
 # The last retry's push landed but its connection dropped: that is an approval, not a refusal.
 fresh
 add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"

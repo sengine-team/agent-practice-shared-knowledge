@@ -4,8 +4,8 @@
 
 # A record is "<id> <commit before it> <target> [<epoch>]". Only a commit made by the epoch, when
 # our review had ended, can be ours; a later "Approve <id>" was made by hand.
-close_pending() {
-  awk -v id="$1" -v now="$(date +%s)" '$1 == id { $0 = $1 " " $2 " " $3 " " now } { print }' "$pending_file" >"$pending_file.new"
+close_pending() { # close_pending ID [EPOCH]: an empty EPOCH reopens the record before another attempt
+  awk -v id="$1" -v at="${2-$(date +%s)}" '$1 == id { $0 = $1 " " $2 " " $3 (at == "" ? "" : " " at) } { print }' "$pending_file" >"$pending_file.new"
   mv -f "$pending_file.new" "$pending_file"
 }
 

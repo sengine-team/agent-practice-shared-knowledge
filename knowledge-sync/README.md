@@ -172,8 +172,10 @@ lists them. The alert carries the verdict and that list. If every agent fails, t
 reasons are in `<date>.err` beside the report.
 
 The job waits up to 120 seconds (`KNOWLEDGE_LOCK_WAIT`) for another sync or review to finish. If the
-wait runs out or the sync fails, the verdict is never `OK`. Approvals and documents outside this repo
-are listed under "Could not check"; they alone do not change the verdict.
+wait runs out or the sync fails, the verdict is never `OK`. A change that widens what agents may do or
+weakens a safety rule is at least `CHECK`, even if it cites an approval the reviewer cannot read. An
+unreadable approval for work outside this repo, such as an install, is listed under "Could not check"
+and does not change the verdict.
 
 Use `--date YYYY-MM-DD` to review one calendar day without moving the marker. Use `--dry-run` to
 write the change list and prompt without running an agent.

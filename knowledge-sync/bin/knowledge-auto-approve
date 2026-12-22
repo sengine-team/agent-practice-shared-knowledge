@@ -133,6 +133,7 @@ while IFS=$'\x1f' read -r id target path; do
     recorded=1
     printf '%s %s %s\n' "$id" "$(git rev-parse HEAD)" "$target" >>"$pending_file"
   fi
+  [ "$recorded" -eq 1 ] || close_pending "$id" "" # This attempt may push after the earlier end time.
   rc=0
   out="$(review approve "$id" 2>&1)" || rc=$?
   if [ "$rc" -eq 0 ] || may_have_pushed "$rc" "$out"; then close_pending "$id"; fi
