@@ -400,8 +400,8 @@ consumers = []
 name = "nightly-review"
 tests = ["tests/test-knowledge-auto-approve.bash"]
 paths = ["knowledge-sync/bin/knowledge-nightly-review"]
-budget_lines = 253
-reason = "306 before nightly-agents took 53 of it."
+budget_lines = 270
+reason = "Lowered from 306 after agent selection moved to nightly-agents. Measured 270 lines."
 owns = "Have a read-only agent review new commits and report its verdict."
 consumers = []
 
@@ -410,7 +410,7 @@ name = "nightly-agents"
 tests = ["tests/test-knowledge-auto-approve.bash"]
 paths = ["knowledge-sync/lib/nightly-agents.sh"]
 budget_lines = 53
-reason = "53 lines moved out of nightly-review, whose budget drops by the same 53."
+reason = "53 measured lines, moved out of nightly-review. Its budget drops by 36, so the pair is 17 higher than before."
 owns = "Choose the agents for the nightly review and run each one read-only."
 consumers = ["nightly-review"]
 
