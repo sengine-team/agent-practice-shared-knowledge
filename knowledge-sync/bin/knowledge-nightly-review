@@ -3,14 +3,21 @@
 #
 # Usage: knowledge-nightly-review [--config FILE] [--repo DIR] [--date YYYY-MM-DD] [--dry-run]
 # Runs from knowledge-nightly-review.timer at 23:30. It reviews every commit on the checked-out
-# branch since the marker in $XDG_STATE_HOME/knowledge-review/nightly/last-reviewed. With no marker,
-# and with --date, it reviews one local calendar day; --date does not move the marker.
-# A read-only agent writes <date>.md; its first line is "VERDICT: OK|CHECK|REVERT - <summary>".
-# The script adds the rule and decision files changed, as git lists them, to report and alert.
+# branch since the last reviewed commit, kept in
+# $XDG_STATE_HOME/knowledge-review/nightly/last-reviewed, so a late commit or a missed night is
+# covered by the next run. The first run, and --date, review one calendar day
+# in the local time zone instead; --date does not move the marker.
+# A read-only agent writes the report; its first line is "VERDICT: OK|CHECK|REVERT - <summary>".
+# The script appends the list of rule and decision files changed, which does not depend on the
+# agent, and puts it in the alert too. The report is <date>.md beside the change list and prompt.
 # --dry-run writes the change list and the prompt, prints their paths and runs no agent.
 # Exit codes: 0 reviewed, nothing to review, or dry run; 1 the agent failed; 2 bad use or
 # unusable settings; 143 stopped. Any failure after the arguments are read raises one alert.
-# README.md says which agent is used. The user config or KNOWLEDGE_REPO names the checkout.
+# The agent is the one `agent-quota pick --task knowledge-review` names, with its model; without
+# agent-quota it is Claude. Each agent runs headless and read-only in <date>.work/, which holds the
+# change list and a snapshot of the repo's agents/ and knowledge/ folders, never the live checkout.
+# If an agent fails or gives no verdict, the next usable agent from the pick tries, then Claude.
+# The user config or KNOWLEDGE_REPO names the checkout.
 # Environment: KNOWLEDGE_REVIEW_AGENT (a command that reads the prompt on stdin and prints the
 # report, used instead of the picked agents), KNOWLEDGE_REVIEW_TIMEOUT (per agent, default 30m),
 # KNOWLEDGE_REVIEW_TOTAL (seconds for all agents together, default 3900; keep it below the unit's
@@ -24,6 +31,8 @@ here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 . "$here/../lib/git-checkout.sh"
 # shellcheck source=knowledge-sync/lib/alert.sh
 . "$here/../lib/alert.sh"
+# shellcheck source=knowledge-sync/lib/nightly-agents.sh
+. "$here/../lib/nightly-agents.sh"
 
 die() {
   printf 'knowledge-nightly-review: %s\n' "$*" >&2
@@ -127,8 +136,12 @@ save_marker() { [ "$by_date" -eq 1 ] || git merge-base "$head_sha" "$server_tip"
 
 commits="${#shas[@]}"
 # With no marker yet, keep this run's start, in case its verdict is never delivered.
-[ -n "$last" ] || [ "$by_date$dry" != 00 ] || { oldest="${shas[0]:+${shas[0]}^}" &&
-  git rev-parse -q --verify "${oldest:-$head_sha}" >"$marker"; } || true # A root commit has no parent.
+if [ -z "$last" ] && [ "$by_date" -eq 0 ] && [ "$dry" -eq 0 ]; then
+  start_at="$head_sha"
+  [ "$commits" -eq 0 ] || start_at="${shas[0]}^"
+  # A root commit has no parent to keep; the marker stays empty.
+  git rev-parse -q --verify "$start_at" >"$marker" || true
+fi
 if [ "$commits" -eq 0 ] && [ -n "$sync_failed" ] && [ "$dry" -eq 0 ]; then
   printf 'VERDICT: CHECK - %s; nothing new is in the local copy (%s).\n' "$sync_failed" "$scope" | tee "$report"
   knowledge_alert "knowledge:nightly-review:$day" "Knowledge review $day: CHECK" \
@@ -182,6 +195,7 @@ If the cited approval is outside the repo, write the item as "approval record no
 <document>"; do not ask the owner to approve it again. Only for work done outside this repo, such
 as an install on a machine, list an unreadable approval under "## Could not check" without
 changing the verdict. Still flag every rule break that you can see.
+Any flagged change to a rule or decision file is at least CHECK.
 
 Check each commit:
 - "Approve <id>" commits change the rules every agent session loads. Flag a change that
@@ -210,58 +224,6 @@ if [ "$dry" -eq 1 ]; then
   printf '%s\n%s\n' "$changes" "$prompt"
   exit 0
 fi
-
-# candidates: one line per agent to try, "<agent> <model or -> <effort or ->", best first.
-candidates() {
-  if [ -n "${KNOWLEDGE_REVIEW_AGENT:-}" ]; then
-    printf 'custom - -\n'
-    return
-  fi
-  local pick=""
-  if command -v agent-quota >/dev/null 2>&1; then
-    pick="$(agent-quota pick --task knowledge-review 2>/dev/null)" || pick=""
-  fi
-  {
-    if jq -e '.agent' >/dev/null 2>&1 <<<"$pick"; then
-      jq -r '"\(.agent) \(.model // "-") \(.effort // "-")"' <<<"$pick"
-      jq -r '.scores[]? | select(.skipped == null) | "\(.agent) - -"' <<<"$pick"
-    fi
-    printf 'claude - -\n'
-  } | awk '!seen[$1]++'
-}
-
-# run_agent AGENT MODEL EFFORT: the prompt on stdin, the report on stdout. Every agent gets only
-# read access, runs in the work folder, and saves no session.
-run_agent() {
-  local name="$1" model="$2" effort="$3" last
-  [ "$model" != - ] || model=""
-  [ "$effort" != - ] || effort=""
-  case "$name" in
-    custom) bash -c "$KNOWLEDGE_REVIEW_AGENT" ;;
-    claude)
-      # Only the three read tools, no MCP servers, no hooks, no project settings.
-      claude -p ${model:+--model "$model"} --tools "Read,Grep,Glob" --permission-mode dontAsk \
-        --strict-mcp-config --mcp-config '{"mcpServers":{}}' --no-session-persistence \
-        --setting-sources user --settings '{"disableAllHooks":true}'
-      ;;
-    codex)
-      # The read-only sandbox lets commands read but not write, and blocks the network.
-      last="$(mktemp)"
-      codex exec -s read-only --ephemeral --skip-git-repo-check --ignore-user-config -C "$work" \
-        ${model:+-m "$model"} ${effort:+-c "model_reasoning_effort=\"$effort\""} -o "$last" - >/dev/null &&
-        cat "$last"
-      local rc=$?
-      rm -f -- "$last"
-      return "$rc"
-      ;;
-    grok)
-      # Plan mode reads and does not edit; no subagents and no web.
-      grok --cwd "$work" --prompt-file /dev/stdin --permission-mode plan --no-subagents \
-        --disable-web-search ${model:+-m "$model"} ${effort:+--reasoning-effort "$effort"}
-      ;;
-    *) return 127 ;;
-  esac
-}
 
 valid_verdict() { [[ "$(head -n 1 "$1" 2>/dev/null)" =~ ^VERDICT:\ (OK|CHECK|REVERT)\ -\  ]]; }
 

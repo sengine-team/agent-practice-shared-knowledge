@@ -366,7 +366,8 @@ check "an undelivered verdict fails and keeps the marker" test "$rc $(cat "$nigh
 prompt_text="$(tr '\n' ' ' <"$nightly/$day.prompt.md")"
 for want in 'widens what agents may do or weakens a safety rule is at least CHECK, whatever it cites' \
   '"approval record not readable here: <document>"' 'do not ask the owner to approve it again' \
-  'Only for work done outside this repo, such as an install on a machine'; do
+  'Only for work done outside this repo, such as an install on a machine' \
+  'Any flagged change to a rule or decision file is at least CHECK.'; do
   check "prompt says: $want" grep -qF -- "$want" <<<"$prompt_text"
 done
 

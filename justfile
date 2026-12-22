@@ -66,7 +66,7 @@ lint-bash:
       knowledge-sync/bin/knowledge-auto-approve knowledge-sync/bin/knowledge-nightly-review
       knowledge-sync/bin/agent-knowledge knowledge-sync/lib/config.sh "${new_tests[@]}")
     client_libs=(knowledge-sync/lib/knowledge-remember-*.sh knowledge-sync/lib/approval-record.sh knowledge-sync/lib/adopt.sh
-      knowledge-sync/lib/git-checkout.sh knowledge-sync/lib/git-net.sh knowledge-sync/lib/local-*.sh
+      knowledge-sync/lib/git-checkout.sh knowledge-sync/lib/git-net.sh knowledge-sync/lib/nightly-agents.sh knowledge-sync/lib/local-*.sh
       knowledge-sync/lib/review-git.sh knowledge-sync/lib/sync-*.sh knowledge-triage/lib/*.sh)
     # Bash files moved from an earlier repository: ShellCheck only, never reformatted, so
     # their history stays readable. Every tests/test-knowledge-*.bash not in new_tests is one.
