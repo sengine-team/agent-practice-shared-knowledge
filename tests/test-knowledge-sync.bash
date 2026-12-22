@@ -417,6 +417,7 @@ host_from_settings_without_env() {
 }
 
 symlink_commit_set_aside_once() {
+  local before="$failures"
   fact 2 x >"$B/knowledge/facts/good.md"; commit_fixture "$B" "good fact"
   ln -s ../facts/good.md "$B/knowledge/inbox/link.md"; commit_fixture "$B" "inbox link"
   sync "$B"
@@ -424,6 +425,8 @@ symlink_commit_set_aside_once() {
   check "${FUNCNAME[0]} link on conflict" conflict_has_msg "inbox link"
   check "${FUNCNAME[0]} one conflict branch" test "$(conflict_ref | wc -l)" -eq 1
   check "${FUNCNAME[0]} exit 1" test "$code" -eq 1
+  # It failed once without a cause on record.
+  ((failures == before)) || { cat "$scratch/sync.out" && git -C "$B" log --all --graph --oneline && git -C "$server" log --all --graph --oneline; }
 }
 copy_like_commit_kept_as_hook_sees_it() {
   # Modify a.md and add c.md holding a.md's old content: -C would call c.md a copy (refused),
