@@ -11,7 +11,7 @@ default:
 
 # Install the CLI and selected host plugins
 [positional-arguments]
-install *ARGS:
+install *args:
     ./install.sh "$@"
 
 # Full gate; run before every commit
@@ -22,7 +22,7 @@ ci:
 alias check := ci
 
 # Run the full gate inside the existing scratch directory
-_ci: _test diagrams-check agent-practice-docs (agent-practice-sprawl "--full" "--strict")
+_ci: _test diagrams-check agent-practice-docs (sprawl "--full" "--strict")
 
 # Package the checked-in runtime and user manuals
 package:
@@ -40,11 +40,11 @@ _test-release:
     bash tests/release-smoke.bash "$(scripts/package-release)"
 
 # Lint the Bash, then run every test suite
-test:
-    @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv _test
+test *args:
+    @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv _test {{args}}
 
 # Run test-mcp before the Bash tests, which use knowledge-mcp/.venv
-_test: lint-bash test-semantic test-mcp _test-bash
+_test *args: lint-bash test-semantic test-mcp _test-bash
 
 # ShellCheck every Bash file, and shfmt the files written in this repo
 lint-bash:
@@ -90,12 +90,12 @@ lint-bash:
 
 # Lint, type check and test knowledge-semantic
 [positional-arguments]
-test-semantic *ARGS:
+test-semantic *args:
     @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv -f knowledge-semantic/justfile lint typecheck test "$@"
 
 # Lint, type check and test knowledge-mcp
 [positional-arguments]
-test-mcp *ARGS:
+test-mcp *args:
     @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv -f knowledge-mcp/justfile lint typecheck test "$@"
 
 # Run every tests/test-knowledge-*.bash, even after one fails, then name the failed ones
@@ -149,8 +149,13 @@ agent-practice-docs-reindex:
 
 # Check the enforced growth limits. Pass --full to include slower checks.
 [positional-arguments]
-agent-practice-sprawl *ARGS:
+sprawl *args:
     {{ SPRAWL }} check --no-update "$@"
+
+# Run read-only Sprawl audit against per-language base standards and integration-point complexity.
+[positional-arguments]
+sprawl-audit *args:
+    @{{ SPRAWL }} audit "$@"
 
 # Remove this project's unlocked, marked scratch runs.
 clean:
