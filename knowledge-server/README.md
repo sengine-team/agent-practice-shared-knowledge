@@ -91,6 +91,8 @@ branch holds commits. A client still set to `main` then stops with exit 2 and na
 that follow the rename: `git branch -m main master` in the checkout, then
 `agent-knowledge setup --branch master`.
 
+### Configure managed sync and alerts
+
 Managed clients can save rejected or conflicting commits to a server conflict branch.
 Set `knowledge.regenerateInstructions` to `true` in the checkout's local Git config
 if sync and review should also invoke `install-agent-instructions` after a rule
@@ -98,7 +100,9 @@ change. This requires that command on the client's path. To handle sync alerts, 
 `KNOWLEDGE_ALERT_COMMAND` to an executable name or path, or set
 `knowledge.alertCommand` in the checkout's local Git config. The environment takes
 precedence. The command receives the alert ID, title and body as three arguments.
-If the command is unset, fails or takes longer than 30 seconds, sync tries `notify-send`, then writes to stderr.
+If the command is unset, fails or exceeds `KNOWLEDGE_ALERT_TIMEOUT` (30 seconds by
+default), sync tries `notify-send`. If both delivery methods fail, sync prints the
+alert to stderr and keeps conflict alerts queued for retry.
 A desktop notification can expire before anyone reads it. To keep alerts until they are read, use a
 command that records them in your own store and exits nonzero when it cannot.
 

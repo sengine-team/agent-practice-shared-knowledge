@@ -1,7 +1,7 @@
 ---
 kind: feature
 status: active
-last_verified: 2026-12-16
+last_verified: 2026-12-28
 actors: [human, llm]
 surfaces: [cli]
 ---
@@ -16,7 +16,8 @@ whether a suggested change should take effect.
 - `feat.decide` (human / cli) approves a proposal or rejects it with a reason.
 - `feat.auto-approve` (llm / cli) approves every waiting proposal and has an agent review the
   day's changes. `tests/test-knowledge-auto-approve.bash` drives both against a temporary server.
-  `tests/test-knowledge-approval-record.bash` stops it midway and checks what the next run reports.
+  `tests/test-knowledge-approval-record.bash` checks what the next run reports after an
+  interrupted approval. `tests/test-knowledge-approval-delivery.bash` covers alert delivery and retry.
 
 ## How to get to it
 

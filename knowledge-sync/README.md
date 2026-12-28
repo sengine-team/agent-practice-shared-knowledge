@@ -143,23 +143,37 @@ Managed sync reports server rejections. For an identity or credential rejection,
 local ref that sync prints under `refs/knowledge-sync/conflict/`. It preserves the original
 commits while sync sets aside rejected changes.
 
+Managed recovery queues a conflict alert in the Git directory before resetting the
+branch. If it cannot save the alert, sync exits 2 and names the ref that holds the
+original commits. Sync sends queued alerts after releasing its lock. If delivery
+fails or sync inherited a review lock, a later managed sync tries again.
+
 ### Approve proposals automatically
 
 On the machine with the approver key, `knowledge-auto-approve.timer` runs every five minutes,
 two minutes after the sync timer. `knowledge-auto-approve` runs `knowledge-review approve` on
 each inbox proposal and pushes with `~/.ssh/id_ed25519_knowledge_approver`, or with
-`KNOWLEDGE_OWNER_SSH` when set. Each approval raises one alert that names the commit and the
-`git revert` that undoes it.
+`KNOWLEDGE_OWNER_SSH` when set.
 
 A proposal that cannot be applied stays in the inbox and raises one alert. It is retried when the
 proposal or its target file changes. A busy lock, a failed sync, or a failed push ends the run,
-and the next run tries again. After six such runs in a row, the proposal counts as refused. The
-Git directory keeps this state in `knowledge-auto-approve.failed` and
-`knowledge-auto-approve.transient`.
+and the next run tries again. After six consecutive transient failures, the job checks
+the remote before marking the proposal refused. If it cannot reach the remote, it tries
+again on the next run. The refusal alert asks for manual review. The proposal becomes
+eligible for another automatic attempt after 24 hours.
+The Git directory tracks refusals in `knowledge-auto-approve.failed` and transient failures
+in `knowledge-auto-approve.transient`.
 
-Every `Approve <id>` commit made after an attempt started raises an alert. If it is dated after the
-attempt ended, the alert says "Approved, by hand or automatically", because a clock can step back and a
-rebase can redate a commit.
+For each pending proposal, the job checks the remote for `Approve <id>` commits after
+the Git commit recorded before the attempt. It sends one alert per approval commit,
+oldest first. Each alert names the commit, the changed files, and the `git revert`
+command. File lists longer than 2,000 characters end with "and more" after that limit.
+If an approval commit is dated after the attempt ended, the alert says "Approved,
+by hand or automatically". A clock can step back and a rebase can redate a commit.
+
+The job keeps the record in `knowledge-auto-approve.pending` if delivery fails, Git
+cannot read the history, or an approval may still reach the remote. That includes a
+sixth failed attempt if the push may have landed or the commit is still local.
 
 ### Review the day's changes at night
 
@@ -177,7 +191,8 @@ reasons are in `<date>.err` beside the report.
 
 The job waits up to 120 seconds (`KNOWLEDGE_LOCK_WAIT`) for another sync or review to finish. If the
 wait runs out or the sync fails, the verdict is never `OK`. A change that widens what agents may do or
-weakens a safety rule is at least `CHECK`, even if it cites an approval the reviewer cannot read. An
+weakens a safety rule is at least `CHECK`, even if it cites an approval the reviewer cannot read.
+The reviewer also assigns at least `CHECK` to any flagged change to a rule or decision file. An
 unreadable approval for work outside this repo, such as an install, is listed under "Could not check"
 and does not change the verdict.
 
@@ -185,7 +200,7 @@ Use `--date YYYY-MM-DD` to review one calendar day without moving the marker. Us
 write the change list and prompt without running an agent.
 
 Both commands raise alerts through the checkout's
-[alert command](../knowledge-server/README.md#rename-the-branch-from-main-to-master), then `notify-send`.
+[alert command](../knowledge-server/README.md#configure-managed-sync-and-alerts), then `notify-send`.
 
 ### Prefilter changes before review
 
