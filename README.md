@@ -30,6 +30,8 @@ Linux and macOS also run the Bash lint and suites. Windows checks Bash syntax
 and the docs fixture in Git Bash, then exercises CLI configuration with MSYS2.
 Run `just ci` locally for the documentation, diagram, and Sprawl gates too.
 
+Run `just sprawl --full --strict` to run the Sprawl gate on its own. Run `just sprawl-audit` for a read-only review of language standards and integration-point complexity.
+
 The architecture diagrams in `docs/diagrams/` are PlantUML. After you change a `.puml` file, run `just diagrams` to re-render the SVGs and commit both. `just ci` runs `just diagrams-check`, which fails when an SVG no longer matches its source. `just diagrams` records the PlantUML and Graphviz versions in `docs/diagrams/render-versions.txt`. The check compares SVGs only when your versions match that file, and otherwise only checks that the sources parse. Without PlantUML it reports that it checked nothing.
 
 The [module map](agent-practice-sprawl.toml) lists which files own configuration, checkout setup, record validation, fact writes, proposal review, and Git sync. The managed server reads operator settings and enrollment during installation. Its receive hook uses the same record validators as the client.
