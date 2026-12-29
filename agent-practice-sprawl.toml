@@ -123,8 +123,8 @@ owns = "Test the receive hook's fact, scope, and role checks."
 name = "tests-receive-failures"
 paths = []
 tests = ["tests/test-knowledge-receive-failures.bash"]
-budget_lines = 250
-reason = "New allowance of 250 lines beside tests-receive, whose 452 is unchanged: 250 measured lines, set at 217 plus 15% before review fixes used the margin."
+budget_lines = 290
+reason = "290 measured lines. Raised from 250, only as far as needed, for tests of what the UTF-8 pass refuses and of lists read without wait."
 owns = "Test that the receive hook refuses a push it cannot check, and scans binary files."
 
 [[module]]
@@ -162,8 +162,8 @@ owns = "Test JSON-RPC framing and scope-selector errors."
 [[module]]
 name = "tests"
 paths = ["tests/**", "**/tests/**", "**/test_*.py", "**/*_test.py", "**/*.test.*", "**/*.spec.*"]
-budget_lines = 1748
-reason = "1520 measured lines plus 15%, rounded up."
+budget_lines = 1795
+reason = "1795 measured lines. Raised from 1748, only as far as needed, for tests of the credential check, the MCP check, the sync-off failure and a lost wait status."
 
 [[module]]
 name = "knowledge-mcp-protocol"
@@ -237,8 +237,8 @@ consumers = []
 [[module]]
 name = "install-runtime"
 paths = ["scripts/install-runtime.sh"]
-budget_lines = 124
-reason = "107 measured lines plus 15%, rounded up."
+budget_lines = 144
+reason = "144 measured lines. Raised from 124, only as far as needed, for the MCP check before install and the sync-off failure."
 owns = "Publish and remove the staged runtime and its CLI links."
 
 [[module]]
@@ -330,8 +330,8 @@ consumers = ["record-validation", "knowledge-server", "managed-sync", "server-se
 [[module]]
 name = "record-validation"
 paths = ["knowledge-server/lib/**"]
-budget_lines = 280
-reason = "hunk line-count check added to the shared proposal validator"
+budget_lines = 291
+reason = "291 measured lines. Raised from 280, only as far as needed, for the second, UTF-8 pass of the credential check and the path list saved to a file."
 owns = "Validate fact and proposal content and the paths each role can write."
 
 [[module]]
