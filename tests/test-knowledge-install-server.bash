@@ -438,12 +438,45 @@ authorized_keys_approver_line() {
   return "$rc"
 }
 
+# The keys are read in name order: an agent, an approver with an address, an agent without one.
+three_keys_share_no_value() {
+  local set="$scratch/three-keys" three_conf="$scratch/three.conf" bad
+  mkdir "$set" && cp "$scratch/agent.pub" "$set/a-client.pub" && cp "$scratch/approver.pub" "$set/approver-b.pub" &&
+    cp "$scratch/owner.pub" "$set/c-client.pub" && { cat "$base_conf"; echo 'approver_from=192.0.2.42'; } >"$three_conf" || return 1
+  run_install "$set" "$three_conf" && [ "$(wc -l <"$akeys")" = 3 ] &&
+    grep -q '^restrict,command="knowledge-shell agent a-client ' "$akeys" &&
+    grep -q '^restrict,from="192.0.2.42",command="knowledge-shell approver b ' "$akeys" &&
+    grep -q '^restrict,command="knowledge-shell agent c-client ' "$akeys" || return 1
+  cp "$akeys" "$scratch/three.keys" || return 1
+  # A bad second key ends the run, so the good first and third are not installed without it.
+  for bad in '' "$approver_type" 'ssh-ed25519 AAAA x' "$agent_type $agent_blob"; do
+    printf '%s\n' "$bad" >"$set/approver-b.pub"
+    ! run_install "$set" "$three_conf" && grep -q 'approver-b.pub' "$scratch/install.out" &&
+      cmp -s "$akeys" "$scratch/three.keys" || return 1
+  done
+  mv "$set/approver-b.pub" "$set/b_client.pub"
+  ! run_install "$set" "$three_conf" && grep -q 'bad key file name: b_client.pub' "$scratch/install.out" &&
+    cmp -s "$akeys" "$scratch/three.keys"
+}
+
+silent_ssh_keygen_refused() { # exit status 0 without a fingerprint validates no key, whatever its role
+  local bin="$scratch/silent-bin" one="$scratch/one-key" one_conf="$scratch/one.conf" name
+  mkdir "$bin" "$one" && printf '#!/bin/sh\ncat >/dev/null\n' >"$bin/ssh-keygen" && chmod +x "$bin/ssh-keygen" &&
+    { cat "$base_conf"; echo 'approver_from=192.0.2.42'; } >"$one_conf" && run_install && cp "$akeys" "$scratch/one.keys" || return 1
+  for name in demo-client approver-b owner; do
+    rm -f "$one"/*.pub && cp "$scratch/owner.pub" "$one/$name.pub" || return 1
+    ! PATH="$bin:$PATH" run_install "$one" "$one_conf" && cmp -s "$akeys" "$scratch/one.keys" &&
+      grep -q "no fingerprint for $name.pub" "$scratch/install.out" || return 1
+  done
+}
+
 check_fresh_install() {
   rm -rf "$fakeroot"
   check "$@"
 }
 
 for name in creates_bare_repo_with_hooks authorized_keys_agent_line authorized_keys_owner_line authorized_keys_approver_line \
+  three_keys_share_no_value silent_ssh_keygen_refused \
   rerun_is_idempotent existing_repo_content_kept post_receive_mirrors_when_remote_configured \
   post_receive_noop_without_mirror git_shell_reaches_repo \
   git_shell_refuses_non_git_command git_shell_refuses_wrong_repo \

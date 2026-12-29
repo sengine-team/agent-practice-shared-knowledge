@@ -1,4 +1,23 @@
 #!/usr/bin/env bash
+# The two readers call fail, which must end the run: call them as plain statements, never in a
+# condition or a command substitution. Each sets all of its results again for every key.
+read_key_role() { # read_key_role NAME AGENT_ADDRESSES APPROVER_ADDRESSES -> sets the caller's role, host and restriction
+  local name="$1"
+  [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || fail "bad key file name: $name.pub"
+  host="$name"
+  restriction="$2"
+  case "$name" in
+    owner | owner-*) role=owner ;;
+    approver-*)
+      role=approver
+      host="${name#approver-}"
+      restriction="$3"
+      [ -n "$restriction" ] || fail "approver key $name.pub needs approver_from in server.conf"
+      ;;
+    *) role=agent ;;
+  esac
+  [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || fail "bad host in $name.pub"
+}
 read_enrolled_key() { # read_enrolled_key FILE NAME -> validates the key; sets the caller's type, blob and fingerprint
   local pub="$1" name="$2"
   blob=
@@ -13,6 +32,7 @@ read_enrolled_key() { # read_enrolled_key FILE NAME -> validates the key; sets t
   fingerprint="$(printf '%s %s\n' "$type" "$blob" | ssh-keygen -l -E sha256 -f - 2>/dev/null)" ||
     fail "invalid public key in $name.pub"
   read -r _ fingerprint _ <<<"$fingerprint"
+  [[ "$fingerprint" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || fail "ssh-keygen gave no fingerprint for $name.pub"
 }
 # Render authorized_keys in the installer's command substitution, which scopes nullglob.
 compile_authorized_keys() {
@@ -24,20 +44,7 @@ compile_authorized_keys() {
   local -A enrolled=()
   for pub in "$directory"/*.pub; do
     name="$(basename "$pub" .pub)" || fail "could not name the public key $pub"
-    [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || fail "bad key file name: $name.pub"
-    host="$name"
-    restriction="$agent_addresses"
-    case "$name" in
-      owner | owner-*) role=owner ;;
-      approver-*)
-        role=approver
-        host="${name#approver-}"
-        restriction="$approver_addresses"
-        [ -n "$restriction" ] || fail "approver key $name.pub needs approver_from in server.conf"
-        ;;
-      *) role=agent ;;
-    esac
-    [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || fail "bad host in $name.pub"
+    read_key_role "$name" "$agent_addresses" "$approver_addresses"
     read_enrolled_key "$pub" "$name"
     if [[ "$role" == owner && ",$owner_fingerprints," != *",$fingerprint,"* ]]; then
       fail "$name.pub needs its fingerprint in owner_fingerprints"

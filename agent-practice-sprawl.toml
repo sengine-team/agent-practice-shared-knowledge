@@ -131,8 +131,8 @@ owns = "Test that the receive hook refuses a push it cannot check, and scans bin
 name = "tests-install-server"
 paths = []
 tests = ["tests/test-knowledge-install-server.bash"]
-budget_lines = 428
-reason = "372 measured test lines plus 15%, rounded up."
+budget_lines = 459
+reason = "Raised from 428 for the tests of a bad second key of three and of a silent ssh-keygen, and no further."
 owns = "Test server installation and enrolled SSH roles."
 
 [[module]]
@@ -306,16 +306,16 @@ owns = "Render docs/diagrams from PlantUML and check the committed SVGs match."
 name = "server-setup-enrollment"
 tests = ["tests/test-knowledge-install-server.bash"]
 paths = ["knowledge-server/setup/enrollment.sh"]
-budget_lines = 61
-reason = "53 measured lines plus 15%, rounded up."
+budget_lines = 69
+reason = "Raised from 61 for the function that reads a key's role, and no further."
 owns = "Validate enrolled operator and host public keys and compile authorized_keys."
 
 [[module]]
 name = "server-setup"
 tests = ["tests/test-knowledge-install-server.bash"]
 paths = ["knowledge-server/install-server.sh", "knowledge-server/setup/**", "knowledge-server/server.conf", "knowledge-server/keys/**"]
-budget_lines = 214
-reason = "186 measured lines plus 15%, rounded up."
+budget_lines = 222
+reason = "Raised from 214 for the function that completes the email settings, and no further."
 owns = "Provision the Git service and enrolled SSH roles."
 
 [[module]]

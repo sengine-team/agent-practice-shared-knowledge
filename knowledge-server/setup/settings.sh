@@ -48,20 +48,26 @@ read_server_settings() {
   validate_server_settings
 }
 
+# Give the agent and approver the owner's email when they have none, and check all three. Its fail
+# must end the run, so call it as a plain statement.
+complete_email_settings() {
+  local email_pattern='^[^[:space:]@<>]+@[^[:space:]@<>]+$'
+  [[ "$owner_email" =~ $email_pattern ]] || fail "owner_email must be a Git commit email"
+  agent_email="${agent_email:-$owner_email}"
+  approver_email="${approver_email:-$owner_email}"
+  [[ "$agent_email" =~ $email_pattern ]] || fail "invalid agent_email"
+  [[ "$approver_email" =~ $email_pattern ]] || fail "invalid approver_email"
+}
+
 validate_server_settings() {
-  local email_pattern addresses
+  local addresses
   [[ "$user" =~ ^[a-z_][a-z0-9_-]*$ && "$user" != root ]] || fail "invalid service account name"
   [[ "$home" =~ ^(/[A-Za-z0-9._-]+)+$ ]] || fail "home must be an absolute path"
   case "$home/" in */./* | */../*) fail "home cannot contain . or .. components" ;; esac
   [[ "$repo_name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*[.]git$ ]] || fail "repo must be a basename ending in .git"
   case "$branch" in -* | HEAD | @ | conflict/*) fail "invalid managed branch" ;; esac
   git check-ref-format "refs/heads/$branch" || fail "invalid managed branch"
-  email_pattern='^[^[:space:]@<>]+@[^[:space:]@<>]+$'
-  [[ "$owner_email" =~ $email_pattern ]] || fail "owner_email must be a Git commit email"
-  agent_email="${agent_email:-$owner_email}"
-  approver_email="${approver_email:-$owner_email}"
-  [[ "$agent_email" =~ $email_pattern ]] || fail "invalid agent_email"
-  [[ "$approver_email" =~ $email_pattern ]] || fail "invalid approver_email"
+  complete_email_settings
   case "$owner_requires_pin" in true | false) ;; *) fail "owner_requires_pin must be true or false" ;; esac
   addresses='^[0-9a-fA-F.:/]+(,[0-9a-fA-F.:/]+)*$'
   [[ -z "$allowed_from" || "$allowed_from" =~ $addresses ]] || fail "allowed_from needs IP addresses or CIDRs"
