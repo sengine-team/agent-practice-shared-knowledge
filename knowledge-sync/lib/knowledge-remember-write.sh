@@ -161,10 +161,6 @@ parse_write_options() { # parse_write_options KIND [FLAG...]
   done
 }
 
-check_write_slug() {
-  valid_slug "$1" || die 2 "slug must be lowercase letters, digits and dashes: $1"
-}
-
 refuse_secrets() { # FILE DESTINATION
   local reason
   reason="$(secret_scan "$1" "$2")" || die 1 "refused: $reason"

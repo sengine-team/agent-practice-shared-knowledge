@@ -10,7 +10,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 for _lib in "$here/../../knowledge-server/lib/proposal.sh" "$here/../lib/proposal.sh" "$here/proposal.sh"; do
   if [ -f "$_lib" ]; then
-    # shellcheck source=/dev/null
+    # shellcheck source=knowledge-server/lib/proposal.sh
     . "$_lib"
     break
   fi

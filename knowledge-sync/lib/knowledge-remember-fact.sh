@@ -65,7 +65,7 @@ cmd_fact() {
   local slug="$1" scope="" w body path tmp reason
   shift
   parse_write_options fact "$@"
-  check_write_slug "$slug"
+  require_slug "$slug"
 
   local machine_option=--machine
   local fact_machine="${write_options[$machine_option]-$host}" source="${write_options["--source"]-}"

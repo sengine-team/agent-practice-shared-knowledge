@@ -5,21 +5,21 @@
 . "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/sync-managed-gate.sh"
 
 sync_managed_load_policy() {
-  local name candidate found
+  local dir name
   # shellcheck source=knowledge-sync/lib/alert.sh
   . "$here/../lib/alert.sh"
-  for name in agent-paths.sh fact-imperative.sh fact-check.sh secret-scan.sh; do
-    found=false
-    for candidate in "$here/../../knowledge-server/lib/$name" "$here/../lib/$name" "$here/$name"; do
-      if [[ -f $candidate ]]; then
-        # shellcheck source=/dev/null
-        . "$candidate"
-        found=true
-        break
-      fi
-    done
-    [[ $found == true ]] || die "cannot find $name"
+  for dir in "$here/../../knowledge-server/lib" "$here/../lib" "$here"; do
+    [[ ! -f $dir/agent-paths.sh ]] || break
   done
+  for name in agent-paths.sh fact-imperative.sh fact-check.sh secret-scan.sh; do
+    [[ -f $dir/$name ]] || die "cannot find $name"
+  done
+  # shellcheck source=knowledge-server/lib/agent-paths.sh
+  . "$dir/agent-paths.sh"
+  # shellcheck source=knowledge-server/lib/fact-check.sh
+  . "$dir/fact-check.sh"
+  # shellcheck source=knowledge-server/lib/secret-scan.sh
+  . "$dir/secret-scan.sh"
 }
 
 sync_managed_finish() {
@@ -71,7 +71,7 @@ sync_managed_failure() {
   if [[ -n ${unclean-} ]]; then
     if ((n >= 3)); then sync_managed_alert_unclean; fi
   elif ((n % 3 == 0)); then
-    knowledge_alert knowledge:sync-stuck "Knowledge sync stuck on $host" "$1" || true # It is on stderr.
+    knowledge_alert knowledge:sync-stuck "Knowledge sync stuck on $host" "$1" || printf 'knowledge-sync: the alert is tried again after 3 more failed runs\n' >&2
   fi
 }
 

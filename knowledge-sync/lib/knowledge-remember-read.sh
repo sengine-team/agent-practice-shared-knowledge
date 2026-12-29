@@ -288,7 +288,7 @@ cmd_index() {
 
 cmd_show() {
   [ "$#" -eq 1 ] || die 2 "usage: knowledge-remember show SLUG"
-  valid_slug "$1" || die 2 "slug must be lowercase letters, digits and dashes: $1"
+  require_slug "$1"
   [ -f "knowledge/facts/$1.md" ] || die 1 "no fact named $1"
   cat "knowledge/facts/$1.md"
 }

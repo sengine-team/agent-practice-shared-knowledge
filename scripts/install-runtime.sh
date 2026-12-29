@@ -85,7 +85,10 @@ if [[ $cli == true ]]; then
   done
 fi
 # Installing would send alerts away from the store that an older release was set up to use.
-facts=$(source "$release/knowledge-sync/lib/config.sh" && ak_config_resolve --allow-missing 2>/dev/null | jq -r .facts_repo) || facts=''
+facts=$(
+  # shellcheck source=knowledge-sync/lib/config.sh
+  source "$release/knowledge-sync/lib/config.sh" && ak_config_resolve --allow-missing 2>/dev/null | jq -r .facts_repo
+) || facts=''
 if [[ -n $facts ]] && git -C "$facts" config --local --get knowledge.rolloutDir >/dev/null 2>&1 &&
   ! git -C "$facts" config --local --get knowledge.alertCommand >/dev/null; then
   die "$facts sets knowledge.rolloutDir, which is no longer read. Set knowledge.alertCommand there to keep alerts in that store, or unset knowledge.rolloutDir. Nothing was installed."

@@ -104,7 +104,7 @@ cmd_propose() {
   local slug="$1" onboarding=false id body path tmp w
   shift
   parse_write_options propose "$@"
-  check_write_slug "$slug"
+  require_slug "$slug"
 
   local target="${write_options["--target"]-}"
   proposal_target_allowed "$target" || die 2 "target must be agents/AGENTS.md, agents/machines/<host>.md, agents/projects/<file>.md, knowledge/decisions/<slug>.md or skill:<repo-path>:<file>"
