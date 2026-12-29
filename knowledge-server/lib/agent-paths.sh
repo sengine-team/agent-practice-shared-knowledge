@@ -50,14 +50,14 @@ agent_diff() {
 }
 
 # agent_commit_violation COMMIT
-# Prints why an agent may not push COMMIT to main and returns 1; returns 0 if it may.
+# Prints why an agent may not push COMMIT to main and returns 1, or 2 if it cannot tell; 0 if it may.
 # Under agents/ and knowledge/ an agent may only add or modify regular files (mode 100644) at the
 # paths agent_path_allowed accepts; renames, copies and deletions there are refused. Elsewhere,
 # in code, an agent may add, modify, delete or rename regular and executable files (100644,
 # 100755). Symlinks (120000), gitlinks (160000) and merges are refused everywhere.
 agent_commit_violation() {
   local c="$1" header status new_mode p1 p2 parents
-  parents="$(git rev-list --parents -n1 "$c")" || { printf 'cannot read commit %s\n' "${c:0:12}"; return 1; }
+  parents="$(git rev-list --parents -n1 "$c")" || { printf 'cannot read commit %s\n' "${c:0:12}"; return 2; }
   # shellcheck disable=SC2086
   set -- $parents
   if [ "$#" -gt 2 ]; then
@@ -66,7 +66,7 @@ agent_commit_violation() {
   fi
   while IFS= read -r -d '' header; do
     # header: ":OLDMODE NEWMODE OLDSHA NEWSHA STATUS"
-    read -r _ new_mode _ _ status <<<"${header#:}"
+    read -r _ new_mode _ _ status <<<"${header#:}" || { printf 'cannot read a change of commit %s\n' "${c:0:12}"; return 2; }
     IFS= read -r -d '' p1
     case "${status:0:1}" in
       R | C)
@@ -90,7 +90,7 @@ agent_commit_violation() {
     esac
     printf 'agents may only write regular files; %s has mode %s (commit %s)\n' "$p1" "$new_mode" "${c:0:12}"
     return 1
-  done < <(agent_diff "$c")
-  wait "$!" || { printf 'cannot read the changes of commit %s\n' "${c:0:12}"; return 1; }
+  done < <(agent_diff "$c") || { printf 'cannot run the check of commit %s\n' "${c:0:12}"; return 2; }
+  wait "$!" || { printf 'cannot read the changes of commit %s\n' "${c:0:12}"; return 2; }
   return 0
 }

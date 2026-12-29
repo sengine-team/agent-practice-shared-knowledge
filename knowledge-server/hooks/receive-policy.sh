@@ -11,7 +11,10 @@ check_identity() { # commit
 
 check_agent_commit() { # commit
   local msg
-  msg="$(agent_commit_violation "$1")" || reject "${msg:-commit ${1:0:12} is not allowed}"
+  local rc=0
+  msg="$(agent_commit_violation "$1")" || rc=$?
+  [ "$rc" != 2 ] || broken "$msg"
+  [ "$rc" = 0 ] || reject "${msg:-commit ${1:0:12} is not allowed}"
 }
 
 changed_files() { # commit: NUL-delimited raw entry and path pairs; a rename is its new path
@@ -19,21 +22,24 @@ changed_files() { # commit: NUL-delimited raw entry and path pairs; a rename is 
 }
 
 check_facts() { # newrev commit
-  local new="$1" c="$2" head p entry type oid msg
+  local new="$1" c="$2" head p entry type oid msg rc
   while IFS= read -r -d '' head && IFS= read -r -d '' p; do
     # A fact is knowledge/facts/*.md; other files there (.gitkeep) are not checked, and
     # agent_path_allowed keeps agents from adding them.
     case "$p" in knowledge/facts/*.md) ;; *) continue ;; esac
-    entry="$(git --literal-pathspecs ls-tree "$new" -- "$p")" || reject "cannot read $p to check it"
+    entry="$(git --literal-pathspecs ls-tree "$new" -- "$p")" || broken "cannot read $p to check it"
     [ -n "$entry" ] || continue # no longer there at the new tip
     read -r _ type oid _ <<<"$entry"
     # A submodule entry whose commit is not in this repo has nothing to read.
-    [ "$type" != commit ] || git cat-file -e "$oid" 2>/dev/null || continue
-    git show "$oid" >"$tmp/fact" || reject "cannot read $p to check it"
-    msg="$(fact_check "$tmp/fact")" || reject "invalid fact $p: $msg"
+    [ "$type" != commit ] || git cat-file -e "$oid" || continue
+    git show "$oid" >"$tmp/fact" || broken "cannot read $p to check it"
+    rc=0
+    msg="$(fact_check "$tmp/fact")" || rc=$?
+    [ "$rc" != 1 ] || reject "invalid fact $p: $msg"
+    [ "$rc" = 0 ] || broken "cannot check fact $p"
     rm -f "$tmp/fact"
   done < <(changed_files "$c")
-  wait "$!" || reject "cannot list the files commit ${c:0:12} changes"
+  wait "$!" || broken "cannot list the files commit ${c:0:12} changes"
 }
 
 check_secrets() { # commit: refuse a credential in any file the commit adds or changes
@@ -41,20 +47,20 @@ check_secrets() { # commit: refuse a credential in any file the commit adds or c
   while IFS= read -r -d '' head && IFS= read -r -d '' p; do
     read -r _ mode _ oid _ <<<"$head"
     [ "$mode" != 160000 ] || continue # a submodule entry has no file here
-    git cat-file blob "$oid" >"$tmp/secret" || reject "cannot read $p to scan it"
+    git cat-file blob "$oid" >"$tmp/secret" || broken "cannot read $p to scan it"
     rc=0
     msg="$(secret_scan "$tmp/secret" "$p")" || rc=$?
     rm -f "$tmp/secret"
     [ "$rc" != 1 ] || reject "commit ${c:0:12}: $msg. Remove it and push again"
-    [ "$rc" = 0 ] || reject "commit ${c:0:12}: $msg"
+    [ "$rc" = 0 ] || broken "commit ${c:0:12}: $msg"
   done < <(changed_files "$c")
-  wait "$!" || reject "cannot list the files commit ${c:0:12} changes"
+  wait "$!" || broken "cannot list the files commit ${c:0:12} changes"
 }
 
 stage_approver_skill_decision() { # commit parent id prop target index
   local c="$1" parent="$2" id="$3" prop="$4" target="$5" index="$6" dec entry blob body decision
   dec="knowledge/decisions/$id.md"
-  entry="$(git ls-tree "$parent" -- "$dec")" || reject "cannot check whether $dec exists"
+  entry="$(git ls-tree "$parent" -- "$dec")" || broken "cannot check whether $dec exists"
   [ -z "$entry" ] || reject "$dec already exists"
   blob="$(git rev-parse -q --verify "$c:$dec")" || reject "approval of $id does not add $dec"
   git cat-file blob "$blob" >"$tmp/decision.$id"
@@ -62,17 +68,19 @@ stage_approver_skill_decision() { # commit parent id prop target index
     [ "$(proposal_fm "$tmp/decision.$id" target)" = "$target" ] ||
     reject "$dec does not carry the proposal's id and target"
   body="$(awk 'NR == 1 && $0 == "---" { fm = 1; next } fm { if ($0 == "---") fm = 0; next } { print }' "$tmp/decision.$id")"
-  decision="$(proposal_section "$prop" Decision)" || reject "cannot read the ## Decision of $id"
+  decision="$(proposal_section "$prop" Decision)" || broken "cannot read the ## Decision of $id"
   [ "$body" = "$decision" ] || reject "$dec is not the proposal's ## Decision text"
   GIT_INDEX_FILE="$index" git update-index --add --cacheinfo "100644,$blob,$dec"
 }
 
 stage_approver_diff() { # commit id prop target index
-  local c="$1" id="$2" prop="$3" target="$4" index="$5" d problem
+  local c="$1" id="$2" prop="$3" target="$4" index="$5" d problem rc=0
   d="$tmp/diff.$id"
   proposal_diff "$prop" >"$d"
   [ -s "$d" ] || reject "proposal $id has no diff"
-  problem="$(proposal_diff_problem "$d" "$target")" || reject "proposal $id: $problem"
+  problem="$(proposal_diff_problem "$d" "$target")" || rc=$?
+  [ "$rc" != 2 ] || broken "proposal $id: $problem"
+  [ "$rc" = 0 ] || reject "proposal $id: $problem"
   GIT_INDEX_FILE="$index" git apply --cached -p1 "$d" 2>/dev/null ||
     reject "proposal $id's diff does not apply to the parent of ${c:0:12}"
 }
@@ -80,7 +88,7 @@ stage_approver_diff() { # commit id prop target index
 stage_approver_rejection() { # commit parent id prop index
   local c="$1" parent="$2" id="$3" prop="$4" index="$5" path entry blob
   path="knowledge/rejected/$id.md"
-  entry="$(git ls-tree "$parent" -- "$path")" || reject "cannot check whether $path exists"
+  entry="$(git ls-tree "$parent" -- "$path")" || broken "cannot check whether $path exists"
   [ -z "$entry" ] || reject "$path already exists"
   blob="$(git rev-parse -q --verify "$c:$path")" || reject "rejection of $id does not add $path"
   git cat-file blob "$blob" >"$tmp/rejected.$id"

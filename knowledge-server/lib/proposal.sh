@@ -81,7 +81,7 @@ proposal_hunks_match() {
   ' "$1"
 }
 
-# proposal_diff_problem DIFF TARGET -> prints why DIFF may not be applied for TARGET and returns 1;
+# proposal_diff_problem DIFF TARGET -> prints why DIFF may not be applied for TARGET and returns 1, or 2 if it cannot tell;
 # returns 0 if DIFF changes only TARGET, with no rename, copy or binary section. Uses the git
 # repository in the current directory to read the paths, with the same -p1 the apply uses.
 proposal_diff_problem() {
@@ -92,9 +92,9 @@ proposal_diff_problem() {
     [ "$path" = "$target" ] || bad="$path"
   done < <(git apply --numstat -z -p1 "$diff" 2>/dev/null)
   # git prints every path or none, so a failure after some paths means the list may be short.
-  wait "$!" || [ "$n" -eq 0 ] || { printf 'cannot read the paths the diff touches\n'; return 1; }
+  wait "$!" || [ "$n" -eq 0 ] || { printf 'cannot read the paths the diff touches\n'; return 2; }
   grep -Eq '^(rename|copy) (from|to) |^GIT binary patch|^Binary files ' "$diff" || rc=$?
-  [ "$rc" -le 1 ] || { printf 'cannot check the diff\n'; return 1; }
+  [ "$rc" -le 1 ] || { printf 'cannot check the diff\n'; return 2; }
   [ "$rc" = 1 ] || bad="rename, copy or binary section"
   if [ "$n" -eq 0 ] && [ -z "$bad" ]; then
     bad="no file"

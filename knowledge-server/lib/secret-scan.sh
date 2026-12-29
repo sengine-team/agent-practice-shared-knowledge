@@ -28,7 +28,7 @@ secret_scan() {
     name="${entry%%$'\t'*}"
     ere="${entry#*$'\t'}"
     rc=0
-    LC_ALL=C grep -a -q -E -e "$ere" -- "$file" 2>/dev/null || rc=$?
+    LC_ALL=C grep -a -q -E -e "$ere" -- "$file" || rc=$?
     [ "$rc" != 1 ] || continue
     [ "$rc" = 0 ] || { printf 'cannot scan %s: grep failed with status %d\n' "$label" "$rc"; return 2; }
     line="$(LC_ALL=C grep -a -n -o -E -m1 -e "$ere" -- "$file" | cut -d: -f1)"

@@ -38,7 +38,7 @@ fact_check() {
   ' "$file" 2>/dev/null)" || rc=$?
   if [ "$rc" -ne 0 ]; then
     printf 'cannot check %s: awk failed with status %d\n' "$file" "$rc"
-    return 1
+    return 2
   fi
   if [ -n "$reason" ]; then
     printf '%s\n' "$reason"

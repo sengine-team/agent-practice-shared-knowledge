@@ -17,6 +17,7 @@ source "$ROOT/tests/receive-fixture.bash"
 
 # A check the hook cannot run must refuse the push.
 refused_for() { rejected && grep -qF -- "$1" "$out"; }
+server_problem() { grep -qF -- 'server problem: your commit is fine, try again later' "$out"; }
 pad() { head -c "$1" /dev/zero | tr '\0' x; } # pad BYTES
 # small_push SIZE empty|full ROLE: push with the hook's temporary folder on a small tmpfs.
 small_push() {
@@ -38,6 +39,7 @@ full_tmp_token_after_padding_rejected() {
   commit pad
   small_push 64k empty owner
   check "${FUNCNAME[0]}" refused_for 'cannot read bin/aa-pad to scan it'
+  check "${FUNCNAME[0]} blames the server" server_problem
 }
 full_tmp_invalid_fact_rejected() {
   fact '' 2026-10-29 2 >"$work/knowledge/facts/b.md"
@@ -87,6 +89,7 @@ unwritable_tmp_rejected() {
   check "${FUNCNAME[0]}" refused_for 'cannot read bin/t to scan it'
   TMPDIR="$scratch/missing" push owner testhost main
   check "${FUNCNAME[0]} missing folder" refused_for 'cannot make a temporary folder'
+  check "${FUNCNAME[0]} blames the server" server_problem
 }
 nul_token_rejected() { # nul_token_rejected LABEL FORMAT
   # shellcheck disable=SC2059 # the format places the NUL byte around the token
@@ -136,7 +139,32 @@ broken_check_rejected() { # LABEL ROLE CMD PATTERN WHY
   broken_hook "$2" "$3" "$4"
   check "$1" test "$status" -ne 0
   check "$1 says why" grep -qF -- "knowledge: $5" "$out"
+  check "$1 blames the server" server_problem
 }
+
+broken_awk_fact_blames_server() {
+  fact m2 2026-10-29 2 >"$work/knowledge/facts/b.md"
+  commit add
+  broken_hook owner awk "*'fact has no frontmatter'*"
+  check "${FUNCNAME[0]}" test "$status" -ne 0
+  check "${FUNCNAME[0]} says so" server_problem
+  check "${FUNCNAME[0]} does not call it invalid" not grep -qF 'invalid fact' "$out"
+}
+# A restricted shell cannot open /dev/null for output, so a redirected command fails with status 1
+# without running. That must not read as "no match".
+unopenable_redirect_still_finds_token() {
+  printf '%s\n' "$fake_gh" >"$scratch/token"
+  local rc=0
+  (
+    # shellcheck source=knowledge-server/lib/secret-scan.sh
+    source "$LIB_SRC/secret-scan.sh"
+    set -r
+    secret_scan "$scratch/token" label
+  ) >"$out" 2>&1 || rc=$?
+  check "${FUNCNAME[0]}" test "$rc" -eq 1
+}
+with_fresh_repo broken_awk_fact_blames_server
+with_fresh_repo unopenable_redirect_still_finds_token
 
 for name in file_limit_token_rejected file_limit_invalid_fact_rejected unwritable_tmp_rejected \
   added_then_removed_fact_accepted; do
@@ -216,7 +244,7 @@ diff_problem_says() { # LABEL FAILING_FUNCTION WHY
     eval "$2"
     cd "$work" && proposal_diff_problem "$scratch/d" agents/AGENTS.md
   )" || rc=$?
-  check "$1" test "$rc" -eq 1
+  check "$1" test "$rc" -eq 2
   check "$1 says why" grep -qF -- "$3" <<<"$msg"
 }
 with_fresh_repo diff_problem_says short_path_list_rejected 'git() { command git "$@"; return 3; }' 'cannot read the paths'
