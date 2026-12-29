@@ -36,6 +36,11 @@ install without `--setup`, then run `agent-knowledge setup --branch BRANCH`.
 If Git identity settings are missing, follow the diagnostic and rerun setup.
 Repeating setup reuses the same checkout.
 
+The installer exits 3, after installing, when sync is off on a machine that synced
+before: it has a `knowledge-sync.timer` unit, or `~/.agents/common` has a Git remote.
+New facts stay local until you [adopt the checkout](#adopt-an-existing-checkout) with
+a sync mode.
+
 ### Choose hosts or preview an install
 
 By default, `--host auto` registers plugins for each supported host on your PATH. The CLI install also works on machines without an agent host. The plugin MCP server needs Python 3.13 or later.

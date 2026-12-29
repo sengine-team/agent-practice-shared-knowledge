@@ -131,3 +131,19 @@ for host in "${selected[@]}"; do
 done
 if [[ $setup == true ]]; then "$runtime/agent-knowledge" setup {lock}<&- || die 'setup failed'; fi
 printf 'Installed shared knowledge in %s\n' "$prefix"
+
+# A machine that synced before and now has sync off keeps every new fact to itself, and
+# knowledge-sync still exits 0. Say so, and fail.
+[[ $cli == true ]] || exit 0
+mode=$(
+  # shellcheck source=knowledge-sync/lib/config.sh
+  source "$release/knowledge-sync/lib/config.sh" && ak_config_resolve --allow-missing 2>/dev/null | jq -r .sync.mode
+) || mode=''
+synced=false
+[[ ! -e ${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/knowledge-sync.timer ]] || synced=true
+[[ -z $(git -C "$HOME/.agents/common" remote 2>/dev/null) ]] || synced=true
+if [[ $mode == off && $synced == true ]]; then
+  printf 'install: WARNING: sync is off, but this machine synced before. New facts stay on this machine\n' >&2
+  printf 'install: until you run: agent-knowledge setup --adopt --sync on-write --transport managed (see docs/install.md)\n' >&2
+  exit 3
+fi

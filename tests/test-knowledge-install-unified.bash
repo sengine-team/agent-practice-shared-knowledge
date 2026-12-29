@@ -98,3 +98,21 @@ run --uninstall --host codex
 run --uninstall --host codex
 [[ $(cat "$bin/knowledge-review") == personal && ! -L $bin/knowledge-sync && ! -e $stage && ! -e $receipt ]]
 [[ -d $XDG_DATA_HOME/agent-knowledge/facts/.git && -f $XDG_CONFIG_HOME/agent-knowledge/config.json ]]
+
+# A machine that synced before must not end an install with sync off as if all were well.
+cp "$root/knowledge-sync/lib/adopt.sh" "$scratch/another checkout/knowledge-sync/lib/"
+rm "$bin/knowledge-review" "$XDG_CONFIG_HOME/agent-knowledge/config.json"
+units="$XDG_CONFIG_HOME/systemd/user"
+mkdir -p "$units"
+touch "$units/knowledge-sync.timer"
+expect_exit 3 --cli-only
+grep -Fq 'sync is off' "$scratch/output"
+[[ -x $bin/knowledge-sync ]]
+echo '{"version":1,"sync":{"mode":"on-write"}}' >"$XDG_CONFIG_HOME/agent-knowledge/config.json"
+run --cli-only >/dev/null
+rm -r "$XDG_CONFIG_HOME/agent-knowledge/config.json" "$units"
+git init -q "$scratch/shared"
+git -C "$scratch/shared" remote add origin example.invalid:facts.git
+mkdir -p "$HOME/.agents"
+ln -s "$scratch/shared" "$HOME/.agents/common"
+expect_exit 3 --cli-only
