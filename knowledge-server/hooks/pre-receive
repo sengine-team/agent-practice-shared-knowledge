@@ -3,12 +3,12 @@
 # Environment (set by authorized_keys): KNOWLEDGE_ROLE (agent|approver|owner), KNOWLEDGE_HOST.
 set -euo pipefail
 
-# Any check that cannot run refuses the push with this fixed phrase, which a client can match.
-# The trap says so when set -e ends the hook.
+# A check that cannot run refuses the push (the trap covers set -e). Clients may match this phrase
+# only on lines that start "remote: knowledge: server problem: ".
 SERVER_PROBLEM='server problem: your commit is fine, try again later'
 refused='' tmp=''
 trap 'rc=$?; rm -rf "$tmp"; [ "$rc" = 0 ] || [ -n "$refused" ] ||
-  printf "knowledge: a check could not run, so the push is refused (%s)\n" "$SERVER_PROBLEM" >&2' EXIT
+  printf "knowledge: %s: a check could not run, so the push is refused\n" "$SERVER_PROBLEM" >&2' EXIT
 
 here="$(cd "$(dirname "$0")" && pwd)"
 hook_lib() { # hook_lib NAME -> its path in lib/ or ../lib/, else beside this hook, as installed
@@ -28,11 +28,12 @@ hook_lib() { # hook_lib NAME -> its path in lib/ or ../lib/, else beside this ho
 . "$(hook_lib proposal.sh)"
 
 reject() {
+  local LC_ALL=C text="$*" # pushed names and values must not start a line of their own
   refused=1
-  printf 'knowledge: %s\n' "$*" >&2
+  printf 'knowledge: %s\n' "${text//[[:cntrl:]]/?}" >&2
   exit 1
 }
-broken() { reject "$* ($SERVER_PROBLEM)"; } # a check could not run
+broken() { reject "$SERVER_PROBLEM: $*"; } # a check could not run
 
 role="${KNOWLEDGE_ROLE:-}"
 host="${KNOWLEDGE_HOST:-}"
@@ -84,7 +85,8 @@ for update in "${updates[@]}"; do
   case "$ref" in
     "$branch_ref")
       if [ "$old" != "$ZERO" ]; then
-        git merge-base --is-ancestor "$old" "$new" || reject "non-fast-forward update of $branch is not allowed"
+        rc=0; git merge-base --is-ancestor "$old" "$new" || rc=$?
+        case "$rc" in 0) ;; 1) reject "non-fast-forward update of $branch is not allowed" ;; *) broken "cannot check that $ref is a fast-forward" ;; esac
       elif [ "$role" = agent ]; then
         reject "agents may not create $branch"
       elif [ "$role" = approver ]; then

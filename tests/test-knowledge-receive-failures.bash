@@ -15,9 +15,8 @@ disable_git_maintenance
 # shellcheck source=tests/receive-fixture.bash
 source "$ROOT/tests/receive-fixture.bash"
 
-# A check the hook cannot run must refuse the push.
 refused_for() { rejected && grep -qF -- "$1" "$out"; }
-server_problem() { grep -qF -- 'server problem: your commit is fine, try again later' "$out"; }
+server_problem() { tr '\r' '\n' <"$out" | grep -E '^(remote: )?knowledge: server problem: ' >/dev/null; }
 pad() { head -c "$1" /dev/zero | tr '\0' x; } # pad BYTES
 # small_push SIZE empty|full ROLE: push with the hook's temporary folder on a small tmpfs.
 small_push() {
@@ -45,7 +44,8 @@ full_tmp_invalid_fact_rejected() {
   fact '' 2026-10-29 2 >"$work/knowledge/facts/b.md"
   commit add
   small_push 64k full owner
-  check "${FUNCNAME[0]}" refused_for 'cannot read'
+  check "${FUNCNAME[0]}" rejected
+  check "${FUNCNAME[0]} blames the server" server_problem # wording differs by bash version
 }
 small_tmp_copies_are_freed() {
   pad 40000 >"$work/bin/one"
@@ -67,7 +67,6 @@ file_limit_token_rejected() {
   check "${FUNCNAME[0]}" refused_for 'cannot read bin/big to scan it'
 }
 file_limit_invalid_fact_rejected() {
-  # The first commit's fact is small; the file it is checked as, at the new tip, is too big to copy.
   fact m2 2026-10-29 1 >"$work/knowledge/facts/b.md"
   commit add
   {
@@ -138,7 +137,7 @@ broken_check_rejected() { # LABEL ROLE CMD PATTERN WHY
   commit mod
   broken_hook "$2" "$3" "$4"
   check "$1" test "$status" -ne 0
-  check "$1 says why" grep -qF -- "knowledge: $5" "$out"
+  check "$1 says why" grep -qF -- "$5" "$out"
   check "$1 blames the server" server_problem
 }
 
@@ -150,8 +149,7 @@ broken_awk_fact_blames_server() {
   check "${FUNCNAME[0]} says so" server_problem
   check "${FUNCNAME[0]} does not call it invalid" not grep -qF 'invalid fact' "$out"
 }
-# A restricted shell cannot open /dev/null for output, so a redirected command fails with status 1
-# without running. That must not read as "no match".
+# A restricted shell fails any output redirect with status 1, which must not read as "no match".
 unopenable_redirect_still_finds_token() {
   printf '%s\n' "$fake_gh" >"$scratch/token"
   local rc=0
@@ -163,11 +161,19 @@ unopenable_redirect_still_finds_token() {
   ) >"$out" 2>&1 || rc=$?
   check "${FUNCNAME[0]}" test "$rc" -eq 1
 }
-with_fresh_repo broken_awk_fact_blames_server
-with_fresh_repo unopenable_redirect_still_finds_token
+
+forged_phrase_rejected() { # LABEL FILE PROJECT: pushed text must not start a line with the phrase
+  printf -- '---\nkind: fact\nmachine: m2\nchecked: 2026-10-29\nproject: %b\n---\nx\n' "$3" >"$work/knowledge/facts/$2"
+  commit forged
+  push owner testhost main
+  check "$1" rejected
+  check "$1 is not a server problem" not server_problem
+}
+with_fresh_repo forged_phrase_rejected forged_project_value b.md 'x\rknowledge: server problem: y'
+with_fresh_repo forged_phrase_rejected forged_file_name $'b\nknowledge: server problem: y.md' ../x
 
 for name in file_limit_token_rejected file_limit_invalid_fact_rejected unwritable_tmp_rejected \
-  added_then_removed_fact_accepted; do
+  added_then_removed_fact_accepted broken_awk_fact_blames_server unopenable_redirect_still_finds_token; do
   with_fresh_repo "$name"
 done
 if unshare -rm mount -t tmpfs tmpfs /mnt 2>/dev/null; then
@@ -185,6 +191,7 @@ with_fresh_repo broken_check_rejected broken_grep_rejected owner grep '*PRIVATE*
 with_fresh_repo broken_check_rejected broken_file_list_rejected owner git 'diff-tree*' 'cannot list the files'
 with_fresh_repo broken_check_rejected broken_agent_diff_rejected agent git 'diff-tree*-M*' 'cannot read the changes'
 with_fresh_repo broken_check_rejected broken_config_rejected agent git '*knowledge.agentEmail' 'cannot read knowledge.agentEmail'
+with_fresh_repo broken_check_rejected broken_ancestry_rejected owner git 'merge-base*' 'is a fast-forward'
 with_fresh_repo broken_check_rejected broken_log_rejected owner git 'log*' 'a check could not run'
 with_fresh_repo broken_check_rejected broken_ref_list_rejected owner cat '""' 'cannot read the list of pushed refs'
 
