@@ -8,10 +8,9 @@ from typing import TYPE_CHECKING, Protocol, final
 import numpy as np
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from numpy.typing import NDArray
-    from sentence_transformers import SentenceTransformer
 
 MAX_SEQ_LENGTH = 512
 BATCH_SIZE = 16
@@ -26,20 +25,27 @@ class Embedder(Protocol):
         ...
 
 
+class _Encoder(Protocol):
+    """The one SentenceTransformer method used here; its own signature is not fully typed."""
+
+    @property
+    def encode(self) -> Callable[..., object]: ...
+
+
 @final
 class BgeM3Embedder:
     """sentence-transformers wrapper, loaded on first use, CPU only."""
 
     def __init__(self, model: str) -> None:
         self._model_name: str = model
-        self._model: SentenceTransformer | None = None
+        self._model: _Encoder | None = None
         self._lock: threading.Lock = threading.Lock()
 
     @property
     def model_name(self) -> str:
         return self._model_name
 
-    def _load(self) -> SentenceTransformer:
+    def _load(self) -> _Encoder:
         if self._model is None:
             from sentence_transformers import SentenceTransformer
 
@@ -53,9 +59,7 @@ class BgeM3Embedder:
     def embed(self, texts: Sequence[str]) -> NDArray[np.float32]:
         with self._lock:
             model = self._load()
-            # sentence-transformers' encode() signature contains Unknown in its input union;
-            # this is the one untyped-dependency boundary, and the result is normalized below.
-            vectors: object = model.encode(  # pyright: ignore[reportUnknownMemberType]
+            vectors = model.encode(
                 list(texts),
                 batch_size=BATCH_SIZE,
                 convert_to_numpy=True,
