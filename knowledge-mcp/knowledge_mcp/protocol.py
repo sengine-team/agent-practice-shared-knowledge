@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
-import traceback
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
     from typing import TextIO
+
+log = logging.getLogger("knowledge_mcp")
 
 type Json = bool | int | float | str | list[Json] | dict[str, Json] | None
 
@@ -121,13 +123,7 @@ def _tools_call(request_id: Json, params: dict[str, Json]) -> dict[str, Json]:
     content: list[Json] = [{"type": "text", "text": outcome.text}]
     if outcome.diagnostics:
         content.append({"type": "text", "text": outcome.diagnostics})
-    return _result(
-        request_id,
-        {
-            "content": content,
-            "isError": outcome.is_error,
-        },
-    )
+    return _result(request_id, {"content": content, "isError": outcome.is_error})
 
 
 def _request_id(value: Json) -> str | int | None:
@@ -137,25 +133,17 @@ def _request_id(value: Json) -> str | int | None:
     return None
 
 
-def handle_message(line: str) -> dict[str, Json] | None:
-    """Return the response for one input line, or None when none is owed."""
-    try:
-        message = _decode(line)
-    except json.JSONDecodeError:
-        return _error(None, PARSE_ERROR, "parse error")
-    if not isinstance(message, dict):
-        return _error(None, INVALID_REQUEST, "a request must be a JSON object")
-    request_id = _request_id(message.get("id"))
+def _request_problem(message: dict[str, Json]) -> str:
     if message.get("jsonrpc") != "2.0":
-        return _error(request_id, INVALID_REQUEST, 'jsonrpc must be "2.0"')
-    method = message.get("method")
-    if not isinstance(method, str):
-        return _error(request_id, INVALID_REQUEST, "missing method")
-    if request_id is None:
-        if "id" in message:
-            return _error(None, INVALID_REQUEST, "id must be a string or integer")
-        return None  # notifications receive no response, even for invalid params
-    params = message.get("params", {})
+        return 'jsonrpc must be "2.0"'
+    if not isinstance(message.get("method"), str):
+        return "missing method"
+    if "id" in message and _request_id(message["id"]) is None:
+        return "id must be a string or integer"
+    return ""
+
+
+def _dispatch(request_id: Json, method: Json, params: Json) -> dict[str, Json]:
     if not isinstance(params, dict):
         return _error(request_id, INVALID_PARAMS, "params must be an object")
     match method:
@@ -169,6 +157,22 @@ def handle_message(line: str) -> dict[str, Json] | None:
             return _tools_call(request_id, params)
         case _:
             return _error(request_id, METHOD_NOT_FOUND, f"method not found: {method}")
+
+
+def handle_message(line: str) -> dict[str, Json] | None:
+    """Return the response for one input line, or None when none is owed."""
+    try:
+        message = _decode(line)
+    except json.JSONDecodeError:
+        return _error(None, PARSE_ERROR, "parse error")
+    if not isinstance(message, dict):
+        return _error(None, INVALID_REQUEST, "a request must be a JSON object")
+    request_id = _request_id(message.get("id"))
+    if problem := _request_problem(message):
+        return _error(request_id, INVALID_REQUEST, problem)
+    if request_id is None:
+        return None  # notifications receive no response, even for invalid params
+    return _dispatch(request_id, message["method"], message.get("params", {}))
 
 
 def _recover_id(line: str) -> str | int | None:
@@ -188,7 +192,7 @@ def _safe_handle(
     try:
         return handler(line)
     except Exception:  # keep the session alive; report and log everything else
-        traceback.print_exc(file=sys.stderr)
+        log.exception("agent-knowledge: request failed")
         return _error(_recover_id(line), INTERNAL_ERROR, "internal error")
 
 

@@ -144,7 +144,7 @@ build_has_layout() {
       lib/knowledge-remember-{read,write,fact,proposal}.sh lib/config.sh lib/config.jq \
       lib/approval-record.sh lib/git-checkout.sh lib/git-net.sh lib/review-git.sh lib/sync-git.sh \
       lib/sync-managed.sh lib/sync-managed-gate.sh \
-      mcp/run.py mcp/knowledge_mcp/__main__.py mcp/knowledge_mcp/tools.py mcp/knowledge_mcp/protocol.py \
+      mcp/run.py mcp/knowledge_mcp/__main__.py mcp/knowledge_mcp/{arguments,cli_process,protocol,tools}.py \
       skills/using-knowledge/SKILL.md README.md; do
       check "${FUNCNAME[0]} ${p#"$out"/} $f is 0644" test "$(mode_of "$p/$f")" = 644
     done

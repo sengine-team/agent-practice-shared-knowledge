@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from knowledge_mcp import tools
+from knowledge_mcp import cli_process, tools
 from knowledge_mcp.tools import ToolOutcome, call_tool
 
 if TYPE_CHECKING:
@@ -287,7 +287,7 @@ def test_detached_descendant_holding_the_pipes_cannot_hang_the_server(
     fake_cli: FakeCli, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(tools, "READ_TIMEOUT_S", 1)
-    monkeypatch.setattr(tools, "KILL_WAIT_S", 1)
+    monkeypatch.setattr(cli_process, "KILL_WAIT_S", 1)
     monkeypatch.setenv("FAKE_SLEEP", "20")
     monkeypatch.setenv("FAKE_DETACHED", "1")
     started = time.monotonic()
@@ -507,10 +507,10 @@ def _executable(path: Path) -> Path:
 
 @pytest.fixture
 def bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A fake plugin layout: <root>/mcp/knowledge_mcp/tools.py with <root>/bin beside mcp."""
+    """A fake plugin layout: <root>/mcp/knowledge_mcp/cli_process.py with <root>/bin beside mcp."""
     root = tmp_path / "plugin"
     monkeypatch.setattr(
-        tools, "__file__", str(root / "mcp" / "knowledge_mcp" / "tools.py")
+        cli_process, "__file__", str(root / "mcp" / "knowledge_mcp" / "cli_process.py")
     )
     (root / "mcp" / "knowledge_mcp").mkdir(parents=True)
     monkeypatch.delenv("KNOWLEDGE_REMEMBER", raising=False)
@@ -519,32 +519,32 @@ def bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def test_find_cli_override_wins(bundle: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _executable(bundle / "bin" / tools.CLI_NAME)
+    _executable(bundle / "bin" / cli_process.CLI_NAME)
     monkeypatch.setenv("KNOWLEDGE_REMEMBER", "/somewhere/else")
-    assert tools.find_cli() == "/somewhere/else"
+    assert cli_process.find_cli() == "/somewhere/else"
 
 
 def test_find_cli_empty_override_is_ignored(
     bundle: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bundled = _executable(bundle / "bin" / tools.CLI_NAME)
+    bundled = _executable(bundle / "bin" / cli_process.CLI_NAME)
     monkeypatch.setenv("KNOWLEDGE_REMEMBER", "")
-    assert tools.find_cli() == str(bundled)
+    assert cli_process.find_cli() == str(bundled)
 
 
 def test_find_cli_prefers_bundled_over_path(
     bundle: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bundled = _executable(bundle / "bin" / tools.CLI_NAME)
-    _executable(tmp_path / "pathbin" / tools.CLI_NAME)
+    bundled = _executable(bundle / "bin" / cli_process.CLI_NAME)
+    _executable(tmp_path / "pathbin" / cli_process.CLI_NAME)
     monkeypatch.setenv("PATH", str(tmp_path / "pathbin"))
-    assert tools.find_cli() == str(bundled)
+    assert cli_process.find_cli() == str(bundled)
 
 
 def test_find_cli_skips_a_bundled_file_that_is_not_executable(
     bundle: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    plain = bundle / "bin" / tools.CLI_NAME
+    plain = bundle / "bin" / cli_process.CLI_NAME
     plain.parent.mkdir(parents=True)
     plain.write_text("#!/bin/sh\n")
     # Windows chmod cannot clear execute permission. Simulate denied access there.
@@ -556,18 +556,18 @@ def test_find_cli_skips_a_bundled_file_that_is_not_executable(
             return path != plain and access(path, mode)
 
         monkeypatch.setattr(os, "access", can_access)
-    name = tools.CLI_NAME + (".exe" if sys.platform == "win32" else "")
+    name = cli_process.CLI_NAME + (".exe" if sys.platform == "win32" else "")
     on_path = _executable(tmp_path / "pathbin" / name)
     monkeypatch.setenv("PATH", str(tmp_path / "pathbin"))
-    assert Path(tools.find_cli()) == on_path
+    assert Path(cli_process.find_cli()) == on_path
 
 
 def test_find_cli_falls_back_to_path_then_bare_name(
     bundle: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert bundle.exists()
-    assert tools.find_cli() == tools.CLI_NAME
-    name = tools.CLI_NAME + (".exe" if sys.platform == "win32" else "")
+    assert cli_process.find_cli() == cli_process.CLI_NAME
+    name = cli_process.CLI_NAME + (".exe" if sys.platform == "win32" else "")
     on_path = _executable(tmp_path / "pathbin" / name)
     monkeypatch.setenv("PATH", str(tmp_path / "pathbin"))
-    assert Path(tools.find_cli()) == on_path
+    assert Path(cli_process.find_cli()) == on_path
