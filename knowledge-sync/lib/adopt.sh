@@ -60,41 +60,46 @@ adopt_report_path() {
   if [[ ! -e $path ]]; then printf '    Target is missing.\n'; fi
 }
 
+adopt_report_service() {
+  local file="$1" service="$2" repo="$3" line target launcher
+  while IFS= read -r line || [[ -n $line ]]; do
+    case "$line" in
+      'Environment=KNOWLEDGE_REPO='* | 'Environment="KNOWLEDGE_REPO='*)
+        target="${line#*KNOWLEDGE_REPO=}"
+        target="${target%\"}"
+        if [[ $target == /* && $target != *://* && $target != *'='* ]]; then
+          target="$(realpath -m -- "$target")"
+          printf '    Facts path in unit: %s\n' "$target"
+          if [[ $target != "$repo" ]]; then printf '    Unit selects another checkout.\n'; fi
+        else
+          printf '    Verify the facts path in this unit before cutover.\n'
+        fi
+        ;;
+      ExecStart=*)
+        # Recognize the legacy launcher form and unadorned absolute command paths.
+        launcher="${line#ExecStart=}"
+        launcher="${launcher//%h/$HOME}"
+        launcher="${launcher#\"}"
+        launcher="${launcher%\"}"
+        if [[ $launcher == /*/"$service" && -e $launcher ]]; then
+          adopt_report_path 'Unit launcher' "$launcher"
+        else
+          printf '    Verify the ExecStart target before cutover.\n'
+        fi
+        ;;
+    esac
+  done <"$file"
+}
+
 adopt_report_units() (
-  local dir="$1" service="$2" repo="$3" unit file link line target launcher
+  local dir="$1" service="$2" repo="$3" unit file link
   [[ -d $dir ]] || return 0
   shopt -s nullglob
   for unit in "$service.service" "$service.timer"; do
     file="$dir/$unit"
     adopt_report_path 'User unit' "$file"
     if [[ -f $file && $unit == *.service ]]; then
-      while IFS= read -r line || [[ -n $line ]]; do
-        case "$line" in
-          'Environment=KNOWLEDGE_REPO='* | 'Environment="KNOWLEDGE_REPO='*)
-            target="${line#*KNOWLEDGE_REPO=}"
-            target="${target%\"}"
-            if [[ $target == /* && $target != *://* && $target != *'='* ]]; then
-              target="$(realpath -m -- "$target")"
-              printf '    Facts path in unit: %s\n' "$target"
-              if [[ $target != "$repo" ]]; then printf '    Unit selects another checkout.\n'; fi
-            else
-              printf '    Verify the facts path in this unit before cutover.\n'
-            fi
-            ;;
-          ExecStart=*)
-            # Recognize the legacy launcher form and unadorned absolute command paths.
-            launcher="${line#ExecStart=}"
-            launcher="${launcher//%h/$HOME}"
-            launcher="${launcher#\"}"
-            launcher="${launcher%\"}"
-            if [[ $launcher == /*/"$service" && -e $launcher ]]; then
-              adopt_report_path 'Unit launcher' "$launcher"
-            else
-              printf '    Verify the ExecStart target before cutover.\n'
-            fi
-            ;;
-        esac
-      done <"$file"
+      adopt_report_service "$file" "$service" "$repo"
     fi
     for link in "$dir"/*.wants/"$unit" "$dir"/*.requires/"$unit"; do
       if [[ -L $link ]]; then adopt_report_path 'Unit enabled by' "$link"; fi
@@ -102,26 +107,9 @@ adopt_report_units() (
   done
 )
 
-adopt_report() {
-  local settings="$1" repo="$2" release="$3" role file name source remote version commit
-  local link="${KNOWLEDGE_LEGACY_LINK:-$HOME/.agents/common}"
-  local user_config="${XDG_CONFIG_HOME:-$HOME/.config}"
+adopt_report_receipt() {
+  local release="$1" source version commit
   local receipt="${XDG_STATE_HOME:-$HOME/.local/state}/installed-components/knowledge-sync"
-
-  printf 'Settings to use after adoption\n'
-  local_report_settings "$settings" "$repo"
-  for role in AUTHOR COMMITTER; do
-    if local_git_identity "$repo" "$role"; then
-      printf 'Git %s: ready\n' "${role,,}"
-    else
-      printf 'Git %s: missing identity. Configure checkout user.name and user.email before adoption.\n' "${role,,}"
-    fi
-  done
-  printf '\nLegacy installation\n'
-  adopt_report_path 'Shared checkout' "$link"
-  if [[ -e "$link" && "$(realpath -m -- "$link")" != "$repo" ]]; then
-    printf '    The shared path points to another checkout. Existing consumers will still use it.\n'
-  fi
   adopt_report_path 'Install receipt' "$receipt"
   if [[ -f "$receipt/version" ]]; then
     version="$(<"$receipt/version")"
@@ -144,6 +132,28 @@ adopt_report() {
       fi
     fi
   fi
+}
+
+adopt_report() {
+  local settings="$1" repo="$2" release="$3" role file name remote
+  local link="${KNOWLEDGE_LEGACY_LINK:-$HOME/.agents/common}"
+  local user_config="${XDG_CONFIG_HOME:-$HOME/.config}"
+
+  printf 'Settings to use after adoption\n'
+  local_report_settings "$settings" "$repo"
+  for role in AUTHOR COMMITTER; do
+    if local_git_identity "$repo" "$role"; then
+      printf 'Git %s: ready\n' "${role,,}"
+    else
+      printf 'Git %s: missing identity. Configure checkout user.name and user.email before adoption.\n' "${role,,}"
+    fi
+  done
+  printf '\nLegacy installation\n'
+  adopt_report_path 'Shared checkout' "$link"
+  if [[ -e "$link" && "$(realpath -m -- "$link")" != "$repo" ]]; then
+    printf '    The shared path points to another checkout. Existing consumers will still use it.\n'
+  fi
+  adopt_report_receipt "$release"
   for name in agent-knowledge knowledge-remember knowledge-sync knowledge-review knowledge-mcp knowledge-owner-ssh knowledge-auto-approve knowledge-nightly-review; do
     adopt_report_path 'Launcher' "$HOME/.local/bin/$name"
   done
