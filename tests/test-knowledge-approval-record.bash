@@ -16,14 +16,16 @@ for how in killed dropped; do
   rm -rf "$scratch/kill"
   git_killing after push "$scratch/kill"
   [ "$how" = killed ] || sed -i "$drop" "$scratch/kill/git"
-  KNOWLEDGE_ROLE=approver run_killed "$scratch/kill" "$AUTO" --repo "$A" || true
+  ended=dropped
+  KNOWLEDGE_ROLE=approver run_killed "$scratch/kill" "$AUTO" --repo "$A" || ended=killed
+  check "$how: the job fails only when it is killed" test "$ended" = "$how"
   flock "$A/.git/knowledge.lock" true
   check "$how: the approval landed without an alert" test \
     "$(git -C "$server" show main:agents/AGENTS.md) $(wc -l <"$ALERT_LOG")" = "new line 0"
   run_auto || bad "$how: the next run exits 0"
   sha="$(git -C "$server" log -1 --format=%h main)"
   check "$how: the next run alerts" grep -q "^Auto-approved: 20261113-m1-rule | Changed agents/AGENTS.md in commit $sha" "$ALERT_LOG"
-  run_auto || true
+  must_run_auto
   check "$how: alerted once, and nothing refused" test "$(wc -l <"$ALERT_LOG")" -eq 1
 done
 
@@ -46,11 +48,11 @@ check "killed review: files untouched" test "$(git -C "$A" status --porcelain)" 
 fix="$(sed -n 's/.*To drop the changes: \(git .*\) | normal$/\1/p' "$ALERT_LOG")"
 bash -c "$fix"
 check "killed review: the named command clears it" test -z "$(git -C "$A" status --porcelain)"
-run_auto || true
+must_run_auto
 check "killed review: then approved" test "$(git -C "$server" show main:agents/AGENTS.md)" = "new line"
 : >"$ALERT_LOG"
 echo "again" >"$A/agents/AGENTS.md"
-for _ in {1..7}; do run_auto || true; done
+for _ in {1..7}; do must_run_auto; done
 check "a second incident alerts once more" test "$(wc -l <"$ALERT_LOG")" -eq 1
 
 # An alert that nothing delivered is tried again, and never aborts the job. The odd name is quoted.
@@ -62,7 +64,7 @@ KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
 echo two >"$A/$odd"
 for _ in {1..4}; do NOTIFY_FAIL=1 run_auto || bad "a run with an undelivered alert exits 0"; done
 check "undelivered unclean alert leaves no marker" test ! -e "$A/.git/knowledge-sync.unclean-alerted"
-for _ in {1..3}; do run_auto || true; done
+for _ in {1..3}; do must_run_auto; done
 check "undelivered unclean alert is raised once later" test "$(wc -l <"$ALERT_LOG")" -eq 1
 fix="$(sed -n 's/.*To drop the changes: \(git .*\) | normal$/\1/p' "$ALERT_LOG")"
 bash -c "$fix" || bad "the quoted command runs"
@@ -72,8 +74,8 @@ add_proposal 20261113-m1-aaa agents/AGENTS.md "no such line" "new line"
 add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"
 NOTIFY_FAIL=1 run_auto || bad "a run with undelivered alerts exits 0"
 check "an undelivered alert does not stop later approvals" test "$(git -C "$server" show main:agents/AGENTS.md)" = "new line"
-run_auto || true
-run_auto || true
+must_run_auto
+must_run_auto
 check "undelivered approval and refusal alerts are raised once later" test \
   "$(alerts '^Auto-approved: 20261113-m1-rule') $(alerts '^Could not auto-approve 20261113-m1-aaa')" = "1 1"
 
@@ -81,16 +83,16 @@ check "undelivered approval and refusal alerts are raised once later" test \
 day_passes() { awk '{ if ($4 == "retry") $5 -= 90000; print }' "$A/.git/knowledge-auto-approve.failed" >"$scratch/f" && cp "$scratch/f" "$A/.git/knowledge-auto-approve.failed"; }
 one_rule
 touch "$A/.git/index.lock"
-for _ in {1..5}; do run_auto || true; done
+for _ in {1..5}; do must_run_auto; done
 check "stale index.lock: five tries without a refusal" test "$(wc -l <"$ALERT_LOG")" -eq 0
-for _ in {1..12}; do run_auto || true; done
+for _ in {1..12}; do must_run_auto; done
 check "stale index.lock: one alert that names the lock" test "$(wc -l <"$ALERT_LOG") $(alerts '^Could not auto-approve.*index.lock')" = "1 1"
 day_passes
-for _ in {1..7}; do run_auto || true; done
+for _ in {1..7}; do must_run_auto; done
 check "stale index.lock: alerted again after a day" test "$(wc -l <"$ALERT_LOG")" -eq 2
 rm "$A/.git/index.lock"
 day_passes
-run_auto || true
+must_run_auto
 check "stale index.lock: approved once it is gone" test "$(git -C "$server" show main:agents/AGENTS.md)" = "new line"
 
 # A knowledge-review that a signal stops says nothing; the alert still gives a reason.
@@ -102,21 +104,21 @@ cp -R "$ROOT/knowledge-sync" "$ROOT/knowledge-server" "$killed/"
 mv "$killed/knowledge-sync/bin/knowledge-review" "$killed/knowledge-sync/bin/real-review"
 printf '#!/usr/bin/env bash\ncase " $* " in *" approve "*) kill -9 $$ ;; esac\nexec "${BASH_SOURCE[0]%%/*}/real-review" "$@"\n' >"$killed/knowledge-sync/bin/knowledge-review"
 chmod +x "$killed/knowledge-sync/bin/knowledge-review"
-for _ in {1..7}; do KNOWLEDGE_ROLE=approver "$killed/knowledge-sync/bin/knowledge-auto-approve" --repo "$A" >"$scratch/out" 2>&1 || true; done
+for _ in {1..7}; do KNOWLEDGE_ROLE=approver "$killed/knowledge-sync/bin/knowledge-auto-approve" --repo "$A" >"$scratch/out" 2>&1 || bad "a run whose review stops exits 0"; done
 check "signal exit: one alert after six tries, with a reason" test \
   "$(wc -l <"$ALERT_LOG") $(alerts 'It ended with exit 137 and no message')" = "1 1"
 day_passes
-run_auto || true
+must_run_auto
 check "signal exit: approved after a day" test "$(git -C "$server" show main:agents/AGENTS.md)" = "new line"
 
 # A busy checkout commits nothing, so a later approval by hand is not reported as automatic.
 one_rule
 printf '#!/usr/bin/env bash\necho "knowledge-review: another knowledge-sync or knowledge-review is running" >&2\nexit 2\n' >"$killed/busy"
 sed -i 's|kill -9 [$][$]|exec bash "${BASH_SOURCE[0]%/*}/../../busy"|' "$killed/knowledge-sync/bin/knowledge-review"
-KNOWLEDGE_ROLE=approver "$killed/knowledge-sync/bin/knowledge-auto-approve" --repo "$A" >"$scratch/out" 2>&1 || true
+KNOWLEDGE_ROLE=approver "$killed/knowledge-sync/bin/knowledge-auto-approve" --repo "$A" >"$scratch/out" 2>&1 || bad "a run whose review stops exits 0"
 check "nothing committed: no pending record" test ! -s "$A/.git/knowledge-auto-approve.pending"
 KNOWLEDGE_ROLE=owner "$ROOT/knowledge-sync/bin/knowledge-review" --repo "$A" approve 20261113-m1-rule >/dev/null 2>&1 || bad "approve by hand"
-run_auto || true
+must_run_auto
 check "nothing committed: approval by hand is not automatic" test ! -s "$ALERT_LOG"
 
 # One killed after its commit is saved on a conflict branch by the next agent sync, not lost.
@@ -125,7 +127,7 @@ kill_auto before push
 git -C "$A" config user.name "$GIT_AUTHOR_NAME"
 git -C "$A" config user.email "$OWNER_EMAIL"
 sha="$(git -C "$A" rev-parse HEAD)"
-KNOWLEDGE_ROLE=agent "$ROOT/knowledge-sync/bin/knowledge-sync" --repo "$A" >/dev/null 2>&1 || true
+if KNOWLEDGE_ROLE=agent "$ROOT/knowledge-sync/bin/knowledge-sync" --repo "$A" >/dev/null 2>&1; then bad "a sync that saves a conflict fails"; fi
 check "killed before the push: the commit is saved on the server" test \
   "$(git -C "$server" log -1 --format=%s "$sha") $(git -C "$server" for-each-ref --contains "$sha" --format='%(refname:short)' | cut -d/ -f1)" = "Approve 20261113-m1-rule conflict"
 check "killed before the push: one alert" test "$(wc -l <"$ALERT_LOG")" -eq 1
@@ -133,12 +135,12 @@ check "killed before the push: one alert" test "$(wc -l <"$ALERT_LOG")" -eq 1
 # A proposal refused after retries and then approved by hand is not reported as automatic.
 one_rule
 reject_pushes
-for _ in {1..6}; do run_auto || true; done
+for _ in {1..6}; do must_run_auto; done
 check "refused after retries" test "$(alerts '^Could not auto-approve 20261113-m1-rule')" -eq 1
 accept_pushes
 sleep 1 # the kept record ends this second
 KNOWLEDGE_ROLE=owner "$ROOT/knowledge-sync/bin/knowledge-review" --repo "$A" approve 20261113-m1-rule >/dev/null 2>&1 || bad "approve by hand"
-run_auto || true
+must_run_auto
 check "an approval by hand is not called automatic" test "$(alerts '^Auto-approved')" -eq 0
 
 # The clock steps back during an approval: the commit is dated after the end of the review.
@@ -147,7 +149,7 @@ ahead 3 run_auto || bad "a run with the clock stepped back exits 0"
 check "commit ahead of the clock: alerted" test "$(alerts '^Auto-approved: 20261113-m1-rule')" -eq 1
 one_rule
 ahead 20 kill_auto after push
-run_auto || true
+must_run_auto
 check "killed, commit ahead of the clock: alerted" test "$(alerts "$neutral")" -eq 1
 
 # A local approval left by a killed job is rebased and pushed by a later sync, with a new date.
@@ -156,11 +158,11 @@ kill_auto before push
 git -C "$A" config user.name "$GIT_AUTHOR_NAME"
 git -C "$A" config user.email "$OWNER_EMAIL"
 git -C "$A" remote set-url origin "file://$scratch/nowhere.git"
-run_auto || true
+must_run_auto
 git -C "$A" remote set-url origin "file://$server"
 git -C "$server" update-ref refs/heads/main "$(git -C "$server" commit-tree -m elsewhere -p main 'main^{tree}')"
 sleep 1
-run_auto || true
+must_run_auto
 check "leftover approval pushed later: alerted" test \
   "$(git -C "$server" show main:agents/AGENTS.md) $(alerts "$neutral")" = "new line 1"
 
@@ -170,7 +172,7 @@ printf '20261113-m1-rule 5\n' >"$A/.git/knowledge-auto-approve.transient"
 rm -rf "$scratch/kill"
 git_killing after push "$scratch/kill"
 sed -i "$drop" "$scratch/kill/git"
-KNOWLEDGE_ROLE=approver run_killed "$scratch/kill" "$AUTO" --repo "$A" || true
+KNOWLEDGE_ROLE=approver run_killed "$scratch/kill" "$AUTO" --repo "$A" || bad "a dropped connection exits 0"
 check "a landed last retry is reported as approved" test "$(alerts '^Auto-approved') $(alerts '^Could not')" = "1 0"
 
 # Two runs never overlap.
@@ -180,12 +182,12 @@ check "a second run does nothing" grep -q 'another run is still going' "$scratch
 
 # A commit with thousands of files is still alerted, with a cut file list.
 one_rule
-NOTIFY_FAIL=1 run_auto || true
+NOTIFY_FAIL=1 must_run_auto
 mkdir -p "$A/many"
 (cd "$A/many" && seq -f 'a-long-file-name-that-fills-the-argument-%05g' 4500 | xargs touch)
 commit_fixture "$A" "Approve 20261113-m1-rule"
 KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
-run_auto || true
+must_run_auto
 check "huge commit: both commits are alerted" test "$(alerts '^Auto-approved: 20261113-m1-rule')" -eq 2
 
 require_no_failures

@@ -188,7 +188,7 @@ delete_branch_rejected() {
   check "${FUNCNAME[0]}" rejected
 }
 other_branch_rejected() {
-  git -C "$work" push -q origin main:refs/heads/side >/dev/null 2>&1 || true # no role: denied, ignore
+  if git -C "$work" push -q origin main:refs/heads/side >/dev/null 2>&1; then bad "a push with no role is denied"; fi
   echo y >"$work/knowledge/inbox/j.md"; commit add
   push owner testhost main:refs/heads/side
   check "${FUNCNAME[0]}" rejected

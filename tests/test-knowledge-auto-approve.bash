@@ -30,12 +30,12 @@ check "stale proposal stays in the inbox" bash -c \
   'git -C "$1" ls-tree --name-only main knowledge/inbox/ | grep -q 20261113-m1-stale' _ "$server"
 check "stale proposal not approved" bash -c '! git -C "$1" log main --format=%s | grep -q "^Approve"' _ "$server"
 check "stale proposal alerts" grep -q '^Could not auto-approve 20261113-m1-stale' "$ALERT_LOG"
-run_auto || true
+must_run_auto
 check "unchanged stale proposal alerts only once" test "$(grep -c '^Could not auto-approve' "$ALERT_LOG")" -eq 1
 proposal 20261113-m1-stale agents/AGENTS.md "old line" "fixed line" >"$A/knowledge/inbox/20261113-m1-stale.md"
 git -C "$A" commit -qam "Proposal: 20261113-m1-stale"
 KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
-run_auto || true
+must_run_auto
 check "a changed proposal is retried and approved" test "$(git -C "$server" show main:agents/AGENTS.md)" = "fixed line"
 
 # A proposal whose id does not match its file name is refused, alerted once, and does not block the
@@ -50,9 +50,9 @@ run_auto || bad "auto-approve exits 0 with a mismatched id"
 check "a bad proposal does not block later ones" test "$(git -C "$server" show main:agents/AGENTS.md)" = "after the bad one"
 check "the mismatched proposal is alerted" grep -q '^Could not auto-approve 20261113-m1-aaa-other' "$ALERT_LOG"
 # The second run retries once, because the approval above changed the target file.
-run_auto || true
+must_run_auto
 alerts_after="$(grep -c '^Could not auto-approve' "$ALERT_LOG")"
-run_auto || true
+must_run_auto
 check "an unchanged refused proposal alerts no more" test "$(grep -c '^Could not auto-approve' "$ALERT_LOG")" -eq "$alerts_after"
 
 # A failed push is retried on the next run and raises no refusal alert.
@@ -66,7 +66,7 @@ check "failed push approves nothing" bash -c '! git -C "$1" log main --format=%s
 check "failed push is not recorded as a refusal" test ! -s "$A/.git/knowledge-auto-approve.failed"
 check "failed push raises no refusal alert" bash -c '! grep -q "^Could not auto-approve" "$1"' _ "$ALERT_LOG"
 mv -f "$server/hooks/pre-receive.real" "$server/hooks/pre-receive"
-run_auto || true
+must_run_auto
 check "the next run approves after a failed push" test "$(git -C "$server" show main:agents/AGENTS.md)" = "new line"
 
 # A hunk that holds more lines than its header says is refused, not applied short.
@@ -94,10 +94,10 @@ done <<<"$input"
 exec "$(dirname "$0")/pre-receive.real" <<<"$input"
 HOOK
 chmod +x "$server/hooks/pre-receive"
-for _ in 1 2 3 4 5; do run_auto || true; done
+for _ in 1 2 3 4 5; do must_run_auto; done
 check "five rejected pushes are retried without an alert" bash -c '! grep -q "^Could not auto-approve" "$1"' _ "$ALERT_LOG"
 check "the later proposal waits while the first is retried" test "$(git -C "$server" show main:agents/AGENTS.md)" = "old line"
-run_auto || true
+must_run_auto
 check "the sixth rejected push is refused and alerted" grep -q '^Could not auto-approve 20261113-m1-aaa' "$ALERT_LOG"
 check "the later proposal is approved after the refusal" \
   test "$(git -C "$server" show main:agents/AGENTS.md)" = "after the rejected one"
@@ -105,14 +105,15 @@ check "the later proposal is approved after the refusal" \
 # A held lock stops the run without recording a refusal; the next run approves.
 fresh
 add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"
-flock "$A/.git/knowledge.lock" sleep 4 &
+flock "$A/.git/knowledge.lock" sh -c 'touch "$1"; while [ -e "$1" ]; do sleep 0.1; done' _ "$scratch/locked" &
 locker=$!
-sleep 0.5
+while [ ! -e "$scratch/locked" ]; do sleep 0.1; done
 KNOWLEDGE_LOCK_WAIT=1 run_auto || bad "auto-approve exits 0 while the lock is held"
 check "held lock approves nothing" bash -c '! git -C "$1" log main --format=%s | grep -q "^Approve"' _ "$server"
 check "held lock records no refusal" test ! -s "$A/.git/knowledge-auto-approve.failed"
+rm "$scratch/locked"
 wait "$locker"
-run_auto || true
+must_run_auto
 check "the next run approves after the lock is free" test "$(git -C "$server" show main:agents/AGENTS.md)" = "new line"
 
 # Without an approver key or KNOWLEDGE_OWNER_SSH, nothing happens.
@@ -174,7 +175,7 @@ check "unsent local commits count as transient" grep -qx '20261209-m1-held 1' "$
 # rule files git lists and the report path are alerted; CHECK is critical.
 fresh
 add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"
-run_auto || true
+must_run_auto
 : >"$ALERT_LOG"
 export PROMPT_COPY="$scratch/prompt-seen"
 agent_check='cat >"$PROMPT_COPY"; echo "VERDICT: CHECK - one rule to read"; echo "Details."'
@@ -423,8 +424,9 @@ if mise="$(command -v mise)"; then
   KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
   ln -sf "$mise" "$shims/jq"
   export MISE_TRUSTED_CONFIG_PATHS="$scratch"
-  (cd "$A" && "$shims/jq" -n 1 >/dev/null 2>&1) || true
-  check "the hostile mise.toml works on an unprotected shim" test -e "$tripped"
+  shim_status=0
+  (cd "$A" && "$shims/jq" -n 1 >/dev/null 2>&1) || shim_status=$?
+  check "the hostile mise.toml works on an unprotected shim (exit $shim_status)" test -e "$tripped"
   rm -f "$tripped"
   # Put the shims first, the worst case for a run by hand.
   PATH="$shims:$PATH" run_auto || bad "auto-approve exits 0 beside a hostile mise.toml"

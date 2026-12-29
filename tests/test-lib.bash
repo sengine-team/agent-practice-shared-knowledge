@@ -79,6 +79,9 @@ capture_cli() {
   out="$("$@" 2>"$stderr")" || code=$?
 }
 
+# count_matches PATTERN [FILE]: grep exits 1 when it counts none, which is an answer here.
+count_matches() { grep -c -- "$@" || [ "$?" -eq 1 ]; }
+
 not() {
   ! "$@"
 }

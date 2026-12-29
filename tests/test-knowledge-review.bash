@@ -391,17 +391,17 @@ approve_refuses_targets_outside_allow_list
 # The approver key pushes only what knowledge-review makes; the hook rebuilds each commit.
 approver_role_pushes_approvals() {
   local before
-  KNOWLEDGE_ROLE=approver "$REVIEW" --repo "$A" approve 20261029-m1-good >/dev/null 2>"$scratch/err" || true
+  KNOWLEDGE_ROLE=approver "$REVIEW" --repo "$A" approve 20261029-m1-good >/dev/null 2>"$scratch/err" || bad "${FUNCNAME[0]} approve exits 0"
   check "${FUNCNAME[0]} approve accepted" bash -c "git -C '$server' log main --format=%s | grep -qx 'Approve 20261029-m1-good'"
   mkdir -p "$A/knowledge/inbox"
   proposal 20261029-m1-other agents/AGENTS.md >"$A/knowledge/inbox/20261029-m1-other.md"
   commit_and_push "$A" prop
-  KNOWLEDGE_ROLE=approver "$REVIEW" --repo "$A" reject 20261029-m1-other "not now" >/dev/null 2>"$scratch/rej" || true
+  KNOWLEDGE_ROLE=approver "$REVIEW" --repo "$A" reject 20261029-m1-other "not now" >/dev/null 2>"$scratch/rej" || bad "${FUNCNAME[0]} reject exits 0"
   check "${FUNCNAME[0]} reject accepted" bash -c "git -C '$server' log main --format=%s | grep -qx 'Reject 20261029-m1-other'"
   mkdir -p "$A/knowledge/inbox"
   skill_proposal 20261029-m1-skill $'## Decision\n\nUse yazi.\n' >"$A/knowledge/inbox/20261029-m1-skill.md"
   commit_and_push "$A" prop
-  KNOWLEDGE_ROLE=approver "$REVIEW" --repo "$A" approve 20261029-m1-skill >/dev/null 2>&1 || true
+  KNOWLEDGE_ROLE=approver "$REVIEW" --repo "$A" approve 20261029-m1-skill >/dev/null 2>&1 || bad "${FUNCNAME[0]} skill approve exits 0"
   check "${FUNCNAME[0]} skill approve accepted" bash -c "git -C '$server' log main --format=%s | grep -qx 'Approve 20261029-m1-skill'"
   before="$(git -C "$server" rev-parse main)"
   check "${FUNCNAME[0]} local in step" test "$(git -C "$A" rev-parse HEAD)" = "$before"
@@ -520,7 +520,7 @@ approve_reinstalls_instructions() {
   proposal 20261029-m1-proj agents/projects/p.md "old line" "new line" >"$A/knowledge/inbox/20261029-m1-proj.md"
   commit_and_push "$A" prop
   : >"$scratch/iai.log"
-  PATH="$bin:$PATH" "$REVIEW" --repo "$A" approve 20261029-m1-proj >/dev/null 2>&1 || true
+  PATH="$bin:$PATH" "$REVIEW" --repo "$A" approve 20261029-m1-proj >/dev/null 2>&1 || bad "${FUNCNAME[0]} project approve exits 0"
   check "${FUNCNAME[0]} not for a project note" test ! -s "$scratch/iai.log"
 }
 

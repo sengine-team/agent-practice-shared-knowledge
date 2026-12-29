@@ -365,7 +365,7 @@ propose_failed_commit_preserves_cases_and_staging() {
   check "${FUNCNAME[0]} status preserved" test "$(git -C "$A" status --porcelain)" = "$before"
   check "${FUNCNAME[0]} case preserved" test "$(cat "$A/agents/cases/new-case.md")" = 'new case'
   check "${FUNCNAME[0]} no commit" test "$(commits)" -eq 1
-  check "${FUNCNAME[0]} no index debris" test -z "$(compgen -G "$A/.git/knowledge-proposal-index.*" || true)"
+  check "${FUNCNAME[0]} no index debris" not compgen -G "$A/.git/knowledge-proposal-index.*"
 }
 
 propose_refuses_invalid_change() {
@@ -813,7 +813,7 @@ FAKE
   check "${FUNCNAME[0]} --project exit 0" test "$code" -eq 0
   check "${FUNCNAME[0]} every --all line still printed" \
     bash -c '! grep -vxFf <(printf "%s\n" "$1") "$2" | grep -q .' _ "$out" "$scratch/all-sem"
-  n="$(grep -c ' \[p\]: ' <<<"$out" || true)"
+  n="$(count_matches ' \[p\]: ' <<<"$out")"
   check "${FUNCNAME[0]} p-tagged lines present" test "$n" -ge 1
   check "${FUNCNAME[0]} semantic-only p fact present" grep -q '^p21 \[p\]: ' <<<"$out"
   check "${FUNCNAME[0]} p-tagged lines come first" test "$(head -n "$n" <<<"$out" | grep -c ' \[p\]: ')" -eq "$n"
@@ -896,7 +896,7 @@ search_boost_on_fts5_path() {
   printf '%s\n' "$out" >"$scratch/fts-all"
   run search --project p quartz
   check "${FUNCNAME[0]} --project exit 0" test "$code" -eq 0
-  n="$(grep -c ' \[p\]: ' <<<"$out" || true)"
+  n="$(count_matches ' \[p\]: ' <<<"$out")"
   check "${FUNCNAME[0]} p-tagged lines present" test "$n" -ge 1
   check "${FUNCNAME[0]} p-tagged lines come first" test "$(head -n "$n" <<<"$out" | grep -c ' \[p\]: ')" -eq "$n"
   check "${FUNCNAME[0]} every --all line still printed" \

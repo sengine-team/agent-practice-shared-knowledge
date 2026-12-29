@@ -52,7 +52,7 @@ fresh() {
   git -C "$B" config user.name 'Synthetic Sync'
   git -C "$B" config user.email "$OWNER_EMAIL"
   git -C "$B" config knowledge.regenerateInstructions true
-  git -C "$A" branch -q --set-upstream-to=origin/main main 2>/dev/null || true
+  git -C "$A" branch -q --set-upstream-to=origin/main main
 }
 
 stub() { # stub NAME  (body on stdin) -> records "NAME args" in $calls

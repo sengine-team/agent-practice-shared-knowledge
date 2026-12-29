@@ -109,13 +109,12 @@ owner_pin_adds_verify_required() {
 
 listed_owner_keys_require_verification() {
   local listed_keys="$scratch/listed-keys" listed_conf="$scratch/listed.conf"
-  mkdir "$listed_keys" || return 1
   local -a names=(owner-key-a owner-key-b owner-key-c)
   local -a blobs=("${security_key#* }"
     AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIBlftpxzlc3SdlOO8iPi5Mgoe/GVsOG7WN+LpfEj9CRHAAAABHNzaDo=
     AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIP8n+ynIIMT6ABwbPo+eLx8KtqAKKmgOHVWXRo1MZbD9AAAABHNzaDo=)
   local type="${security_key%% *}" fingerprints="" fingerprint i
-  cp "$scratch/agent.pub" "$listed_keys/demo-client.pub" || return 1
+  mkdir "$listed_keys" && cp "$scratch/agent.pub" "$listed_keys/demo-client.pub" || return 1
   for i in "${!names[@]}"; do
     printf '%s %s\n' "$type" "${blobs[i]}" >"$listed_keys/${names[i]}.pub" || return 1
     fingerprint="$(key_fingerprint "$listed_keys/${names[i]}.pub")" || return 1
@@ -226,6 +225,7 @@ existing_repo_content_kept() {
 mirror_setup() {
   rm -rf "$scratch/gh.git" "$scratch/w2"
   run_install || return 1
+  [ -z "$(git -C "$repo" remote)" ] || return 1
   git init -q --bare -b main "$scratch/gh.git"
   git -C "$scratch/gh.git" config receive.autogc false
   git init -q -b main "$scratch/w2"
@@ -236,7 +236,6 @@ mirror_setup() {
 
 post_receive_mirrors_when_remote_configured() {
   mirror_setup || return 1
-  git -C "$repo" remote remove mirror 2>/dev/null || true
   git -C "$repo" remote add mirror "$scratch/gh.git"
   git -C "$scratch/w2" push -q "$repo" main
   [ "$(git -C "$scratch/gh.git" rev-parse main)" = "$(git -C "$scratch/w2" rev-parse main)" ]
@@ -244,7 +243,6 @@ post_receive_mirrors_when_remote_configured() {
 
 post_receive_noop_without_mirror() {
   mirror_setup || return 1
-  git -C "$repo" remote remove mirror 2>/dev/null || true
   git -C "$scratch/w2" push -q "$repo" main || return 1
   [ ! -s "$repo/mirror.log" ]
 }
@@ -254,14 +252,12 @@ post_receive_mirror_push_times_out() {
   local slow="$scratch/slow-ssh"
   printf '#!/usr/bin/env bash\nsleep 30\n' >"$slow"
   chmod +x "$slow"
-  git -C "$repo" remote remove mirror 2>/dev/null || true
   git -C "$repo" remote add mirror "ssh://mirror.invalid/x.git"
   git -C "$repo" config core.sshCommand "$slow"
   git -C "$repo" config knowledge.mirrorTimeout 2
   local start=$SECONDS
   git -C "$scratch/w2" push -q "$repo" main || return 1
-  local took=$((SECONDS - start))
-  [ "$took" -lt 10 ] || { echo "push took ${took}s" >&2; return 1; }
+  ((SECONDS - start < 10)) || { echo "push took $((SECONDS - start))s" >&2; return 1; }
   grep -q 'mirror push failed' "$repo/mirror.log" && grep -q 'timed out' "$repo/mirror.log"
 }
 
@@ -398,13 +394,21 @@ plan_never_gives_the_account_home_or_keys() {
 }
 
 plan_modes_not_writable_by_account() {
+  local mode path
   print_plan || return 1
-  [ "$(plan_mode "$H")" = 0755 ] && [ "$(plan_mode "$H/.ssh")" = 0755 ] &&
-    [ "$(plan_mode "$H/.ssh/authorized_keys")" = 0644 ] &&
-    [ "$(plan_mode "$H/git-shell-commands")" = 0755 ] &&
-    [ "$(plan_mode "$H/git-shell-commands/knowledge-shell")" = 0755 ] &&
-    [ "$(plan_mode "$repo/hooks")" = 0755 ] && [ "$(plan_mode "$repo/hooks/pre-receive")" = 0755 ] &&
-    [ "$(plan_mode "$repo/config")" = 0644 ] && [ "$(plan_mode "$H/mirror-key")" = 0700 ]
+  while read -r mode path; do
+    [ "$(plan_mode "$path")" = "$mode" ] || { echo "not mode $mode: $path" >&2; return 1; }
+  done <<EOF
+0755 $H
+0755 $H/.ssh
+0644 $H/.ssh/authorized_keys
+0755 $H/git-shell-commands
+0755 $H/git-shell-commands/knowledge-shell
+0755 $repo/hooks
+0755 $repo/hooks/pre-receive
+0644 $repo/config
+0700 $H/mirror-key
+EOF
 }
 
 no_account_install_applies_plan_modes() {
