@@ -116,3 +116,9 @@ git -C "$scratch/shared" remote add origin example.invalid:facts.git
 mkdir -p "$HOME/.agents"
 ln -s "$scratch/shared" "$HOME/.agents/common"
 expect_exit 3 --cli-only
+# A plain folder is not a checkout that synced, even inside a repository that has a remote.
+rm "$HOME/.agents/common"
+mkdir "$HOME/.agents/common"
+git init -q "$HOME"
+git -C "$HOME" remote add origin example.invalid:dotfiles.git
+run --cli-only >/dev/null

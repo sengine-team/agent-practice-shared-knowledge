@@ -141,7 +141,7 @@ mode=$(
 ) || mode=''
 synced=false
 [[ ! -e ${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/knowledge-sync.timer ]] || synced=true
-[[ -z $(git -C "$HOME/.agents/common" remote 2>/dev/null) ]] || synced=true
+[[ ! -e $HOME/.agents/common/.git || -z $(git -C "$HOME/.agents/common" remote 2>/dev/null) ]] || synced=true
 if [[ $mode == off && $synced == true ]]; then
   printf 'install: WARNING: sync is off, but this machine synced before. New facts stay on this machine\n' >&2
   printf 'install: until you run: agent-knowledge setup --adopt --sync on-write --transport managed (see docs/install.md)\n' >&2
