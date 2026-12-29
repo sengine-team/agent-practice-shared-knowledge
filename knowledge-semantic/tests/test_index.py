@@ -11,14 +11,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from knowledge_semantic.contracts import SearchFocus
+from knowledge_semantic.contracts import IndexNotReadyError, SearchFocus
 from knowledge_semantic.index import (
     Index,
-    IndexNotReadyError,
-    RefreshCounts,
     default_db_path,
     head_commit,
 )
+from knowledge_semantic.refresh_plan import RefreshCounts
 from tests.fakes import (
     FakeEmbedder,
     RankedEmbedder,
@@ -600,9 +599,7 @@ def test_second_opener_of_an_old_db_loses_the_alter_race_quietly(
             other.execute("ALTER TABLE facts ADD COLUMN project TEXT")
         conn.execute("ALTER TABLE facts ADD COLUMN project TEXT")
 
-    monkeypatch.setattr(
-        "knowledge_semantic.index.Index._write", staticmethod(other_process_wins)
-    )
+    monkeypatch.setattr("knowledge_semantic.database.write", other_process_wins)
     Index(path)  # must not raise "duplicate column name"
     assert "project" in _columns(path)
 
@@ -620,6 +617,6 @@ def test_alter_failure_with_the_column_still_missing_is_raised(
         msg = "database is locked"
         raise sqlite3.OperationalError(msg)
 
-    monkeypatch.setattr("knowledge_semantic.index.Index._write", staticmethod(locked))
+    monkeypatch.setattr("knowledge_semantic.database.write", locked)
     with pytest.raises(sqlite3.OperationalError, match="locked"):
         Index(path)

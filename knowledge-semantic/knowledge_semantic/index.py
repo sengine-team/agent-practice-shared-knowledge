@@ -5,17 +5,26 @@ from __future__ import annotations
 import os
 import sqlite3
 import subprocess
-import sys
 import threading
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, final
+from typing import TYPE_CHECKING, final
 
 import numpy as np
 
-from knowledge_semantic.contracts import IndexNotReadyError, SearchFocus
+from knowledge_semantic.contracts import SearchFocus
+from knowledge_semantic.database import (
+    SCHEMA,
+    SET_META,
+    UNPUBLISH,
+    add_metadata_columns,
+    write,
+)
 from knowledge_semantic.facts import GIT_TIMEOUT_SECONDS, read_committed_facts
+from knowledge_semantic.file_lock import lock_exclusive, unlock_exclusive
+from knowledge_semantic.ranking import SearchResponse, Snapshot, rank
+from knowledge_semantic.refresh_plan import RefreshCounts, RefreshPlan, plan_refresh
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -23,106 +32,8 @@ if TYPE_CHECKING:
     from knowledge_semantic.embedder import Embedder
     from knowledge_semantic.facts import Fact
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS facts (
-    slug TEXT PRIMARY KEY,
-    sha TEXT NOT NULL,
-    first TEXT NOT NULL,
-    project TEXT,
-    scope TEXT,
-    dim INTEGER NOT NULL,
-    vector BLOB NOT NULL
-);
-CREATE TABLE IF NOT EXISTS meta (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
-"""
-
 CHUNK_SIZE = 32
 _SNAPSHOT_FORMAT = "1"
-_UNPUBLISH = "DELETE FROM meta WHERE key = 'commit'"
-
-
-def _lock_exclusive(lock: IO[bytes]) -> None:
-    """Block until this process holds the refresh lock.
-
-    The lock file stays on disk so every writer locks the same file. POSIX locks
-    the inode. Windows locks the first byte, which is the cross-process lock
-    msvcrt provides.
-    """
-    if sys.platform == "win32":
-        import msvcrt
-
-        lock.seek(0, os.SEEK_END)
-        if lock.tell() == 0:
-            lock.write(b"\0")
-            lock.flush()
-        lock.seek(0)
-        # LK_LOCK gives up after about 10 seconds. A refresh can hold the lock
-        # longer, so keep asking until this process owns the byte.
-        while True:
-            try:
-                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-                return
-            except OSError:
-                lock.seek(0)
-    import fcntl
-
-    fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-
-
-def _unlock_exclusive(lock: IO[bytes]) -> None:
-    if sys.platform == "win32":
-        import msvcrt
-
-        lock.seek(0)
-        msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
-        return
-    import fcntl
-
-    fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
-
-
-_SET_META = "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)"
-_BUMP_GENERATION = (
-    "INSERT INTO meta (key, value) VALUES ('generation', '1') "
-    "ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1"
-)
-
-
-@dataclass(frozen=True, slots=True)
-class RefreshCounts:
-    added: int = 0
-    updated: int = 0
-    removed: int = 0
-    unchanged: int = 0
-
-
-@dataclass(frozen=True, slots=True)
-class _RefreshPlan:
-    to_embed: list[Fact]
-    to_retag: list[Fact]
-    to_remove: list[str]
-    counts: RefreshCounts
-
-
-@dataclass(frozen=True, slots=True)
-class SearchResult:
-    slug: str
-    first: str
-    score: float
-    project: str | None = None
-    scope: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class SearchResponse:
-    """Results and metadata from one published snapshot."""
-
-    commit: str | None
-    results: list[SearchResult]
-    model: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,18 +43,6 @@ class IndexState:
     commit: str | None
     model: str | None
     facts: int
-
-
-@dataclass(frozen=True, slots=True)
-class _Snapshot:
-    key: tuple[str, str, str | None]
-    commit: str
-    model: str
-    slugs: list[str]
-    firsts: list[str]
-    projects: list[str | None]
-    scopes: list[str | None]
-    matrix: NDArray[np.float32]
 
 
 def default_db_path() -> Path:
@@ -167,7 +66,7 @@ def head_commit(repo: Path) -> str:
 class Index:
     def __init__(self, path: Path | None = None) -> None:
         self.path: Path = path if path is not None else default_db_path()
-        self._cache: _Snapshot | None = None
+        self._cache: Snapshot | None = None
         self.matrix_loads: int = 0  # how many times the matrix was rebuilt from SQLite
         self._cache_lock: threading.Lock = threading.Lock()
         state_dir = self.path.parent
@@ -176,43 +75,7 @@ class Index:
         with closing(self._connect()) as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
-            self._add_metadata_columns(conn)
-
-    @staticmethod
-    def _add_metadata_columns(conn: sqlite3.Connection) -> None:
-        """Upgrade older databases and force a metadata refresh."""
-        missing = [
-            column
-            for column in ("project", "scope")
-            if not Index._has_column(conn, column)
-        ]
-        if not missing:
-            return
-        try:
-            Index._write(
-                conn,
-                [
-                    *[
-                        (f"ALTER TABLE facts ADD COLUMN {column} TEXT", ())
-                        for column in missing
-                    ],
-                    # Without a stored commit the next check refreshes, which fills project.
-                    (_UNPUBLISH, ()),
-                ],
-            )
-        except sqlite3.OperationalError:
-            # Another process may have upgraded the database first: its ALTER wins and
-            # ours fails with "duplicate column name". Re-raise only if the column is
-            # still missing, so a real failure (a lock, a full disk) is not hidden.
-            if any(not Index._has_column(conn, column) for column in missing):
-                raise
-
-    @staticmethod
-    def _has_column(conn: sqlite3.Connection, column: str) -> bool:
-        columns: list[tuple[int, str]] = [
-            (row[0], row[1]) for row in conn.execute("PRAGMA table_info(facts)")
-        ]
-        return any(name == column for _, name in columns)
+            add_metadata_columns(conn)
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.path, timeout=30, isolation_level=None)
@@ -255,11 +118,11 @@ class Index:
             path.with_name(path.name + ".refresh.lock").open("a+b") as lock,
             closing(self._connect()) as conn,
         ):
-            _lock_exclusive(lock)
+            lock_exclusive(lock)
             try:
                 return self._refresh_locked(repo, embedder, conn)
             finally:
-                _unlock_exclusive(lock)
+                unlock_exclusive(lock)
 
     def _refresh_locked(
         self, repo: Path, embedder: Embedder, conn: sqlite3.Connection
@@ -278,7 +141,7 @@ class Index:
             and meta.get("model") == model
         )
 
-        plan = self._plan_refresh(facts, stored_rows, same_model=same_model)
+        plan = plan_refresh(facts, stored_rows, same_model=same_model)
         if not same_model:
             self._reset_model(conn, model)
         self._checkpoint_vectors(
@@ -287,56 +150,15 @@ class Index:
         self._publish_refresh(conn, commit, plan)
         return plan.counts
 
-    @staticmethod
-    def _plan_refresh(
-        facts: list[Fact],
-        stored_rows: list[tuple[str, str, str, str | None, str | None]],
-        *,
-        same_model: bool,
-    ) -> _RefreshPlan:
-        stored = {
-            slug: (sha, first, project, scope)
-            for slug, sha, first, project, scope in stored_rows
-        }
-        to_embed: list[Fact] = []
-        to_retag: list[Fact] = []
-        added = updated = unchanged = 0
-        for fact in facts:
-            previous = stored.get(fact.slug)
-            if previous is None:
-                added += 1
-                to_embed.append(fact)
-                continue
-
-            sha, first, project, scope = previous
-            if not same_model or (sha != fact.sha and sha != fact.raw_sha):
-                updated += 1
-                to_embed.append(fact)
-            else:
-                unchanged += 1
-                if (
-                    sha != fact.sha
-                    or first != fact.first
-                    or project != fact.project
-                    or scope != fact.scope
-                ):
-                    to_retag.append(fact)
-
-        current = {fact.slug for fact in facts}
-        gone = [slug for slug in stored if slug not in current]
-        counts = RefreshCounts(added, updated, len(gone), unchanged)
-        # A model reset removes the stale rows before any vectors are written.
-        return _RefreshPlan(to_embed, to_retag, gone if same_model else [], counts)
-
     def _reset_model(self, conn: sqlite3.Connection, model: str) -> None:
         # Replace the model and clear its publication in the same write.
-        self._write(
+        write(
             conn,
             [
                 ("DELETE FROM facts", ()),
-                (_UNPUBLISH, ()),
-                (_SET_META, ("model", model)),
-                (_SET_META, ("snapshot_format", _SNAPSHOT_FORMAT)),
+                (UNPUBLISH, ()),
+                (SET_META, ("model", model)),
+                (SET_META, ("snapshot_format", _SNAPSHOT_FORMAT)),
             ],
         )
 
@@ -372,11 +194,11 @@ class Index:
             ]
             if start == 0 and unpublish_first:
                 # Unpublish in the same transaction as the first changed vectors.
-                statements.insert(0, (_UNPUBLISH, ()))
-            self._write(conn, statements)
+                statements.insert(0, (UNPUBLISH, ()))
+            write(conn, statements)
 
     def _publish_refresh(
-        self, conn: sqlite3.Connection, commit: str, plan: _RefreshPlan
+        self, conn: sqlite3.Connection, commit: str, plan: RefreshPlan
     ) -> None:
         statements: list[tuple[str, tuple[object, ...]]] = [
             ("DELETE FROM facts WHERE slug = ?", (slug,)) for slug in plan.to_remove
@@ -388,25 +210,10 @@ class Index:
             )
             for fact in plan.to_retag
         )
-        statements.append((_SET_META, ("commit", commit)))
-        self._write(conn, statements)
+        statements.append((SET_META, ("commit", commit)))
+        write(conn, statements)
 
-    @staticmethod
-    def _write(
-        conn: sqlite3.Connection, statements: list[tuple[str, tuple[object, ...]]]
-    ) -> None:
-        """Run statements in one transaction and bump the generation."""
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            for sql, params in statements:
-                conn.execute(sql, params)
-            conn.execute(_BUMP_GENERATION)
-        except BaseException:
-            conn.execute("ROLLBACK")
-            raise
-        conn.execute("COMMIT")
-
-    def _snapshot(self) -> _Snapshot | None:
+    def _snapshot(self) -> Snapshot | None:
         """One consistent read of meta and vectors; the matrix is reused while the key holds."""
         with closing(self._connect()) as conn:
             conn.execute("BEGIN")
@@ -432,7 +239,7 @@ class Index:
             if rows
             else np.zeros((0, 0), dtype=np.float32)
         )
-        snap = _Snapshot(
+        snap = Snapshot(
             key,
             key[0],
             key[1],
@@ -454,40 +261,9 @@ class Index:
         embedder: Embedder,
         focus: SearchFocus | None = None,
     ) -> SearchResponse:
-        """Top k by similarity; with a project, its facts from the top 2k come first.
-
-        The first k results are never hidden: the project's facts lead, then the
-        remaining first-k results follow in rank order.
-        """
+        """Top k facts by similarity; the focus's facts lead."""
         snap = self._snapshot()
         if snap is None:
             return SearchResponse(None, [])
-        if snap.model != embedder.model_name:
-            msg = "index was built with a different model"
-            raise IndexNotReadyError(msg)
-        if not snap.slugs:
-            return SearchResponse(snap.commit, [], snap.model)
-        query_vec = embedder.embed([query])[0]
-        if query_vec.shape[0] != snap.matrix.shape[1]:
-            msg = "query dimension does not match the index; refresh required"
-            raise IndexNotReadyError(msg)
-        scores = snap.matrix @ query_vec
-        ranked = [int(i) for i in np.argsort(-scores, kind="stable")[: 2 * k]]
         target_scope = (focus if focus is not None else SearchFocus()).target_scope()
-        if target_scope is None:
-            chosen = ranked[:k]
-        else:
-            chosen = [j for j in ranked if snap.scopes[j] == target_scope] + [
-                j for j in ranked[:k] if snap.scopes[j] != target_scope
-            ]
-        results = [
-            SearchResult(
-                snap.slugs[j],
-                snap.firsts[j],
-                round(float(scores[j]), 4),
-                snap.projects[j],
-                snap.scopes[j],
-            )
-            for j in chosen
-        ]
-        return SearchResponse(snap.commit, results, snap.model)
+        return rank(snap, query, k, embedder, target_scope)

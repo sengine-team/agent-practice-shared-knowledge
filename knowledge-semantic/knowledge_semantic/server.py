@@ -220,6 +220,7 @@ class Handler(BaseHTTPRequestHandler):
 
     @override
     def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
+        del size  # http.server passes only the code.
         log.info(
             "%s %s -> %s",
             getattr(self, "command", "?"),

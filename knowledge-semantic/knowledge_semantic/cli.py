@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import logging
 import signal
+import sqlite3
+import subprocess
 import sys
 import threading
 import urllib.request
@@ -24,6 +26,16 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 DEFAULT_PORT = 8765
+# What a bad repo, database, model or index raises. Anything else is a bug: it keeps its
+# traceback, and Python exits 1 for it too.
+_REPORTED_ERRORS = (
+    ImportError,
+    OSError,
+    RuntimeError,
+    ValueError,
+    sqlite3.Error,
+    subprocess.SubprocessError,
+)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -117,7 +129,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         for r in index.search(" ".join(args.query), args.k, embedder).results:
             print(f"{r.slug}: {r.first}  ({r.score})")
-    except Exception as exc:
+    except _REPORTED_ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0
