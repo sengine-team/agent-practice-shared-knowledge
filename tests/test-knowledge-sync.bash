@@ -524,6 +524,72 @@ untracked_file_outside_knowledge_is_kept() {
   check "${FUNCNAME[0]} HEAD unchanged" test "$(git -C "$B" rev-parse HEAD)" = "$head"
   check "${FUNCNAME[0]} no conflict branch" test -z "$(conflict_ref)"
 }
+# A server that cannot run its checks says so; the client keeps everything and waits.
+count_server_pushes() { # [N]: record each push; on push N the real hook cannot run its checks
+  mv "$server/hooks/pre-receive" "$server/hooks/pre-receive.real"
+  cat >"$server/hooks/pre-receive" <<EOF
+#!/bin/sh
+echo >>"$scratch/pushes"
+[ "\$(wc -l <"$scratch/pushes")" -ne ${1:-0} ] || export TMPDIR=/nonexistent
+exec "\$(dirname "\$0")/pre-receive.real"
+EOF
+  chmod +x "$server/hooks/pre-receive"
+  : >"$scratch/pushes"
+}
+stops_and_alerts_on_third() { # LABEL: three runs against a server that cannot check the push
+  local head main i
+  head="$(git -C "$B" rev-parse HEAD)" main="$(server_main)"
+  recording_notify
+  : >"$calls"
+  count_server_pushes
+  for i in 1 2; do sync "$B"; done
+  check "$1 no alert after 2 runs" not_grep 'Knowledge sync stuck' "$calls"
+  sync "$B"
+  check "$1 alerts on the 3rd run" grep -qF 'Knowledge sync stuck on testhost' "$calls"
+  check "$1 pushes once a run" test "$(wc -l <"$scratch/pushes")" -eq 3
+  check "$1 exit 2" test "$code" -eq 2
+  check "$1 says the commits are kept" grep -qF 'local commits kept' "$scratch/sync.out"
+  check "$1 keeps local main" test "$(git -C "$B" rev-parse HEAD)" = "$head"
+  check "$1 leaves the server main" test "$(server_main)" = "$main"
+  check "$1 makes no conflict branch" test -z "$(conflict_ref)$(git -C "$B" for-each-ref refs/knowledge-sync)"
+}
+server_problem_keeps_local_commits() {
+  git -C "$B" config color.remote always
+  fact 2 x >"$B/knowledge/facts/good.md"
+  commit_fixture "$B" "good fact"
+  cat >"$stubs/awk" <<EOF
+#!/bin/sh
+case "\$*" in *"fact has no frontmatter"*) exit 3 ;; esac
+exec "$(real_command awk)" "\$@"
+EOF
+  chmod +x "$stubs/awk"
+  LANGUAGE=de stops_and_alerts_on_third "${FUNCNAME[0]}"
+  rm "$stubs/awk"
+  sync "$B"
+  check "${FUNCNAME[0]} delivers once the server works" server_has_msg "good fact"
+}
+replayed_push_server_problem_keeps_commits() { # a normal refusal, recovered, then a server problem
+  fact 2 x >"$B/knowledge/facts/good.md" && commit_fixture "$B" "good fact"
+  echo more >>"$B/agents/AGENTS.md" && commit_fixture "$B" "rules edit"
+  count_server_pushes 3
+  sync "$B"
+  check "${FUNCNAME[0]} stops" grep -q 'local commits kept' "$scratch/sync.out"
+  check "${FUNCNAME[0]} keeps the replayed fact" test "$(git -C "$B" log --format=%s origin/main..HEAD)" = "good fact"
+}
+# The one bad commit that gets the phrase too: an approval whose decision file is a folder.
+folder_decision_stops_each_run() {
+  local id=20261029-m1-p
+  printf -- '---\nkind: proposal\nid: %s\ntarget: skill:a:b\n---\n## Decision\ntext\n' "$id" >"$A/knowledge/inbox/$id.md"
+  commit_fixture "$A" proposal
+  KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
+  git -C "$B" pull -q
+  git -C "$B" rm -q "knowledge/inbox/$id.md"
+  mkdir -p "$B/knowledge/decisions/$id.md"
+  echo x >"$B/knowledge/decisions/$id.md/x"
+  commit_fixture "$B" "Approve $id"
+  KNOWLEDGE_ROLE=approver stops_and_alerts_on_third "${FUNCNAME[0]}"
+}
+
 stuck_alert_every_third_exit_2() {
   recording_notify
   : >"$calls"
@@ -818,7 +884,7 @@ for fn in managed_rename_says_how_to_follow push_local_fact pull_remote_fact non
   symlink_commit_set_aside_once copy_like_commit_kept_as_hook_sees_it \
   fetch_times_out_exit_2 push_times_out_exit_2 held_lock_exits_0_untouched \
   untracked_file_appearing_after_start_check_is_kept untracked_file_outside_knowledge_is_kept \
-  stuck_alert_every_third_exit_2 conflict_alert_is_retried_until_delivered conflict_alert_survives_a_failed_reset conflict_alert_is_sent_without_the_lock unwritable_conflict_alert_fails_loudly installer_gets_repo_and_runs_on_decisions; do
+  server_problem_keeps_local_commits folder_decision_stops_each_run replayed_push_server_problem_keeps_commits stuck_alert_every_third_exit_2 conflict_alert_is_retried_until_delivered conflict_alert_survives_a_failed_reset conflict_alert_is_sent_without_the_lock unwritable_conflict_alert_fails_loudly installer_gets_repo_and_runs_on_decisions; do
   with_fresh_repo "$fn"
 done
 

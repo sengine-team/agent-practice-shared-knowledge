@@ -75,8 +75,8 @@ owns = "Test proposal audit, approval, and rejection."
 name = "tests-sync"
 paths = []
 tests = ["tests/test-knowledge-sync.bash"]
-budget_lines = 787
-reason = "684 measured test lines plus 15%, rounded up."
+budget_lines = 850
+reason = "848 measured test lines. Raised from 787, only as far as needed, because new tests of new code cover the client stopping on a server problem."
 owns = "Test managed sync, recovery, and the sync lock."
 
 [[module]]
@@ -461,8 +461,8 @@ owns = "Identify the selected Git worktree, lock cooperating writers, and guard 
 [[module]]
 name = "knowledge-sync"
 paths = ["knowledge-sync/**"]
-budget_lines = 207
-reason = "180 measured lines plus 15%, rounded up."
+budget_lines = 215
+reason = "210 measured lines. Raised from 207, only as far as needed, because new code stops the client when the server cannot check a push."
 owns = "Coordinate checkout locks and synchronize the selected Git branch through its remote."
 capabilities = []
 consumers = []

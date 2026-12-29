@@ -105,6 +105,11 @@ sync_run() {
     elif ! push_output="$(sync_push "$head" 2>&1)"; then
       if sync_retryable_push "$push_output"; then continue; fi
       ak_git_report_remote_output <<<"$push_output"
+      # The server could not check the push. Recovery would set good commits aside, so stop; the
+      # next run tries again. Only a line that starts this way counts: pushed text can quote it.
+      if [[ $transport == managed ]] && grep -q '^remote: knowledge: server problem: ' <<<"$push_output"; then
+        die "the server could not check the push to $remote/$branch; local commits kept"
+      fi
       if [[ $transport == managed ]] && grep -q '^remote: knowledge: ' <<<"$push_output"; then
         sync_managed_recover hook "server rejected a push" "$head" "$upstream" "$recovered" "$push_output"
         recovered=1
