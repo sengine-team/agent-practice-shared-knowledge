@@ -4,9 +4,7 @@
 sync_managed_blob_allowed() {
   local commit="$1" path="$2" fact_dir='knowledge/facts/'
   git cat-file blob "$commit:$path" >"$tmp/blob" || return 1
-  if grep -Iq . "$tmp/blob"; then
-    secret_scan "$tmp/blob" "$path" >/dev/null || return 1
-  fi
+  secret_scan "$tmp/blob" "$path" >/dev/null || return 1
   if [[ $path == "$fact_dir"* && $path == *.md ]]; then
     fact_check "$tmp/blob" >/dev/null || return 1
   fi

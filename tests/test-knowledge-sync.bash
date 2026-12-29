@@ -225,6 +225,14 @@ secret_rejection_keeps_original_locally() {
   check "secret recovery output omits the marker" not grep -qF -- '-----BEGIN PRIVATE KEY-----' "$scratch/sync.out"
 }
 
+binary_secret_rejection_keeps_good_commits() { # the replay gate scans binary files as the server does
+  fact 2 x >"$B/knowledge/facts/good.md"; commit_fixture "$B" "good fact"
+  printf 'a\0\ngh''p_%036d\n' 0 >"$B/blob.bin"; commit_fixture "$B" "binary marker"
+  sync "$B"
+  check "${FUNCNAME[0]} keeps good fact" server_has_msg "good fact"
+  check "${FUNCNAME[0]} skips the binary" not server_has_msg "binary marker"
+}
+
 rebase_conflict_reports_backup_rejection() {
   echo A >>"$A/knowledge/inbox/i.md"
   commit_fixture "$A" "inbox A"
@@ -799,7 +807,7 @@ managed_rename_says_how_to_follow() { # the selected branch is a setting, so the
   check "${FUNCNAME[0]} says how" grep -qF 'run git branch -m main master, then agent-knowledge setup --branch master' "$scratch/sync.out"; }
 for fn in managed_rename_says_how_to_follow push_local_fact pull_remote_fact non_ff_retries_after_rebase \
   rebase_conflict_moves_commits_to_conflict_branch managed_recovery_keeps_head_changed_during_backup hook_reject_keeps_allowed_commits hook_reject_replays_code_commits \
-  identity_rejection_keeps_original_locally secret_rejection_keeps_original_locally \
+  identity_rejection_keeps_original_locally secret_rejection_keeps_original_locally binary_secret_rejection_keeps_good_commits \
   rebase_conflict_reports_backup_rejection invalid_fact_does_not_block_good_fact \
   untracked_files_exit_2_untouched two_recoveries_two_branches \
   long_offline_rebase offline_exit_2_nothing_lost offline_after_fetch_push_fails_exit_2 \
