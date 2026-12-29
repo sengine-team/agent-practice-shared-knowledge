@@ -1,4 +1,19 @@
 #!/usr/bin/env bash
+read_enrolled_key() { # read_enrolled_key FILE NAME -> validates the key; sets the caller's type, blob and fingerprint
+  local pub="$1" name="$2"
+  blob=
+  if ! read -r type blob _ <"$pub" && [ -z "$blob" ]; then
+    fail "could not read $name.pub"
+  fi
+  case "$type" in
+    ssh-ed25519 | sk-ssh-ed25519@openssh.com | ecdsa-sha2-nistp256 | sk-ecdsa-sha2-nistp256@openssh.com | ssh-rsa) ;;
+    *) fail "$name.pub does not start with a known key type" ;;
+  esac
+  [[ "$blob" =~ ^[A-Za-z0-9+/]+=*$ ]] || fail "invalid public key in $name.pub"
+  fingerprint="$(printf '%s %s\n' "$type" "$blob" | ssh-keygen -l -E sha256 -f - 2>/dev/null)" ||
+    fail "invalid public key in $name.pub"
+  read -r _ fingerprint _ <<<"$fingerprint"
+}
 # Render authorized_keys in the installer's command substitution, which scopes nullglob.
 compile_authorized_keys() {
   local directory="$1" repository="$2" agent_addresses="$3" approver_addresses="$4" require_owner_pin="$5"
@@ -23,18 +38,7 @@ compile_authorized_keys() {
       *) role=agent ;;
     esac
     [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || fail "bad host in $name.pub"
-    blob=
-    if ! read -r type blob _ <"$pub" && [ -z "$blob" ]; then
-      fail "could not read $name.pub"
-    fi
-    case "$type" in
-      ssh-ed25519 | sk-ssh-ed25519@openssh.com | ecdsa-sha2-nistp256 | sk-ecdsa-sha2-nistp256@openssh.com | ssh-rsa) ;;
-      *) fail "$name.pub does not start with a known key type" ;;
-    esac
-    [[ "$blob" =~ ^[A-Za-z0-9+/]+=*$ ]] || fail "invalid public key in $name.pub"
-    fingerprint="$(printf '%s %s\n' "$type" "$blob" | ssh-keygen -l -E sha256 -f - 2>/dev/null)" ||
-      fail "invalid public key in $name.pub"
-    read -r _ fingerprint _ <<<"$fingerprint"
+    read_enrolled_key "$pub" "$name"
     if [[ "$role" == owner && ",$owner_fingerprints," != *",$fingerprint,"* ]]; then
       fail "$name.pub needs its fingerprint in owner_fingerprints"
     fi
