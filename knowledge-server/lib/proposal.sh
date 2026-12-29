@@ -90,7 +90,7 @@ proposal_diff_problem() {
     path="${path#*$'\t'*$'\t'}"
     n=$((n + 1))
     [ "$path" = "$target" ] || bad="$path"
-  done < <(git apply --numstat -z -p1 "$diff" 2>/dev/null || true)
+  done < <(git apply --numstat -z -p1 "$diff" 2>/dev/null)
   if grep -Eq '^(rename|copy) (from|to) |^GIT binary patch|^Binary files ' "$diff"; then
     bad="rename, copy or binary section"
   fi

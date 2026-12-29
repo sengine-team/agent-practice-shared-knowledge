@@ -3,6 +3,11 @@
 # agents/ and knowledge/ follow agent_path_allowed; every other path is code, which agents may
 # change freely by fast-forward.
 
+# plain_path PATH: returns 0 if PATH is not empty and has no empty, "." or ".." part.
+plain_path() {
+  [[ -n $1 && /$1/ != *"/../"* && /$1/ != *"/./"* && /$1/ != *"//"* ]]
+}
+
 # agent_path_allowed STATUS PATH
 # STATUS is a git diff-tree --name-status letter (A, M, D, R100, C75, ...).
 # Returns 0 if an agent may make that change on main, else 1: add or change facts, proposals and
@@ -10,10 +15,7 @@
 # folder there, in any case, is refused so it cannot shadow decisions/ or rejected/.
 agent_path_allowed() {
   local status="${1-}" path="${2-}"
-  [ -n "$status" ] && [ -n "$path" ] || return 1
-  case "/$path/" in
-    */../* | */./* | *//*) return 1 ;;
-  esac
+  [ -n "$status" ] && plain_path "$path" || return 1
   case "${status:0:1}" in
     A) [[ $path != agents/cases/* ]] || return 0 ;;
     M) ;;
@@ -33,10 +35,7 @@ agent_path_allowed() {
 # case-insensitive checkout. Code paths may be added, modified, deleted and renamed.
 agent_code_path() {
   local path="${1-}" top
-  [ -n "$path" ] || return 1
-  case "/$path/" in
-    */../* | */./* | *//*) return 1 ;;
-  esac
+  plain_path "$path" || return 1
   top="${path%%/*}"
   case "${top,,}" in
     agents | knowledge) return 1 ;;

@@ -27,7 +27,7 @@ secret_scan() {
   for entry in "${SECRET_PATTERNS[@]}"; do
     name="${entry%%$'\t'*}"
     ere="${entry#*$'\t'}"
-    line="$(grep -n -E -m1 -- "$ere" "$file" 2>/dev/null | cut -d: -f1)" || true
+    line="$(grep -n -E -m1 -- "$ere" "$file" 2>/dev/null | cut -d: -f1)" || [ -n "$line" ] || continue
     if [ -n "$line" ]; then
       printf '%s:%s: looks like a %s\n' "$label" "$line" "$name"
       return 1

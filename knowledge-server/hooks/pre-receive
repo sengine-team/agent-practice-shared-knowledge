@@ -4,18 +4,21 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
-for lib in agent-paths.sh fact-imperative.sh fact-check.sh secret-scan.sh proposal.sh; do
-  if [ -f "$here/lib/$lib" ]; then
-    # shellcheck source=/dev/null
-    . "$here/lib/$lib"
-  elif [ -f "$here/../lib/$lib" ]; then
-    # shellcheck source=/dev/null
-    . "$here/../lib/$lib"
-  else
-    # shellcheck source=/dev/null
-    . "$here/$lib"
-  fi
-done
+hook_lib() { # hook_lib NAME -> its path in lib/ or ../lib/, else beside this hook, as installed
+  local dir
+  for dir in "$here/lib" "$here/../lib" "$here"; do [ ! -f "$dir/$1" ] || break; done
+  printf '%s\n' "$dir/$1"
+}
+# shellcheck source=knowledge-server/lib/agent-paths.sh
+. "$(hook_lib agent-paths.sh)"
+# shellcheck source=knowledge-server/lib/fact-imperative.sh
+. "$(hook_lib fact-imperative.sh)"
+# shellcheck source=knowledge-server/lib/fact-check.sh
+. "$(hook_lib fact-check.sh)"
+# shellcheck source=knowledge-server/lib/secret-scan.sh
+. "$(hook_lib secret-scan.sh)"
+# shellcheck source=knowledge-server/lib/proposal.sh
+. "$(hook_lib proposal.sh)"
 
 reject() {
   printf 'knowledge: %s\n' "$*" >&2
