@@ -114,10 +114,18 @@ owns = "Test fact body validation for new, unchanged, and changed facts."
 [[module]]
 name = "tests-receive"
 paths = []
-tests = ["tests/test-knowledge-pre-receive.bash"]
+tests = ["tests/test-knowledge-pre-receive.bash", "tests/receive-fixture.bash"]
 budget_lines = 452
 reason = "393 measured test lines plus 15%, rounded up."
 owns = "Test the receive hook's fact, scope, and role checks."
+
+[[module]]
+name = "tests-receive-failures"
+paths = []
+tests = ["tests/test-knowledge-receive-failures.bash"]
+budget_lines = 250
+reason = "New allowance of 250 lines beside tests-receive, whose 452 is unchanged: 217 measured lines plus 15%, rounded up."
+owns = "Test that the receive hook refuses a push it cannot check, and scans binary files."
 
 [[module]]
 name = "tests-install-server"
@@ -328,7 +336,7 @@ owns = "Validate fact and proposal content and the paths each role can write."
 
 [[module]]
 name = "knowledge-server-receive-validation"
-tests = ["tests/test-knowledge-pre-receive.bash"]
+tests = ["tests/test-knowledge-pre-receive.bash", "tests/test-knowledge-receive-failures.bash"]
 paths = ["knowledge-server/hooks/receive-policy.sh"]
 budget_lines = 134
 reason = "116 measured lines plus 15%, rounded up."

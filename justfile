@@ -57,7 +57,8 @@ lint-bash:
       tests/test-knowledge-build-scratch.bash tests/test-knowledge-install-unified.bash tests/test-knowledge-install-hosts.bash
       tests/test-knowledge-prefilter.bash tests/test-knowledge-fact-imperative.bash
       tests/test-knowledge-auto-approve.bash tests/test-knowledge-approver-jobs.bash
-      tests/test-knowledge-approval-record.bash tests/test-knowledge-approval-delivery.bash)
+      tests/test-knowledge-approval-record.bash tests/test-knowledge-approval-delivery.bash
+      tests/test-knowledge-receive-failures.bash)
     # Bash files written in this repo: ShellCheck and shfmt -i 2 -ci. Add each new file here.
     new_bash=(plugin/hooks/session-start plugin/mcp/knowledge-mcp knowledge-mcp/bin/knowledge-mcp
       scripts/build-plugin scripts/package-release scripts/with-build-scratch.sh scripts/clean-build-scratch
@@ -85,7 +86,7 @@ lint-bash:
     shellcheck -ax tests/test-knowledge-remember.bash
     shellcheck -x knowledge-server/setup/*.sh
     if command -v shfmt >/dev/null; then shfmt=(shfmt); else shfmt=(uvx --from shfmt-py shfmt); fi
-    out="$("${shfmt[@]}" -l -i 2 -ci "${new_bash[@]}" "${client_libs[@]}" scripts/install-host-receipt.sh tests/test-lib.bash tests/kill-git.bash tests/auto-approve-fixture.bash knowledge-server/lib/fact-imperative.sh knowledge-server/setup/*.sh knowledge-server/hooks/receive-policy.sh)"
+    out="$("${shfmt[@]}" -l -i 2 -ci "${new_bash[@]}" "${client_libs[@]}" scripts/install-host-receipt.sh tests/test-lib.bash tests/receive-fixture.bash tests/kill-git.bash tests/auto-approve-fixture.bash knowledge-server/lib/fact-imperative.sh knowledge-server/setup/*.sh knowledge-server/hooks/receive-policy.sh)"
     if [ -n "$out" ]; then printf 'shfmt would reformat:\n%s\n' "$out"; exit 1; fi
 
 # Lint, type check and test knowledge-semantic
