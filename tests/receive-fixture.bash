@@ -37,7 +37,10 @@ fresh() {
   printf '#!/bin/sh\necho tool v1\n' >"$work/bin/tool.sh"
   chmod +x "$work/bin/tool.sh"
   commit seed
-  KNOWLEDGE_ROLE=owner KNOWLEDGE_HOST=testhost git -C "$work" push -q origin main >/dev/null 2>&1
+  KNOWLEDGE_ROLE=owner KNOWLEDGE_HOST=testhost git -C "$work" push -q origin main >"$scratch/seed.out" 2>&1 || {
+    cat "$scratch/seed.out" >&2
+    return 1
+  }
 }
 
 commit() { commit_fixture "$work" "$1"; }

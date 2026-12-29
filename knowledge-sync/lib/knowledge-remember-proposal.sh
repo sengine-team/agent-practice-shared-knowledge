@@ -126,7 +126,7 @@ cmd_propose() {
   [[ ! -L knowledge/inbox ]] || die 1 'knowledge/inbox must be a local directory'
   mkdir -p -- knowledge/inbox
   tmp="$(mktemp "knowledge/inbox/.knowledge-remember.XXXXXX")"
-  trap 'rm -f -- "$tmp" "$tmp.diff"' EXIT
+  trap 'rm -f -- "$tmp" "$tmp.diff" "$tmp.diff.paths"' EXIT
   {
     printf -- '---\nkind: proposal\nid: %s\ntarget: %s\nmachine: %s\ndate: %s\n' "$id" "$target" "$host" "$today"
     printf 'session: %s\nwriter: %s\nonboarding: %s\n' "$(one_line "${write_options["--session"]-unrecorded}")" "$w" "$onboarding"

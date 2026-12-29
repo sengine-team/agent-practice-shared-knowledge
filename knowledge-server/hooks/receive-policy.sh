@@ -23,6 +23,7 @@ changed_files() { # commit: NUL-delimited raw entry and path pairs; a rename is 
 
 check_facts() { # newrev commit
   local new="$1" c="$2" head p entry type oid msg rc
+  changed_files "$c" >"$tmp/changes" || broken "cannot list the files commit ${c:0:12} changes"
   while IFS= read -r -d '' head && IFS= read -r -d '' p; do
     # A fact is knowledge/facts/*.md; other files there (.gitkeep) are not checked, and
     # agent_path_allowed keeps agents from adding them.
@@ -38,12 +39,12 @@ check_facts() { # newrev commit
     [ "$rc" != 1 ] || reject "invalid fact $p: $msg"
     [ "$rc" = 0 ] || broken "cannot check fact $p"
     rm -f "$tmp/fact"
-  done < <(changed_files "$c")
-  wait "$!" || broken "cannot list the files commit ${c:0:12} changes"
+  done <"$tmp/changes"
 }
 
 check_secrets() { # commit: refuse a credential in any file the commit adds or changes
   local c="$1" head p mode oid msg rc
+  changed_files "$c" >"$tmp/changes" || broken "cannot list the files commit ${c:0:12} changes"
   while IFS= read -r -d '' head && IFS= read -r -d '' p; do
     read -r _ mode _ oid _ <<<"$head"
     [ "$mode" != 160000 ] || continue # a submodule entry has no file here
@@ -53,8 +54,7 @@ check_secrets() { # commit: refuse a credential in any file the commit adds or c
     rm -f "$tmp/secret"
     [ "$rc" != 1 ] || reject "commit ${c:0:12}: $msg. Remove it and push again"
     [ "$rc" = 0 ] || broken "commit ${c:0:12}: $msg"
-  done < <(changed_files "$c")
-  wait "$!" || broken "cannot list the files commit ${c:0:12} changes"
+  done <"$tmp/changes"
 }
 
 stage_approver_skill_decision() { # commit parent id prop target index

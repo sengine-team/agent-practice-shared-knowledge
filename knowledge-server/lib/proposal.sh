@@ -85,14 +85,17 @@ proposal_hunks_match() {
 # returns 0 if DIFF changes only TARGET, with no rename, copy or binary section. Uses the git
 # repository in the current directory to read the paths, with the same -p1 the apply uses.
 proposal_diff_problem() {
-  local diff="$1" target="$2" bad="" path n=0 rc=0
+  local diff="$1" target="$2" bad="" path n=0 rc=0 status=0 list="$1.paths"
+  : >"$list" || { printf 'cannot read the paths the diff touches\n'; return 2; }
+  git apply --numstat -z -p1 "$diff" >"$list" 2>/dev/null || status=$?
   while IFS= read -r -d '' path; do
     path="${path#*$'\t'*$'\t'}"
     n=$((n + 1))
     [ "$path" = "$target" ] || bad="$path"
-  done < <(git apply --numstat -z -p1 "$diff" 2>/dev/null)
+  done <"$list"
+  rm -f "$list"
   # git prints every path or none, so a failure after some paths means the list may be short.
-  wait "$!" || [ "$n" -eq 0 ] || { printf 'cannot read the paths the diff touches\n'; return 2; }
+  [ "$status" -eq 0 ] || [ "$n" -eq 0 ] || { printf 'cannot read the paths the diff touches\n'; return 2; }
   grep -Eq '^(rename|copy) (from|to) |^GIT binary patch|^Binary files ' "$diff" || rc=$?
   [ "$rc" -le 1 ] || { printf 'cannot check the diff\n'; return 2; }
   [ "$rc" = 1 ] || bad="rename, copy or binary section"

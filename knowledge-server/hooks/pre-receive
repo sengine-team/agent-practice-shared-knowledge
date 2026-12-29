@@ -76,8 +76,8 @@ tmp="$(mktemp -d)" || broken "cannot make a temporary folder"
 # shellcheck source=knowledge-server/hooks/receive-policy.sh
 . "$here/receive-policy.sh"
 
-mapfile -t updates < <(cat)
-wait "$!" || broken "cannot read the list of pushed refs"
+cat >"$tmp/updates" || broken "cannot read the list of pushed refs"
+mapfile -t updates <"$tmp/updates"
 for update in "${updates[@]}"; do
   read -r old new ref <<<"$update"
   [ "$new" != "$ZERO" ] || reject "deleting $ref is not allowed"

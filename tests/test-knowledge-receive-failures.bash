@@ -85,7 +85,7 @@ unwritable_tmp_rejected() {
   printf '%s\n' "$fake_gh" >"$work/bin/t"
   commit token
   PATH="$scratch/stand-mktemp:$PATH" push owner testhost main
-  check "${FUNCNAME[0]}" refused_for 'cannot read bin/t to scan it'
+  check "${FUNCNAME[0]}" refused_for 'cannot read the list of pushed refs'
   TMPDIR="$scratch/missing" push owner testhost main
   check "${FUNCNAME[0]} missing folder" refused_for 'cannot make a temporary folder'
   check "${FUNCNAME[0]} blames the server" server_problem
@@ -187,6 +187,19 @@ with_fresh_repo utf8_assignment_refused wide_space_token_rejected "token:\\u3000
 with_fresh_repo utf8_assignment_refused wide_space_after_nul_rejected "\\0token\\u2003= $wide"
 with_fresh_repo utf8_assignment_refused accented_value_rejected 'password: motdepasse\u00e9t\u00e9long'
 
+# bash 5.3 can lose the status wait "$!" asks for, so no check may use it: here every wait fails.
+failing_wait_accepted() {
+  fact m2 2026-10-29 2 >"$work/knowledge/facts/b.md"
+  commit add
+  # shellcheck disable=SC2329 # the hook calls it
+  wait() { return 127; }
+  export -f wait
+  push agent testhost main
+  unset -f wait
+  check "${FUNCNAME[0]}" accepted
+}
+with_fresh_repo failing_wait_accepted
+
 forged_phrase_rejected() { # LABEL FILE PROJECT: pushed text must not start a line with the phrase
   printf -- '---\nkind: fact\nmachine: m2\nchecked: 2026-10-29\nproject: %b\n---\nx\n' "$3" >"$work/knowledge/facts/$2"
   commit forged
@@ -280,6 +293,10 @@ diff_problem_says() { # LABEL FAILING_FUNCTION WHY
   check "$1 says why" grep -qF -- "$3" <<<"$msg"
 }
 with_fresh_repo diff_problem_says short_path_list_rejected 'git() { command git "$@"; return 3; }' 'cannot read the paths'
+unsavable_paths() { mkdir "$scratch/d.paths"; }
+with_fresh_repo diff_problem_says unsaved_path_list_rejected 'unsavable_paths' 'cannot read the paths'
+rm -r "$scratch/d.paths"
+with_fresh_repo diff_problem_says failing_wait_keeps_paths 'git() { command git "$@"; return 3; }; wait() { return 0; }' 'cannot read the paths'
 with_fresh_repo diff_problem_says broken_diff_grep_rejected 'grep() { return 2; }' 'cannot check the diff'
 
 require_no_failures

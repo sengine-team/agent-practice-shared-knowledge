@@ -56,7 +56,7 @@ agent_diff() {
 # in code, an agent may add, modify, delete or rename regular and executable files (100644,
 # 100755). Symlinks (120000), gitlinks (160000) and merges are refused everywhere.
 agent_commit_violation() {
-  local c="$1" header status new_mode p1 p2 parents
+  local c="$1" header status new_mode p1 p2 parents list="${tmp:?}/agent-changes"
   parents="$(git rev-list --parents -n1 "$c")" || { printf 'cannot read commit %s\n' "${c:0:12}"; return 2; }
   # shellcheck disable=SC2086
   set -- $parents
@@ -64,6 +64,7 @@ agent_commit_violation() {
     printf 'commit %s is a merge; agents may not push merges to main\n' "${c:0:12}"
     return 1
   fi
+  agent_diff "$c" >"$list" || { printf 'cannot read the changes of commit %s\n' "${c:0:12}"; return 2; }
   while IFS= read -r -d '' header; do
     # header: ":OLDMODE NEWMODE OLDSHA NEWSHA STATUS"
     read -r _ new_mode _ _ status <<<"${header#:}" || { printf 'cannot read a change of commit %s\n' "${c:0:12}"; return 2; }
@@ -90,7 +91,6 @@ agent_commit_violation() {
     esac
     printf 'agents may only write regular files; %s has mode %s (commit %s)\n' "$p1" "$new_mode" "${c:0:12}"
     return 1
-  done < <(agent_diff "$c") || { printf 'cannot run the check of commit %s\n' "${c:0:12}"; return 2; }
-  wait "$!" || { printf 'cannot read the changes of commit %s\n' "${c:0:12}"; return 2; }
+  done <"$list" || { printf 'cannot run the check of commit %s\n' "${c:0:12}"; return 2; }
   return 0
 }
