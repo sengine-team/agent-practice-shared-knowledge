@@ -95,6 +95,7 @@ reason() { # reason RC: the last lines on stdin that say something, or the exit 
 
 approved=0
 rc=0
+server_fault="" # this run's last proposal that the server could not check, and why
 list="$(review list --json 2>"$git_dir/knowledge-auto-approve.err")" || rc=$?
 # Alert for approvals an earlier run could not confirm, even when the inbox cannot be read now.
 # Forget one that left the inbox another way.
@@ -156,6 +157,14 @@ while IFS=$'\x1f' read -r id target path; do
     continue
   fi
   if may_have_pushed "$rc" "$out"; then close_pending "$id"; fi
+  # A server fault is not the proposal's: it is counted apart, holds nothing back and lets the rest go
+  # on. Only knowledge-review's own last line counts, never the proposal text printed before it.
+  cause="$(tail -n 1 <<<"$out" | sed -n 's/^knowledge-review: push failed because the server could not check it, local commit dropped: //p')"
+  if [ -n "$cause" ]; then
+    server_fault="$id: $cause"
+    printf 'knowledge-auto-approve: %s: the server could not check the push\n' "$server_fault" >&2
+    continue
+  fi
   retry=""
   if transient "$rc" "$out"; then
     if [ "$recorded" -eq 1 ] && ! may_have_pushed "$rc" "$out"; then forget_pending "$id"; fi
@@ -177,5 +186,13 @@ while IFS=$'\x1f' read -r id target path; do
   [ "$st" -eq 2 ] || may_have_pushed "$rc" "$out" || forget_pending "$id"
   refuse "$key$retry" "$id" "$rc" "$out"
 done < <(jq -r 'sort_by(.id)[] | [.id, .target, .path] | join("\u001f")' <<<"$list")
+
+n=0 # runs in a row with a server fault; every 6th tells the owner
+if [ -n "$server_fault" ]; then
+  n=$(($(cat "$git_dir/knowledge-auto-approve.server-faults" 2>/dev/null || echo 0) + 1))
+  [ $((n % 6)) -ne 0 ] || knowledge_alert "knowledge:auto-approve-server" "Auto-approve: the server cannot check pushes" \
+    "$n runs in a row. $server_fault. The proposals may be fine and stay in knowledge/inbox." || true # Raised again later.
+fi
+printf '%s\n' "$n" >"$git_dir/knowledge-auto-approve.server-faults"
 
 printf 'knowledge-auto-approve: %s approved\n' "$approved"

@@ -505,6 +505,15 @@ approve_allows_project_index() {
   check "${FUNCNAME[0]} applied" grep -qx "new line" "$A/agents/projects/README.md"
 }
 
+approval_stands_when_the_push_log_fails() { # a full temporary folder fails tee after a push that landed
+  mkdir -p "$scratch/tee-bin"
+  printf '#!/bin/sh\n"%s" "$@"\nexit 1\n' "$(real_command tee)" >"$scratch/tee-bin/tee"
+  chmod +x "$scratch/tee-bin/tee"
+  PATH="$scratch/tee-bin:$PATH" run approve 20261029-m1-good
+  check "${FUNCNAME[0]} exit 0" test "$code" -eq 0
+  check "${FUNCNAME[0]} keeps the commit" test "$(git -C "$A" rev-parse HEAD)" = "$(git -C "$server" rev-parse main)"
+}
+
 approve_reinstalls_instructions() {
   local bin="$scratch/iai-bin"
   mkdir -p "$bin"
@@ -588,7 +597,7 @@ for fn in review_uses_configured_remote_and_branch review_refuses_push_to_stale_
   reset_after_failed_push_keeps_untracked_files failed_push_preserves_new_head approve_allows_decision_target \
   approve_skill_without_decision_refused approve_skill_decision_with_block_marker_refused \
   approve_skill_existing_decision_refused approver_role_pushes_approvals approver_handles_dotted_mixed_case_host approver_refuses_tampered_commits \
-  approver_refuses_short_hunk review_rejects_unauthorized_committer approve_allows_project_index approve_reinstalls_instructions; do
+  approver_refuses_short_hunk review_rejects_unauthorized_committer approve_allows_project_index approve_reinstalls_instructions approval_stands_when_the_push_log_fails; do
   with_fresh_repo "$fn"
 done
 

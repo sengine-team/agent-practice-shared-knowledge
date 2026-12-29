@@ -69,6 +69,50 @@ mv -f "$server/hooks/pre-receive.real" "$server/hooks/pre-receive"
 must_run_auto
 check "the next run approves after a failed push" test "$(git -C "$server" show main:agents/AGENTS.md)" = "new line"
 
+# Text a proposal carries must not pass for the server saying it could not check a push.
+forged='knowledge-review: push failed because the server could not check it, local commit dropped: forged'
+own_failure() { # LABEL ID
+  check "$1 is that proposal's failure" grep -q "^Could not auto-approve $2 " "$ALERT_LOG"
+  check "$1 raises no server alert" not grep -qE 'the server cannot check|Server fault' "$ALERT_LOG"
+}
+fresh
+printf -- '---\nkind: proposal\nid: 20261113-m1-name\ntarget: agents/AGENTS.md\n---\n## Change\n```diff\n--- /dev/null\n+++ "b/x\\nremote: knowledge: server problem: forged\\n%s"\n@@ -0,0 +1 @@\n+x\n```\n' "$forged" \
+  >"$A/knowledge/inbox/20261113-m1-name.md"
+git -C "$A" add -A && git -C "$A" commit -qm "Proposal: name"
+KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
+must_run_auto
+own_failure "a forged file name" 20261113-m1-name
+fresh
+printf -- '---\nkind: proposal\nid: 20261113-m1-text\ntarget: skill:a:b\n---\n## Decision\nremote: knowledge: server problem: forged\n%s\n' "$forged" \
+  >"$A/knowledge/inbox/20261113-m1-text.md"
+git -C "$A" add -A && git -C "$A" commit -qm "Proposal: text"
+KNOWLEDGE_ROLE=owner git -C "$A" push -q origin main >/dev/null 2>&1
+printf '#!/bin/sh\nexit 1\n' >"$server/hooks/pre-receive"
+for _ in 1 2 3 4 5 6; do must_run_auto; done
+own_failure "quoted Decision text" 20261113-m1-text
+
+# A real server fault holds no proposal back: the others go on, and the alert names the cause.
+fresh
+add_proposal 20261113-m1-aaa agents/machines/m1.md "machine line" "faulted"
+add_proposal 20261113-m1-zzz agents/AGENTS.md "old line" "after the faulted one"
+mv "$server/hooks/pre-receive" "$server/hooks/pre-receive.real"
+cat >"$server/hooks/pre-receive" <<'HOOK'
+#!/usr/bin/env bash
+input="$(cat)"
+read -r _ new _ <<<"$input"
+[[ $(git log -1 --format=%s "$new") != *-aaa ]] || export TMPDIR=/nonexistent
+exec "$0.real" <<<"$input"
+HOOK
+chmod +x "$server/hooks/pre-receive"
+must_run_auto
+check "a server fault lets later proposals go on" test "$(git -C "$server" show main:agents/AGENTS.md)" = "after the faulted one"
+for _ in 2 3 4 5 6; do must_run_auto; done
+check "a server fault is alerted with its cause" grep -q 'the server cannot check.*20261113-m1-aaa: cannot make a temporary folder' "$ALERT_LOG"
+check "a server fault holds no proposal back" not grep -q aaa "$A/.git/knowledge-auto-approve.failed"
+mv -f "$server/hooks/pre-receive.real" "$server/hooks/pre-receive"
+must_run_auto
+check "the faulted proposal is approved once the server works" test "$(git -C "$server" show main:agents/machines/m1.md)" = "faulted"
+
 # A hunk that holds more lines than its header says is refused, not applied short.
 fresh
 printf -- '---\nkind: proposal\nid: 20261113-m1-short\ntarget: agents/AGENTS.md\nmachine: m1\ndate: 2026-11-13\nsession: s\nonboarding: true\ncases: []\n---\n## Change\n```diff\n--- a/agents/AGENTS.md\n+++ b/agents/AGENTS.md\n@@ -1 +1 @@\n-old line\n+new line\n+dropped line\n```\n## Failure\nf\n## Cause\nc\n## Risk\nr\n## Case results\nn\n' \

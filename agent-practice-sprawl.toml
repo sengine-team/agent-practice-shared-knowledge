@@ -43,8 +43,8 @@ owns = "Test fact recording, scoped search, and semantic fusion through the CLI.
 name = "tests-approver-jobs"
 paths = []
 tests = ["tests/test-knowledge-auto-approve.bash", "tests/test-knowledge-approver-jobs.bash"]
-budget_lines = 571
-reason = "496 measured test lines plus 15%, rounded up."
+budget_lines = 606
+reason = "606 measured test lines. Raised from 571, only as far as needed, because new tests cover server faults in auto-approval and proposal text that imitates one."
 owns = "Test auto-approval, the nightly review and the install of their timers."
 
 [[module]]
@@ -412,8 +412,8 @@ consumers = ["auto-approve"]
 name = "auto-approve"
 tests = ["tests/test-knowledge-auto-approve.bash"]
 paths = ["knowledge-sync/bin/knowledge-auto-approve"]
-budget_lines = 174
-reason = "151 measured lines plus 15%, rounded up."
+budget_lines = 185
+reason = "185 measured lines. Raised from 174, only as far as needed, because new code counts server faults apart so they hold no proposal back."
 owns = "Approve each inbox proposal with the approver key and alert the operator."
 consumers = []
 

@@ -80,7 +80,14 @@ review_publish() {
     printf '%s\n' "$header" >&2
     cat -- "$diff" >&2
   fi
-  if review_push "$head" "$before" 2>&1 | ak_git_report_remote_output; then return 0; fi
+  # Shown as it arrives, for a touch prompt, and kept to read the server's own lines from.
+  local log rc=0 cause
+  log="$(mktemp)" || log=/dev/null
+  review_push "$head" "$before" 2>&1 | ak_git_report_remote_output 2>&1 | tee "$log" >&2 || rc=${PIPESTATUS[0]}
+  cause="$(sed -n '/^remote: knowledge: server problem: /{s///;s/^your commit is fine, try again later: //;s/ *$//p;q}' "$log")"
+  [ "$log" = /dev/null ] || rm -f "$log"
+  [ "$rc" -ne 0 ] || return 0
   review_drop_commit "$before" "$head"
+  [ -z "$cause" ] || die 1 "push failed because the server could not check it, local commit dropped: $cause"
   die 1 "push failed, local commit dropped; sync to confirm the remote state"
 }

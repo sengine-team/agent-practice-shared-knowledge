@@ -23,7 +23,8 @@ declare -F proposal_fm >/dev/null || {
 die() { # die CODE MESSAGE
   local c="$1"
   shift
-  printf 'knowledge-review: %s\n' "$*" >&2
+  local LC_ALL=C text="$*" # a proposal's names must not start a line that auto-approve reads
+  printf 'knowledge-review: %s\n' "${text//[[:cntrl:]]/?}" >&2
   exit "$c"
 }
 
