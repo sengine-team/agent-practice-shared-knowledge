@@ -91,5 +91,6 @@ agent_commit_violation() {
     printf 'agents may only write regular files; %s has mode %s (commit %s)\n' "$p1" "$new_mode" "${c:0:12}"
     return 1
   done < <(agent_diff "$c")
+  wait "$!" || { printf 'cannot read the changes of commit %s\n' "${c:0:12}"; return 1; }
   return 0
 }

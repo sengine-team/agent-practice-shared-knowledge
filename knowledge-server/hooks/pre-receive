@@ -3,6 +3,11 @@
 # Environment (set by authorized_keys): KNOWLEDGE_ROLE (agent|approver|owner), KNOWLEDGE_HOST.
 set -euo pipefail
 
+# Any check that cannot run refuses the push; this says so when set -e ends the hook.
+refused='' tmp=''
+trap 'rc=$?; rm -rf "$tmp"; [ "$rc" = 0 ] || [ -n "$refused" ] ||
+  printf "knowledge: a check could not run, so the push is refused\n" >&2' EXIT
+
 here="$(cd "$(dirname "$0")" && pwd)"
 hook_lib() { # hook_lib NAME -> its path in lib/ or ../lib/, else beside this hook, as installed
   local dir
@@ -21,6 +26,7 @@ hook_lib() { # hook_lib NAME -> its path in lib/ or ../lib/, else beside this ho
 . "$(hook_lib proposal.sh)"
 
 reject() {
+  refused=1
   printf 'knowledge: %s\n' "$*" >&2
   exit 1
 }
@@ -34,8 +40,14 @@ esac
 
 # The managed branch is knowledge.branch. Unset, it is the branch HEAD names when that is main or
 # master, else main, so renaming main to master in the bare repo moves every rule with it.
-if ! branch="$(git config --local --get knowledge.branch)"; then
-  branch="$(git symbolic-ref --short -q HEAD)" || branch=main
+# A config or HEAD lookup that exits 1 found nothing; any other failure refuses the push.
+rc=0
+branch="$(git config --local --get knowledge.branch)" || rc=$?
+[ "$rc" -le 1 ] || reject "cannot read knowledge.branch"
+if [ "$rc" = 1 ]; then
+  rc=0
+  branch="$(git symbolic-ref --short -q HEAD)" || rc=$?
+  [ "$rc" -le 1 ] || reject "cannot read HEAD"
   case "$branch" in main | master) ;; *) branch=main ;; esac
 fi
 branch_ref="refs/heads/$branch"
@@ -45,16 +57,17 @@ owner_email="$(git config --local --get knowledge.ownerEmail)" ||
   reject "the operator must set knowledge.ownerEmail"
 [ -n "$owner_email" ] || reject "the operator must set knowledge.ownerEmail"
 identity="$owner_email"
-case "$role" in
-  agent) identity="$(git config --local --get knowledge.agentEmail || printf '%s' "$owner_email")" ;;
-  approver) identity="$(git config --local --get knowledge.approverEmail || printf '%s' "$owner_email")" ;;
-esac
+if [ "$role" != owner ]; then
+  rc=0
+  identity="$(git config --local --get "knowledge.${role}Email")" || rc=$?
+  [ "$rc" -le 1 ] || reject "cannot read knowledge.${role}Email"
+  [ "$rc" = 0 ] || identity="$owner_email"
+fi
 [ -n "$identity" ] || reject "no commit email configured for the $role role"
 empty_oid="$(git hash-object --stdin </dev/null)"
 printf -v ZERO '%0*d' "${#empty_oid}" 0
 
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+tmp="$(mktemp -d)" || reject "cannot make a temporary folder"
 
 # shellcheck source=knowledge-server/hooks/receive-policy.sh
 . "$here/receive-policy.sh"
@@ -91,7 +104,7 @@ while read -r old new ref; do
   else
     range=("$old..$new")
   fi
-  commits="$(git rev-list "${range[@]}")"
+  commits="$(git rev-list "${range[@]}")" || reject "cannot list the commits pushed to $ref"
 
   for c in $commits; do
     check_identity "$c"

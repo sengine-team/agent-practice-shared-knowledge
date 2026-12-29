@@ -20,18 +20,20 @@ SECRET_PATTERNS=(
 )
 
 # secret_scan FILE [LABEL]
-# Prints "LABEL:LINE: looks like a NAME" for the first match and returns 1; returns 0 if clean.
-# Never prints the matched text, so the secret does not reach logs or terminals.
+# Prints "LABEL:LINE: looks like a NAME" and returns 1 on a match, 0 if clean, 2 and why if unscannable.
+# Binary files too (grep -a, C locale). Never prints the match, so a secret reaches no log or terminal.
 secret_scan() {
-  local file="${1:?file}" label="${2:-$1}" entry name ere line
+  local file="${1:?file}" label="${2:-$1}" entry name ere line rc
   for entry in "${SECRET_PATTERNS[@]}"; do
     name="${entry%%$'\t'*}"
     ere="${entry#*$'\t'}"
-    line="$(grep -n -E -m1 -- "$ere" "$file" 2>/dev/null | cut -d: -f1)" || [ -n "$line" ] || continue
-    if [ -n "$line" ]; then
-      printf '%s:%s: looks like a %s\n' "$label" "$line" "$name"
-      return 1
-    fi
+    rc=0
+    LC_ALL=C grep -a -q -E -e "$ere" -- "$file" 2>/dev/null || rc=$?
+    [ "$rc" != 1 ] || continue
+    [ "$rc" = 0 ] || { printf 'cannot scan %s: grep failed with status %d\n' "$label" "$rc"; return 2; }
+    line="$(LC_ALL=C grep -a -n -o -E -m1 -e "$ere" -- "$file" | cut -d: -f1)"
+    printf '%s:%s: looks like a %s\n' "$label" "${line%%$'\n'*}" "$name"
+    return 1
   done
   return 0
 }
