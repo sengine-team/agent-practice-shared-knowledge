@@ -161,6 +161,7 @@ reason = "1520 measured lines plus 15%, rounded up."
 name = "knowledge-mcp-protocol"
 tests = ["knowledge-mcp/tests/test_tools.py", "knowledge-mcp/tests/test_protocol.py"]
 paths = ["knowledge-mcp/knowledge_mcp/protocol.py"]
+public = ["knowledge-mcp/knowledge_mcp/protocol.py"]
 budget_lines = 197
 reason = "171 measured lines plus 15%, rounded up."
 owns = "Frame newline-delimited JSON-RPC 2.0 MCP requests and responses over stdio."
@@ -175,12 +176,14 @@ budget_lines = 465
 reason = "404 measured lines plus 15%, rounded up."
 owns = "The MCP server that exposes the knowledge commands as tools"
 capabilities = ["subprocess"]
+may_import = ["knowledge-mcp-protocol"]
 consumers = []
 
 [[module]]
 name = "semantic-embedder"
 tests = ["knowledge-semantic/tests/test_server.py", "knowledge-semantic/tests/test_index.py"]
 paths = ["knowledge-semantic/knowledge_semantic/embedder.py"]
+public = ["knowledge-semantic/knowledge_semantic/embedder.py"]
 budget_lines = 57
 reason = "49 measured lines plus 15%, rounded up."
 owns = "Turn fact text into vectors for semantic search."
@@ -192,6 +195,7 @@ tests = ["knowledge-semantic/tests/test_server.py", "knowledge-semantic/tests/te
 # Keep the package marker with its public contracts so generated Python rules
 # can forbid the individual implementation modules without forbidding contracts.
 paths = ["knowledge-semantic/knowledge_semantic/contracts.py", "knowledge-semantic/knowledge_semantic/__init__.py"]
+public = ["knowledge-semantic/knowledge_semantic/contracts.py"]
 budget_lines = 22
 reason = "21 measured lines. Retain the existing 22-line cap."
 owns = "The shared KIND:NAME grammar and the focus a ranked search applies."
@@ -201,6 +205,7 @@ consumers = ["knowledge_semantic", "knowledge-semantic-http"]
 name = "knowledge-semantic-http"
 tests = ["knowledge-semantic/tests/test_server.py", "knowledge-semantic/tests/test_index.py"]
 paths = ["knowledge-semantic/knowledge_semantic/server.py"]
+public = ["knowledge-semantic/knowledge_semantic/server.py"]
 budget_lines = 228
 reason = "198 measured lines plus 15%, rounded up."
 owns = "Serve the semantic search and health HTTP endpoints."
