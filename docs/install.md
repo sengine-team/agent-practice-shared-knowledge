@@ -11,7 +11,7 @@ Use this guide for a fresh offline installation, to connect a Git remote, or to 
 
 ## Preconditions
 
-Use Linux with Bash, Git, jq, flock, and standard GNU command-line utilities. A working SQLite FTS5 installation improves keyword ranking. Git must have a usable author and committer before setup can make the initial commit.
+Use Linux with Bash, Git, jq, flock, standard GNU command-line utilities, and the `en_US.UTF-8` locale, which the credential check needs on clients and on a managed server. A working SQLite FTS5 installation improves keyword ranking. Git must have a usable author and committer before setup can make the initial commit.
 
 ### Get a release checkout
 

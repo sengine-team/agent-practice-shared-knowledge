@@ -162,6 +162,31 @@ unopenable_redirect_still_finds_token() {
   check "${FUNCNAME[0]}" test "$rc" -eq 1
 }
 
+# What the cf72da4 hook refused under en_US.UTF-8: a wide space before the value, and accented
+# letters inside it. The client's locale must not change the answer.
+utf8_assignment_refused() { # utf8_assignment_refused LABEL TEXT
+  printf '%b\n' "$2" >"$work/bin/t"
+  commit token
+  LANG=C push owner testhost main
+  check "$1" refused_for 'looks like a password or token assignment'
+}
+missing_locale_refused() {
+  local rc=0
+  echo plain >"$scratch/plain"
+  (
+    # shellcheck source=knowledge-server/lib/secret-scan.sh
+    source "$LIB_SRC/secret-scan.sh"
+    locale() { echo ANSI_X3.4-1968; }
+    secret_scan "$scratch/plain" label
+  ) >"$out" 2>&1 || rc=$?
+  check "${FUNCNAME[0]}" test "$rc" -eq 2
+}
+with_fresh_repo missing_locale_refused
+wide=BBBBBBBBBBBBBBBBBBBB
+with_fresh_repo utf8_assignment_refused wide_space_token_rejected "token:\\u3000$wide"
+with_fresh_repo utf8_assignment_refused wide_space_after_nul_rejected "\\0token\\u2003= $wide"
+with_fresh_repo utf8_assignment_refused accented_value_rejected 'password: motdepasse\u00e9t\u00e9long'
+
 forged_phrase_rejected() { # LABEL FILE PROJECT: pushed text must not start a line with the phrase
   printf -- '---\nkind: fact\nmachine: m2\nchecked: 2026-10-29\nproject: %b\n---\nx\n' "$3" >"$work/knowledge/facts/$2"
   commit forged
