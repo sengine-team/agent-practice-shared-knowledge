@@ -94,6 +94,11 @@ if [[ -n $facts ]] && git -C "$facts" config --local --get knowledge.rolloutDir 
   die "$facts sets knowledge.rolloutDir, which is no longer read. Set knowledge.alertCommand there to keep alerts in that store, or unset knowledge.rolloutDir. Nothing was installed."
 fi
 [[ ! -e $markets || -L $markets ]] || die "unexpected directory at $markets"
+# An MCP server that registration would refuse must stop the install before it changes anything.
+for host in "${selected[@]}"; do
+  "$release/scripts/install-hosts.sh" check "$host" "$markets" "$receipt" {lock}<&- ||
+    die "$host registration would fail. Nothing was installed."
+done
 mkdir -p -- "$prefix"
 touch -- "$prefix/.installer"
 temp=$(mktemp -d "$prefix/.stage.XXXXXXXX")

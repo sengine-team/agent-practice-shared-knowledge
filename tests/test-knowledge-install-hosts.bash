@@ -84,6 +84,31 @@ jq -e 'map(.repo_key)|sort==["new","other"]' "$STATE/grok-plugin" >/dev/null
 jq -e --arg p "$markets/agy/plugins/$name" 'any(.[]; .path == $p)' "$STATE/agy-plugin" >/dev/null
 [[ $(grep -c 'mcp add' "$STATE/log") == 2 ]]
 
+# 0.1.x registered MCP through ~/.local/bin/knowledge-mcp, a link into its release folder.
+old_mcp="$XDG_DATA_HOME/agent-knowledge/0.1.5/knowledge-mcp/bin/knowledge-mcp"
+mkdir -p "${old_mcp%/*}" "$HOME/.local/bin"
+touch "$old_mcp"
+ln -s "$old_mcp" "$HOME/.local/bin/knowledge-mcp"
+for h in codex grok; do
+  echo "$HOME/.local/bin/knowledge-mcp" >"$STATE/$h-server"
+  : >"$STATE/log"
+  run check "$h"
+  if grep -qvE 'list' "$STATE/log"; then
+    echo "check changed $h" >&2
+    exit 1
+  fi
+  run install "$h"
+  [[ $(<"$STATE/$h-server") == "$markets/"*"/mcp/knowledge-mcp" ]]
+done
+rm "$HOME/.local/bin/knowledge-mcp"
+touch "$HOME/.local/bin/knowledge-mcp" # someone's own server at the same path
+echo "$HOME/.local/bin/knowledge-mcp" >"$STATE/codex-server"
+if run check codex; then
+  echo "accepted an MCP server that is not ours" >&2
+  exit 1
+fi
+echo "$markets/codex/plugins/$name/mcp/knowledge-mcp" >"$STATE/codex-server"
+
 touch "$STATE/fail-trust"
 if run install codex; then
   echo "accepted failed hook trust" >&2

@@ -26,6 +26,10 @@ bin="$HOME/.local/bin"
 cat >"$scratch/src/scripts/install-hosts.sh" <<'STUB'
 #!/usr/bin/env bash
 set -eu
+if [[ $1 == check ]]; then
+  [[ ! -e $HOME/fail-check-$2 ]]
+  exit
+fi
 printf '%s %s\n' "$1" "$2" >>"$HOME/host-log"
 if [[ $1 == install ]]; then touch "$4/host-$2"; else rm "$4/host-$2"; fi
 STUB
@@ -55,6 +59,12 @@ printf '%s\n' "$scratch/src" >"$receipt/source"
 cp "$scratch/src/VERSION" "$receipt/version"
 echo unknown >"$receipt/commit"
 ln -s "$scratch/src/knowledge-sync/bin/knowledge-remember" "$bin/knowledge-remember"
+ln -sf /usr/bin/true "$scratch/path/codex"
+touch "$HOME/fail-check-codex"
+expect_exit 1 --host claude,codex
+grep -Fq 'Nothing was installed' "$scratch/output"
+[[ ! -e $stage && ! -e $HOME/host-log && $(readlink "$bin/knowledge-remember") == "$scratch/src/"* ]]
+rm "$HOME/fail-check-codex" "$scratch/path/codex"
 run --cli-only
 first=$(readlink "$stage/current")
 [[ ! -e $HOME/host-log && -x $bin/knowledge-remember ]]

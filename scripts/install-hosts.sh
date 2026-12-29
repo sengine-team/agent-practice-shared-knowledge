@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Manage one selected host. The installer serializes access to the receipt.
+# "check" only reads: it fails if "install" would refuse the MCP server that is there.
 set -euo pipefail
 
-action=${1:?expected install or uninstall}
+action=${1:?expected install, check or uninstall}
 host=${2:?expected a host}
 markets=${3:?expected the staged marketplaces}
 receipt=${4:?expected the receipt directory}
@@ -26,6 +27,7 @@ case $action in
     [[ -d $bundle ]] || fail "missing staged plugin $bundle"
     mkdir -p -- "$receipt"
     ;;
+  check) ;;
   uninstall)
     [[ -f $marker ]] || exit 0
     [[ $(head -n1 "$marker") == "$markets" ]] || fail "unexpected registration receipt $marker"
@@ -78,8 +80,13 @@ manage_market() {
 # The generic MCP name can belong to another server. Migrate the old release
 # launcher, and preserve a user's replacement on uninstall.
 legacy_mcp() {
-  local command=$1 suffix=$2 previous
-  [[ $command == "${XDG_DATA_HOME:-$HOME/.local/share}/agent-knowledge/"*/dist/*/"$suffix" ]] && return 0
+  local command=$1 suffix=$2 previous data=${XDG_DATA_HOME:-$HOME/.local/share}
+  # 0.1.x registered its launcher link in ~/.local/bin, which points into its release folder.
+  if [[ $command == "$HOME/.local/bin/knowledge-mcp" && -L $command ]]; then
+    [[ $(readlink -f -- "$command") == "$(realpath -m -- "$data")/agent-knowledge/"*/knowledge-mcp/bin/knowledge-mcp ]]
+    return
+  fi
+  [[ $command == "$data/agent-knowledge/"*/dist/*/"$suffix" ]] && return 0
   if [[ $host == codex ]]; then
     previous=$(market_root) || fail 'could not read the previous marketplace'
     [[ $previous == /* && $command == "$previous/plugins/$name/mcp/knowledge-mcp" ]]
@@ -100,7 +107,7 @@ check_mcp() {
   if [[ -n $mcp_command ]]; then
     if owned_path "$mcp_command" "$suffix"; then
       mcp_owned=true
-    elif [[ $action == install ]] && ! legacy_mcp "$mcp_command" "$suffix"; then
+    elif [[ $action != uninstall ]] && ! legacy_mcp "$mcp_command" "$suffix"; then
       fail "MCP server knowledge already uses $mcp_command"
     fi
   fi
@@ -158,6 +165,7 @@ manage_agy() {
 }
 
 if [[ $host == codex || $host == grok ]]; then check_mcp; fi
+[[ $action != check ]] || exit 0
 if [[ $action == install ]]; then
   remember
 fi
