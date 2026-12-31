@@ -79,12 +79,19 @@ lint-bash:
     for t in tests/test-knowledge-*.bash; do
       case " ${new_tests[*]} " in *" $t "*) ;; *) moved_bash+=("$t") ;; esac
     done
-    shellcheck -x "${moved_bash[@]}" "${new_bash[@]}"
-    # Source the libraries through the entry points that supply their variables.
-    shellcheck -ax scripts/install-hosts.sh knowledge-sync/bin/{knowledge-remember,agent-knowledge,knowledge-sync,knowledge-review,knowledge-auto-approve,knowledge-nightly-review}
-    # Check the shared test helpers with a caller that consumes their outputs.
-    shellcheck -ax tests/test-knowledge-remember.bash
-    shellcheck -x knowledge-server/setup/*.sh
+    jobs="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+    ((jobs > 8)) && jobs=8
+    sc_args=()
+    # Source the libraries through the entry points that supply their variables, plus shared test helpers.
+    for f in scripts/install-hosts.sh \
+      knowledge-sync/bin/{knowledge-remember,agent-knowledge,knowledge-sync,knowledge-review,knowledge-auto-approve,knowledge-nightly-review} \
+      tests/test-knowledge-remember.bash; do
+      sc_args+=(-ax "$f")
+    done
+    for f in "${moved_bash[@]}" "${new_bash[@]}" knowledge-server/setup/*.sh; do
+      sc_args+=(-x "$f")
+    done
+    printf '%s\0' "${sc_args[@]}" | xargs -0 -P "$jobs" -n 2 shellcheck
     if command -v shfmt >/dev/null; then shfmt=(shfmt); else shfmt=(uvx --from shfmt-py shfmt); fi
     out="$("${shfmt[@]}" -l -i 2 -ci "${new_bash[@]}" "${client_libs[@]}" scripts/install-host-receipt.sh tests/test-lib.bash tests/receive-fixture.bash tests/kill-git.bash tests/auto-approve-fixture.bash knowledge-server/lib/fact-imperative.sh knowledge-server/setup/*.sh knowledge-server/hooks/receive-policy.sh)"
     if [ -n "$out" ]; then printf 'shfmt would reformat:\n%s\n' "$out"; exit 1; fi

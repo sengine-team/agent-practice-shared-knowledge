@@ -2,31 +2,31 @@
 # Policy checks for knowledge-server/hooks/pre-receive.
 
 check_identity() { # commit
-  local c="$1" ae ce
-  ae="$(git log -1 --format=%ae "$c")"
-  ce="$(git log -1 --format=%ce "$c")"
+  local c="$1" emails ae ce
+  emails="$(git log -1 --format='%ae%n%ce%nx' "$c")"
+  ae="${emails%%$'\n'*}" ce="${emails#*$'\n'}" ce="${ce%$'\n'x}"
   [ "$ae" = "$identity" ] || reject "commit ${c:0:12} has an unauthorized author email for $role"
   [ "$ce" = "$identity" ] || reject "commit ${c:0:12} has an unauthorized committer email for $role"
 }
 
 check_agent_commit() { # commit
-  local msg
-  local rc=0
+  local msg rc=0
   msg="$(agent_commit_violation "$1")" || rc=$?
   [ "$rc" != 2 ] || broken "$msg"
   [ "$rc" = 0 ] || reject "${msg:-commit ${1:0:12} is not allowed}"
 }
 
-changed_files() { # commit: NUL-delimited raw entry and path pairs; a rename is its new path
-  git diff-tree --root -r -z --no-commit-id --raw --no-abbrev --no-renames --diff-filter=d --diff-merges=first-parent "$1"
+changed_files() { # commit -> caches NUL-delimited changes at $tmp/changes.COMMIT
+  [[ " ${_CHANGED_CACHED-} " == *" $1 "* ]] && return 0
+  git diff-tree --root -r -z --no-commit-id --raw --no-abbrev --no-renames --diff-filter=d --diff-merges=first-parent "$1" >"$tmp/changes.$1" || broken "cannot list the files commit ${1:0:12} changes"
+  _CHANGED_CACHED="${_CHANGED_CACHED-} $1"
 }
 
 check_facts() { # newrev commit
   local new="$1" c="$2" head p entry type oid msg rc
-  changed_files "$c" >"$tmp/changes" || broken "cannot list the files commit ${c:0:12} changes"
+  changed_files "$c"
   while IFS= read -r -d '' head && IFS= read -r -d '' p; do
-    # A fact is knowledge/facts/*.md; other files there (.gitkeep) are not checked, and
-    # agent_path_allowed keeps agents from adding them.
+    # Only knowledge/facts/*.md are facts; agent_path_allowed blocks other agent files there.
     case "$p" in knowledge/facts/*.md) ;; *) continue ;; esac
     entry="$(git --literal-pathspecs ls-tree "$new" -- "$p")" || broken "cannot read $p to check it"
     [ -n "$entry" ] || continue # no longer there at the new tip
@@ -39,12 +39,13 @@ check_facts() { # newrev commit
     [ "$rc" != 1 ] || reject "invalid fact $p: $msg"
     [ "$rc" = 0 ] || broken "cannot check fact $p"
     rm -f "$tmp/fact"
-  done <"$tmp/changes"
+  done <"$tmp/changes.$c"
 }
 
 check_secrets() { # commit: refuse a credential in any file the commit adds or changes
   local c="$1" head p mode oid msg rc
-  changed_files "$c" >"$tmp/changes" || broken "cannot list the files commit ${c:0:12} changes"
+  if secret_check_locale; then :; fi
+  changed_files "$c"
   while IFS= read -r -d '' head && IFS= read -r -d '' p; do
     read -r _ mode _ oid _ <<<"$head"
     [ "$mode" != 160000 ] || continue # a submodule entry has no file here
@@ -54,7 +55,7 @@ check_secrets() { # commit: refuse a credential in any file the commit adds or c
     rm -f "$tmp/secret"
     [ "$rc" != 1 ] || reject "commit ${c:0:12}: $msg. Remove it and push again"
     [ "$rc" = 0 ] || broken "commit ${c:0:12}: $msg"
-  done <"$tmp/changes"
+  done <"$tmp/changes.$c"
 }
 
 stage_approver_skill_decision() { # commit parent id prop target index

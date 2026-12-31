@@ -1,18 +1,27 @@
 # shellcheck shell=bash
 # Fact lookup, local search indexing, and fusion with semantic search results.
 
+_AWK_FACT_HELPERS='
+function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
+function valid_scope(s, i, k, n) { i = index(s, ":"); if (i < 2) return 0; k = substr(s, 1, i - 1); n = substr(s, i + 1); return length(n) >= 1 && length(n) <= 100 && k !~ /[^abcdefghijklmnopqrstuvwxyz]/ && substr(n, 1, 1) !~ /[^ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_]/ && n !~ /[^ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]/ }
+function fmt_tag(slug, sc, first, tag, out) { if (valid_scope(sc)) { tag = sc; sub(/^project:/, "", tag); out = slug " [" tag "]: " first } else out = slug ": " first; return length(out) > 200 ? substr(out, 1, 197) "..." : out }
+function read_meta(f, want_first, line, ln, fm, closed, sc, sc_n, tmp, _a) {
+  ln = 0; fm = 0; closed = 0; sc = ""; sc_n = 0; meta_first = ""
+  while ((getline line < f) > 0) {
+    ln++; sub(/\r$/, "", line)
+    if (ln == 1 && line == "---") { fm = 1; continue }
+    if (fm) { if (line == "---") { fm = 0; closed = 1; if (!want_first) break; continue }; if (line ~ /^project:/) { tmp = line; sub(/^project:/, "", tmp); sc = "project:" trim(tmp); sc_n++ } else if (line ~ /^scope:/) { tmp = line; sub(/^scope:/, "", tmp); sc = trim(tmp); sc_n++ }; continue }
+    if (!want_first) break; if (split(line, _a) > 0) { meta_first = line; break }
+  }
+  close(f); meta_scope = (sc_n > 1 || (sc_n && (!closed || sc == ""))) ? "" : sc
+}'
+
 list_facts() { # list_facts FILE... -> "SLUG: first body line" per file
-  local f
-  for f in "$@"; do printf '%s: %s\n' "$(basename "$f" .md)" "$(first_body_line "$f")"; done
+  [ "$#" -gt 0 ] || return 0
+  awk "$_AWK_FACT_HELPERS"' BEGIN { for (i = 1; i < ARGC; i++) { f = ARGV[i]; s = f; sub(/^.*\//, "", s); sub(/\.md$/, "", s); read_meta(f, 1); printf "%s: %s\n", s, meta_first }; exit }' "$@"
 }
 
 sql_quote() { printf "'%s'" "${1//\'/\'\'}"; }
-
-fact_body() { # fact_body -> read stdin and print the lines after the frontmatter
-  awk '{ sub(/\r$/, "") } NR == 1 && $0 == "---" { fm = 1; next }
-       fm && $0 == "---" { fm = 0; next }
-       !fm'
-}
 
 sqlite_db_path() { # Convert MSYS/Cygwin paths to mixed C:/... paths for sqlite3.
   if [[ ${OSTYPE-} == msys* || ${OSTYPE-} == cygwin* ]] && command -v cygpath >/dev/null 2>&1; then cygpath -am -- "$1"; else printf '%s\n' "$1"; fi
@@ -27,32 +36,38 @@ search_index_current() {
   [ "${built%$'\r'}" = "$head" ]
 }
 
-fact_insert_sql() { # FILENAME CONTENTS
-  local slug="${1%.md}" body first
-  body="$(fact_body <<<"$2")" || return 1
-  first="$(awk 'NF {print; exit}' <<<"$body")" || return 1
-  printf 'insert into facts values (%s, %s, %s);\n' \
-    "$(sql_quote "${slug//-/ }")" "$(sql_quote "$body")" "$(sql_quote "$slug: $first")"
+_awk_fts_sql() {
+  LC_ALL=C awk -v sq="'" '
+    function q(s) { gsub(sq, sq sq, s); return sq s sq }
+    function reset() { ln = 0; fm = 0; body = ""; hb = 0; first = ""; hf = 0 }
+    function feed(line, _a) { ln++; sub(/\r$/, "", line); if (ln == 1 && line == "---") { fm = 1; return }; if (fm) { if (line == "---") fm = 0; return }; body = hb ? body "\n" line : line; hb = 1; if (!hf && split(line, _a) > 0) { first = line; hf = 1 } }
+    function emit(file, slug, spaced) { sub(/\n+$/, "", body); slug = file; sub(/\.md$/, "", slug); spaced = slug; gsub(/-/, " ", spaced); printf "insert into facts values (%s, %s, %s);\n", q(spaced), q(body), q(slug ": " first) }
+    BEGIN {
+      if (ARGC > 1) { for (i = 1; i < ARGC; i++) { f = ARGV[i]; file = f; sub(/^.*\//, "", file); reset(); while ((getline line < f) > 0) feed(line); close(f); emit(file) }; exit }
+      while ((getline hdr) > 0) {
+        sp1 = index(hdr, " "); type = substr(hdr, 1, sp1 - 1); rest = substr(hdr, sp1 + 1); sp2 = index(rest, " "); size = substr(rest, 1, sp2 - 1) + 0; file = substr(rest, sp2 + 1)
+        if (type != "blob" || !sp1 || !sp2) exit 1; reset(); rem = size; need_lf = (size == 0)
+        while (rem > 0) { if ((getline line) <= 0) exit 1; len = length(line); if (rem > len) { rem -= len + 1; if (rem == 0) need_lf = 1 } else rem = 0; feed(line) }
+        if (need_lf && (getline _lf) <= 0) exit 1; emit(file)
+      }
+    }' "$@"
 }
 
 write_search_index_facts() { # COMMIT (empty for the current working files)
-  local head="$1" f contents mode object file
+  local head="$1" f mode object file files=()
   if [[ -n $head ]]; then
     # Read immutable blobs so working files can never leak into a commit's cache.
     git ls-tree -rz --format='%(objectmode) %(objectname) %(path)' "$head" -- knowledge/facts/ |
       while IFS=' ' read -r -d '' mode object f; do
         file="${f#knowledge/facts/}"
         [[ $mode == 100* && $file == *.md && $file != .* && $file != */* ]] || continue
-        contents="$(git cat-file blob "$object")" || return 1
-        fact_insert_sql "$file" "$contents" || return 1
-      done
+        [[ $file != *$'\n'* && $file != *$'\r'* ]] || return 1
+        printf '%s %s\n' "$object" "$file"
+      done | git cat-file --batch='%(objecttype) %(objectsize) %(rest)' | _awk_fts_sql
   else
     shopt -s nullglob
-    for f in knowledge/facts/*.md; do
-      [[ -f $f ]] || continue
-      contents="$(<"$f")" || return 1
-      fact_insert_sql "${f##*/}" "$contents" || return 1
-    done
+    for f in knowledge/facts/*.md; do [[ -f $f ]] && files+=("$f"); done
+    [ "${#files[@]}" -eq 0 ] || _awk_fts_sql "${files[@]}"
   fi
 }
 
@@ -98,8 +113,7 @@ grep_search() { # grep_search TERM... -> facts containing every term, in name or
     done
     [ "$keep" -eq 0 ] || files+=("$f")
   done
-  [ "${#files[@]}" -gt 0 ] || return 0
-  list_facts "${files[@]}"
+  [ "${#files[@]}" -eq 0 ] || list_facts "${files[@]}"
 }
 
 keyword_search() { # keyword_search TERM... -> "slug: first" lines, best first
@@ -157,38 +171,20 @@ parse_limit() {
   printf '%s' "${raw:-0}"
 }
 
-print_tagged() { # print_tagged "slug: first" -> tagged line, capped at 200 chars
-  local slug="${1%%: *}" tag out="$1"
-  # Slugs can come from the remote semantic service: never build a path from a bad one.
-  valid_slug "$slug" || return 0
-  tag="$(fact_scope "knowledge/facts/$slug.md" 2>/dev/null)" || tag=""
-  if valid_scope "$tag"; then out="$slug [${tag#project:}]: ${1#*: }"; fi
-  if [ "${#out}" -gt 200 ]; then out="${out:0:197}..."; fi
-  printf '%s\n' "$out"
-}
-
 print_matches() { # print_matches RANKED -> the current scope's facts first, up to --limit
-  local i slug line lines=() shown=() rest=()
   if [ -z "$1" ]; then
     printf 'knowledge-remember: no fact matches\n' >&2
     return 0
   fi
-  mapfile -t lines <<<"$1"
-  if [ -n "$scope" ]; then
-    for i in "${!lines[@]}"; do
-      slug="${lines[i]%%: *}"
-      if [ "$(fact_scope "knowledge/facts/$slug.md" 2>/dev/null)" = "$scope" ]; then
-        shown+=("${lines[i]}")
-      elif [ "$limit_set" -eq 1 ] || [ "$i" -lt 20 ]; then
-        rest+=("${lines[i]}")
-      fi
-    done
-    shown+=("${rest[@]}")
-  else
-    shown=("${lines[@]}")
-  fi
-  if { [ -z "$scope" ] || [ "$limit_set" -eq 1 ]; } && [ "$limit" -gt 0 ]; then shown=("${shown[@]:0:limit}"); fi
-  for line in "${shown[@]}"; do print_tagged "$line"; done
+  awk -v scope="$scope" -v limit="$limit" -v limit_set="$limit_set" "$_AWK_FACT_HELPERS"'
+    function valid_slug(s) { return length(s) >= 1 && length(s) <= 80 && substr(s, 1, 1) !~ /[^abcdefghijklmnopqrstuvwxyz0123456789]/ && s !~ /[^abcdefghijklmnopqrstuvwxyz0123456789-]/ }
+    { sep = index($0, ": "); slug = sep > 0 ? substr($0, 1, sep - 1) : $0; rests[NR] = sep > 0 ? substr($0, sep + 2) : $0; slugs[NR] = slug; ok = valid_slug(slug); valid[NR] = ok; if (ok) { read_meta("knowledge/facts/" slug ".md", 0); tags[NR] = meta_scope } else tags[NR] = "" }
+    END {
+      n = 0
+      if (scope != "") { for (i = 1; i <= NR; i++) if (valid[i] && tags[i] == scope) shown[++n] = i; for (i = 1; i <= NR; i++) if (!(valid[i] && tags[i] == scope) && (limit_set == 1 || i <= 20)) shown[++n] = i } else for (i = 1; i <= NR; i++) shown[++n] = i
+      if ((scope == "" || limit_set == 1) && limit > 0 && n > limit) n = limit
+      for (k = 1; k <= n; k++) { i = shown[k]; if (valid[i]) print fmt_tag(slugs[i], tags[i], rests[i]) }
+    }' <<<"$1"
 }
 
 cmd_search() {
@@ -238,19 +234,17 @@ cmd_search() {
   print_matches "$out"
 }
 
-collect_index_files() { # SCOPE -> appends valid fact files in C order to caller's files
+collect_index_files() { # appends valid fact files in C order to caller's files
   local LC_ALL=C f slug
   shopt -s nullglob
   for f in knowledge/facts/*.md; do
     slug="${f#knowledge/facts/}"
-    if ! [ -f "$f" ] || ! valid_slug "${slug%.md}"; then continue; fi
-    [ -z "$1" ] || [ "$(fact_scope "$f" 2>/dev/null)" = "$1" ] || continue
-    files+=("$f")
+    if [ -f "$f" ] && valid_slug "${slug%.md}"; then files+=("$f"); fi
   done
 }
 
 cmd_index() {
-  local scope="" selector="" limit=25 limit_set=0 line files=() total
+  local scope="" selector="" limit=25 limit_set=0 files=()
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --scope | --project)
@@ -276,15 +270,19 @@ cmd_index() {
       *) die 2 "usage: knowledge-remember index [--scope KIND:NAME | --project NAME] [--limit N | --all]" ;;
     esac
   done
-  collect_index_files "$scope"
-  total="${#files[@]}"
-  [ "$total" -gt 0 ] || return 0
-  if [ "$limit" -gt 0 ] && [ "$total" -gt "$limit" ]; then files=("${files[@]:0:limit}"); fi
-  list_facts "${files[@]}" | while IFS= read -r line; do print_tagged "$line"; done
-  if [ "$limit" -gt 0 ] && [ "$total" -gt "$limit" ]; then
-    printf '... showing %d of %d facts%s (filter with --project NAME or --scope KIND:NAME, or pass --all / --limit 0)\n' \
-      "$limit" "$total" "${scope:+ in $scope}"
-  fi
+  collect_index_files
+  [ "${#files[@]}" -gt 0 ] || return 0
+  awk -v filter="$scope" -v limit="$limit" "$_AWK_FACT_HELPERS"'
+    BEGIN {
+      total = 0
+      for (i = 1; i < ARGC; i++) {
+        if (filter == "" && limit > 0 && total >= limit) { total += ARGC - i; break }
+        f = ARGV[i]; want = (limit == 0 || total < limit); read_meta(f, want); if (filter != "" && meta_scope != filter) continue
+        total++; if (want) { slug = f; sub(/^.*\//, "", slug); sub(/\.md$/, "", slug); print fmt_tag(slug, meta_scope, meta_first) }
+      }
+      if (limit > 0 && total > limit) printf "... showing %d of %d facts%s (filter with --project NAME or --scope KIND:NAME, or pass --all / --limit 0)\n", limit, total, (filter != "" ? " in " filter : "")
+      exit
+    }' "${files[@]}"
 }
 
 cmd_show() {

@@ -85,7 +85,9 @@ def running(repo: Path, tmp_path: Path, clock: Clock) -> Iterator[Running]:
     )
     service.refresh_now()
     server = make_server(service, "127.0.0.1", 0)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
     thread.start()
     try:
         yield Running(service, server)
@@ -280,7 +282,9 @@ def test_first_build_runs_in_background(
         repo, Index(tmp_path / "f.sqlite"), embedder, RefreshPolicy(clock=clock)
     )
     server = make_server(service, "127.0.0.1", 0)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
     thread.start()
     try:
         running = Running(service, server)
