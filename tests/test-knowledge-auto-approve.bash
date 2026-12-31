@@ -147,16 +147,20 @@ check "the later proposal is approved after the refusal" \
   test "$(git -C "$server" show main:agents/AGENTS.md)" = "after the rejected one"
 
 # A held lock stops the run without recording a refusal; the next run approves.
+real_flock="$(command -v flock)"
+hold_lock() {
+  rm -f "$scratch/lr" "$scratch/lg" && mkfifo "$scratch/lr" "$scratch/lg"
+  "$real_flock" "$A/.git/knowledge.lock" bash -c 'printf ok >"$1"; read -r _ <"$2" || true' _ "$scratch/lr" "$scratch/lg" &
+  locker=$! && timeout 10 head -n 1 "$scratch/lr" >/dev/null
+}
+free_lock() { printf 'go\n' >"$scratch/lg" && wait "$locker" && rm -f "$scratch/lr" "$scratch/lg"; }
 fresh
 add_proposal 20261113-m1-rule agents/AGENTS.md "old line" "new line"
-flock "$A/.git/knowledge.lock" sh -c 'touch "$1"; while [ -e "$1" ]; do sleep 0.1; done' _ "$scratch/locked" &
-locker=$!
-while [ ! -e "$scratch/locked" ]; do sleep 0.1; done
+hold_lock
 KNOWLEDGE_LOCK_WAIT=1 run_auto || bad "auto-approve exits 0 while the lock is held"
 check "held lock approves nothing" bash -c '! git -C "$1" log main --format=%s | grep -q "^Approve"' _ "$server"
 check "held lock records no refusal" test ! -s "$A/.git/knowledge-auto-approve.failed"
-rm "$scratch/locked"
-wait "$locker"
+free_lock
 must_run_auto
 check "the next run approves after the lock is free" test "$(git -C "$server" show main:agents/AGENTS.md)" = "new line"
 
@@ -317,41 +321,30 @@ check "no verdict keeps the marker" test "$(cat "$nightly/last-reviewed")" = "$b
 
 # Every other failed exit alerts once too: a stop by systemd, and a failure before any agent runs.
 : >"$ALERT_LOG"
-export AGENT_PID="$scratch/agent-pid"
-rm -f "$AGENT_PID"
-KNOWLEDGE_REVIEW_AGENT='echo "$$" >"$AGENT_PID"; exec sleep 60' KNOWLEDGE_ROLE=agent \
+export AGENT_FIFO="$scratch/agent-pid.fifo" AGENT_HOLD="$scratch/agent-hold.fifo"
+rm -f "$AGENT_FIFO" "$AGENT_HOLD" && mkfifo "$AGENT_FIFO" "$AGENT_HOLD"
+KNOWLEDGE_REVIEW_AGENT='printf "%s\n" "$$" >"$AGENT_FIFO"; exec cat <"$AGENT_HOLD"' KNOWLEDGE_ROLE=agent \
   "$NIGHTLY" --repo "$A" --date "$day" >"$scratch/out" 2>&1 &
 review_pid=$!
-for _ in {1..100}; do
-  [ ! -s "$AGENT_PID" ] || break
-  sleep 0.1
-done
-kill -TERM "$review_pid" "$(<"$AGENT_PID")"
-rc=0
-wait "$review_pid" || rc=$?
+kill -TERM "$review_pid" "$(timeout 10 head -n 1 "$AGENT_FIFO")"
+rc=0 && wait "$review_pid" || rc=$?
 check "a stopped review exits 143" test "$rc" -eq 143
 check "a stopped review alerts once, critical" test "$(grep -c "^Knowledge review $day did not finish | .* | critical$" "$ALERT_LOG")" -eq 1
 : >"$ALERT_LOG"
-rc=0
-KNOWLEDGE_ROLE=agent "$NIGHTLY" --repo "$scratch/nowhere" --date "$day" >"$scratch/out" 2>&1 || rc=$?
+rc=0 && KNOWLEDGE_ROLE=agent "$NIGHTLY" --repo "$scratch/nowhere" --date "$day" >"$scratch/out" 2>&1 || rc=$?
 check "an early failure exits 2 and alerts once" test "$rc $(grep -c "did not finish.*critical$" "$ALERT_LOG")" = "2 1"
 
 # All agents share one time limit, which the unit's own limit exceeds.
 : >"$ALERT_LOG"
 printf '%s\n' '{"agent":"codex","scores":[{"agent":"claude","skipped":null}]}' >"$PICK_JSON"
-printf '#!/usr/bin/env bash\nexec sleep 60\n' | tee "$scratch/slow-codex" >"$scratch/slow-claude"
-cp "$scratch/bin/codex" "$scratch/codex.kept"
-cp "$scratch/bin/claude" "$scratch/claude.kept"
-cp "$scratch/slow-codex" "$scratch/bin/codex"
-cp "$scratch/slow-claude" "$scratch/bin/claude"
+printf '#!/usr/bin/env bash\nexec cat <"%s"\n' "$AGENT_HOLD" | tee "$scratch/slow-codex" >"$scratch/slow-claude"
+for a in codex claude; do cp "$scratch/bin/$a" "$scratch/$a.kept" && cp "$scratch/slow-$a" "$scratch/bin/$a"; done
 began=$SECONDS
-rc=0
-KNOWLEDGE_REVIEW_TIMEOUT=10s KNOWLEDGE_REVIEW_TOTAL=4 KNOWLEDGE_ROLE=agent timeout 30 "$NIGHTLY" --repo "$A" --date "$day" >"$scratch/out" 2>&1 || rc=$?
-check "slow agents stop at the shared limit" test "$rc $((SECONDS - began < 10))" = "1 1"
+rc=0 && KNOWLEDGE_REVIEW_TIMEOUT=5s KNOWLEDGE_REVIEW_TOTAL=2 KNOWLEDGE_ROLE=agent timeout 30 "$NIGHTLY" --repo "$A" --date "$day" >"$scratch/out" 2>&1 || rc=$?
+check "slow agents stop at the shared limit" test "$rc $((SECONDS - began < 5))" = "1 1"
 check "slow agents alert once" test "$(grep -c "did not finish" "$ALERT_LOG")" -eq 1
-cp "$scratch/codex.kept" "$scratch/bin/codex"
-cp "$scratch/claude.kept" "$scratch/bin/claude"
-: >"$PICK_JSON"
+for a in codex claude; do cp "$scratch/$a.kept" "$scratch/bin/$a"; done
+rm -f "$AGENT_FIFO" "$AGENT_HOLD" && : >"$PICK_JSON"
 unit_minutes="$(sed -n 's/^TimeoutStartSec=\([0-9]*\)min$/\1/p' "$ROOT/knowledge-sync/systemd/knowledge-nightly-review.service")"
 total_seconds="$(sed -n 's/.*KNOWLEDGE_REVIEW_TOTAL:-\([0-9]*\)}.*/\1/p' "$NIGHTLY")"
 check "the unit allows more time than all agents get" test "$((unit_minutes * 60))" -ge "$((${total_seconds:-999999} + 300))"
@@ -423,10 +416,16 @@ check "held lock: the report says so and is not OK" grep -q '^VERDICT: CHECK - a
 git clone -q "$server" "$scratch/other"
 git -C "$scratch/other" commit -q --allow-empty -m from-elsewhere
 KNOWLEDGE_ROLE=owner git -C "$scratch/other" push -q origin main >/dev/null 2>&1
-flock "$A/.git/knowledge.lock" sh -c 'touch "$1"; sleep 2' _ "$scratch/held" &
-while [ ! -e "$scratch/held" ]; do sleep 0.1; done
-nightly_ok || bad "nightly review exits 0 after waiting for the lock"
-wait
+hold_lock
+rm -f "$scratch/lw" && mkfifo "$scratch/lw"
+printf '#!/usr/bin/env bash\n[[ " $* " == *" -w "* ]] && [ -p %q ] && { printf "%%s\\n" "$$" >%q; rm -f %q; }\nexec %q "$@"\n' "$scratch/lw" "$scratch/lw" "$scratch/lw" "$real_flock" >"$scratch/bin/flock"
+chmod +x "$scratch/bin/flock"
+nightly_ok &
+nightly_pid=$! && waiter_pid="$(timeout 10 head -n 1 "$scratch/lw")"
+if [ -r "/proc/$waiter_pid/wchan" ]; then for ((i = 0; i < 500; i++)); do [[ $(cat "/proc/$waiter_pid/wchan" 2>/dev/null || true) == *lock* ]] && break; done; fi
+free_lock
+wait "$nightly_pid" || bad "nightly review exits 0 after waiting for the lock"
+rm -f "$scratch/bin/flock" "$scratch/lw"
 check "released lock: the server commit is reviewed" grep -q ' from-elsewhere$' "$nightly/$day.work/changes.txt"
 
 # A first verdict that cannot be delivered keeps its start for the next night.
