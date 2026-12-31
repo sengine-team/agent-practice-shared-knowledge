@@ -127,10 +127,96 @@ _test-bash:
       command -v "$tool" >/dev/null ||
         { printf '%s is only reachable through a version-manager shim; the Bash suites run without shims.\n' "$tool" >&2; exit 1; }
     done
+    jobs="${BASH_TEST_JOBS:-6}"
+    if [[ ! $jobs =~ ^[1-9][0-9]*$ ]]; then
+      printf 'BASH_TEST_JOBS must be a positive integer, got: %s\n' "$jobs" >&2
+      exit 2
+    fi
+    shopt -s nullglob
+    suites=(tests/test-knowledge-*.bash)
+    if [ "${#suites[@]}" -eq 0 ]; then
+      printf 'No tests/test-knowledge-*.bash suites found.\n' >&2
+      exit 1
+    fi
+    run_dir="$(mktemp -d)"
+    pids=()
+    cleanup() {
+      if [ "${#pids[@]}" -gt 0 ]; then
+        kill "${pids[@]}" 2>/dev/null || true
+      fi
+      rm -rf -- "$run_dir"
+    }
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    # Launch the longest suites first so slow suites do not sit at the tail; print in sorted order.
+    slow_first=(
+      tests/test-knowledge-approval-record.bash
+      tests/test-knowledge-sync.bash
+      tests/test-knowledge-auto-approve.bash
+      tests/test-knowledge-remember.bash
+      tests/test-knowledge-review.bash
+      tests/test-knowledge-pre-receive.bash
+      tests/test-knowledge-plugin.bash
+      tests/test-knowledge-approval-delivery.bash
+    )
+    launch_order=()
+    for s in "${slow_first[@]}"; do
+      for i in "${!suites[@]}"; do
+        if [[ ${suites[$i]} == "$s" ]]; then
+          launch_order+=("$i")
+          break
+        fi
+      done
+    done
+    for i in "${!suites[@]}"; do
+      seen=0
+      for j in "${launch_order[@]}"; do
+        if [[ $i == "$j" ]]; then
+          seen=1
+          break
+        fi
+      done
+      [[ $seen -eq 1 ]] || launch_order+=("$i")
+    done
+    active=0
+    for idx in "${launch_order[@]}"; do
+      while ((active >= jobs)); do
+        wait -n || true
+        active=$((active - 1))
+      done
+      suite="${suites[$idx]}"
+      suite_tmp="$run_dir/tmp-$idx"
+      mkdir -p "$suite_tmp"
+      (
+        t0="${EPOCHREALTIME:-$SECONDS}"
+        rc=0
+        TMPDIR="$suite_tmp" bash "$suite" >"$run_dir/log-$idx" 2>&1 || rc=$?
+        t1="${EPOCHREALTIME:-$SECONDS}"
+        printf '%d\n' "$rc" >"$run_dir/rc-$idx"
+        LC_ALL=C awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.2f\n", b - a }' >"$run_dir/sec-$idx"
+      ) &
+      pids+=("$!")
+      active=$((active + 1))
+    done
+    for pid in "${pids[@]}"; do
+      wait "$pid" || true
+    done
+    pids=()
     failed=()
-    for t in tests/test-knowledge-*.bash; do
-      echo "== $t"
-      if ! bash "$t"; then failed+=("$t"); fi
+    for i in "${!suites[@]}"; do
+      t="${suites[$i]}"
+      rc=1
+      [[ -f "$run_dir/rc-$i" ]] && rc="$(<"$run_dir/rc-$i")"
+      elapsed="?"
+      [[ -f "$run_dir/sec-$i" ]] && elapsed="$(<"$run_dir/sec-$i")"
+      status=PASS
+      if [[ $rc -ne 0 ]]; then
+        status=FAIL
+        failed+=("$t")
+      fi
+      printf '== %s (%ss, %s)\n' "$t" "$elapsed" "$status"
+      [[ -f "$run_dir/log-$i" ]] && cat "$run_dir/log-$i"
     done
     if [ "${#failed[@]}" -gt 0 ]; then
       printf 'FAILED suites:\n'

@@ -31,15 +31,20 @@ today="$(date +%F)"
 stamp="$(date +%Y%m%d)"
 
 fresh() {
-  reset_managed_fixture "$ROOT" "$server" "$A" "$OWNER_EMAIL"
-  git -C "$A" config user.name 'Configured Writer'
-  git -C "$A" config user.email "$OWNER_EMAIL"
-  mkdir -p "$A/knowledge/facts" "$A/knowledge/inbox" "$A/agents/cases"
-  printf -- '---\nkind: fact\nmachine: m1\nchecked: 2026-01-01\n---\nOld fact text.\n' >"$A/knowledge/facts/old-fact.md"
-  printf 'case\n' >"$A/agents/cases/a-case.md"
-  echo rules >"$A/agents/AGENTS.md"
-  commit_fixture "$A" seed
-  KNOWLEDGE_ROLE=owner git -C "$A" push -q -u origin main >/dev/null 2>&1
+  if [ ! -d "$scratch/tpl-server.git" ]; then
+    reset_managed_fixture "$ROOT" "$server" "$A" "$OWNER_EMAIL"
+    git -C "$A" config user.name 'Configured Writer'
+    git -C "$A" config user.email "$OWNER_EMAIL"
+    mkdir -p "$A/knowledge/facts" "$A/knowledge/inbox" "$A/agents/cases"
+    printf -- '---\nkind: fact\nmachine: m1\nchecked: 2026-01-01\n---\nOld fact text.\n' >"$A/knowledge/facts/old-fact.md"
+    printf 'case\n' >"$A/agents/cases/a-case.md"
+    echo rules >"$A/agents/AGENTS.md"
+    commit_fixture "$A" seed
+    KNOWLEDGE_ROLE=owner git -C "$A" push -q -u origin main >/dev/null 2>&1
+    cp -a "$server" "$scratch/tpl-server.git" && cp -a "$A" "$scratch/tpl-A"
+    return
+  fi
+  rm -rf "$server" "$A" && cp -a "$scratch/tpl-server.git" "$server" && cp -a "$scratch/tpl-A" "$A"
 }
 
 run() { # run ARGS... (stdin passes through) -> sets code, out
@@ -502,10 +507,10 @@ run_in() { # run_in DIR ARGS... (stdin passes through) -> run from DIR
   out="$(cd "$d" && "$REMEMBER" --repo "$A" "$@" 2>"$scratch/err")" || code=$?
 }
 caller_repo() { # caller_repo -> creates $scratch/demo-proj (a git repo with one commit)
-  rm -rf "$scratch/demo-proj" "$scratch/wt-other" "$scratch/plain"
-  git init -q -b main "$scratch/demo-proj"
-  git -C "$scratch/demo-proj" commit -q --allow-empty -m init
-  mkdir -p "$scratch/plain"
+  if [ ! -d "$scratch/tpl-demo" ]; then
+    git init -q -b main "$scratch/tpl-demo" && git -C "$scratch/tpl-demo" commit -q --allow-empty -m init
+  fi
+  rm -rf "$scratch/demo-proj" "$scratch/wt-other" "$scratch/plain" && cp -a "$scratch/tpl-demo" "$scratch/demo-proj" && mkdir -p "$scratch/plain"
 }
 
 fact_no_flag_has_no_project() {
@@ -648,17 +653,19 @@ update_project_replaces_it() {
   check "${FUNCNAME[0]} server accepts" agent_push
 }
 
-mkf() { # mkf SLUG PROJECT|- TEXT -> a fact, committed, unpushed
-  local args=(--no-sync)
-  [ "$2" = - ] || args+=(--project "$2")
-  "$REMEMBER" --repo "$A" fact "$1" "${args[@]}" <<<"$3" >/dev/null 2>&1
+mkf_file() { # mkf_file SLUG PROJECT|- TEXT -> write a valid fact file without committing
+  local scope=""
+  [ "$2" = - ] || scope=$'\n'"scope: project:$2"
+  printf -- '---\nkind: fact\nmachine: testhost\nchecked: %s\nwriter: agent:claude%s\n---\n%s\n' "$today" "$scope" "$3" >"$A/knowledge/facts/$1.md"
 }
+mkf() { mkf_file "$@" && commit_fixture "$A" "Fact: $1"; }
 
 first_slug() { head -n1 <<<"$out" | sed 's/[ :].*//'; }
 
 boost_pair() {
-  mkf widget-alpha - "Widget alpha is the plain one."
-  mkf zeta-note p "A longer note that mentions widget once among many other words here."
+  mkf_file widget-alpha - "Widget alpha is the plain one."
+  mkf_file zeta-note p "A longer note that mentions widget once among many other words here."
+  commit_fixture "$A" facts
 }
 
 # grep_order -> a directory whose sqlite3 always fails, so keyword search falls back to grep in
@@ -695,9 +702,10 @@ search_all_no_boost() {
 
 search_boost_never_hides() {
   local i n
-  for i in $(seq -w 1 25); do mkf "gizmo-$i" - "Gizmo gizmo number $i."; done
-  mkf tag-one p "Tagged note one with a gizmo among many many other words in it."
-  mkf tag-two p "Tagged note two with a gizmo among many many other words in it."
+  for i in $(seq -w 1 25); do mkf_file "gizmo-$i" - "Gizmo gizmo number $i."; done
+  mkf_file tag-one p "Tagged note one with a gizmo among many many other words in it."
+  mkf_file tag-two p "Tagged note two with a gizmo among many many other words in it."
+  commit_fixture "$A" facts
   run search --all gizmo
   check "${FUNCNAME[0]} unboosted prints 20" test "$(wc -l <<<"$out")" -eq 20
   cp /dev/null "$scratch/all20"
@@ -789,10 +797,11 @@ search_boost_never_hides_with_semantic() {
   local i n
   # Keyword matches: ten untagged and three p-tagged. Semantic-only: ten untagged and three
   # p-tagged facts that do not contain the term, which only the fake service returns.
-  for i in $(seq -w 1 10); do mkf "u$i" - "Zeta keyword fact $i."; done
-  for i in $(seq -w 1 3); do mkf "p$i" p "Zeta project fact $i."; done
-  for i in $(seq -w 21 30); do mkf "u$i" - "Semantic only fact $i."; done
-  for i in $(seq -w 21 23); do mkf "p$i" p "Semantic project fact $i."; done
+  for i in $(seq -w 1 10); do mkf_file "u$i" - "Zeta keyword fact $i."; done
+  for i in $(seq -w 1 3); do mkf_file "p$i" p "Zeta project fact $i."; done
+  for i in $(seq -w 21 30); do mkf_file "u$i" - "Semantic only fact $i."; done
+  for i in $(seq -w 21 23); do mkf_file "p$i" p "Semantic project fact $i."; done
+  commit_fixture "$A" facts
   mkdir -p "$scratch/fakesem2"
   cat >"$scratch/fakesem2/curl" <<'FAKE'
 #!/usr/bin/env bash
@@ -889,8 +898,9 @@ search_boost_on_fts5_path() {
     printf 'skip - %s: sqlite3 with FTS5 is not available\n' "${FUNCNAME[0]}"
     return 0
   fi
-  for i in $(seq -w 1 12); do mkf "plain-$i" - "Quartz note $i."; done
-  for i in $(seq -w 1 3); do mkf "tagged-$i" p "Quartz tagged note $i with a good deal of extra filler words in the body."; done
+  for i in $(seq -w 1 12); do mkf_file "plain-$i" - "Quartz note $i."; done
+  for i in $(seq -w 1 3); do mkf_file "tagged-$i" p "Quartz tagged note $i with a good deal of extra filler words in the body."; done
+  commit_fixture "$A" facts
   run search --all quartz
   check "${FUNCNAME[0]} --all exit 0" test "$code" -eq 0
   printf '%s\n' "$out" >"$scratch/fts-all"
@@ -952,15 +962,11 @@ index_project_filter() {
 
 index_bounded_default_and_flags() {
   local i long_body
-  for i in $(seq -w 1 30); do
-    if [ "$((10#$i))" -le 6 ]; then
-      mkf "idx-$i" p "Scoped index fact $i."
-    else
-      mkf "idx-$i" - "Plain index fact $i."
-    fi
-  done
+  for i in $(seq -w 1 6); do mkf_file "idx-$i" p "Scoped index fact $i."; done
+  for i in $(seq -w 7 30); do mkf_file "idx-$i" - "Plain index fact $i."; done
   long_body="$(printf 'L%.0s' $(seq 1 250))"
-  mkf aaa-long - "$long_body"
+  mkf_file aaa-long - "$long_body"
+  commit_fixture "$A" facts
   printf 'Not a fact.\n' >"$A/knowledge/facts/README.md"
   run index
   check "${FUNCNAME[0]} default exit 0" test "$code" -eq 0
@@ -996,10 +1002,11 @@ index_bounded_default_and_flags() {
 
 search_limit_and_line_truncation() {
   local i long_body
-  for i in $(seq -w 1 10); do mkf "lim-$i" - "Limitword entry $i."; done
-  mkf lim-p p "Limitword scoped entry."
+  for i in $(seq -w 1 10); do mkf_file "lim-$i" - "Limitword entry $i."; done
+  mkf_file lim-p p "Limitword scoped entry."
   long_body="Limitword $(printf 'x%.0s' $(seq 1 250))"
-  mkf lim-long - "$long_body"
+  mkf_file lim-long - "$long_body"
+  commit_fixture "$A" facts
   run search --all --limit 3 limitword
   check "${FUNCNAME[0]} --limit 3 exit 0" test "$code" -eq 0
   check "${FUNCNAME[0]} --limit 3 prints 3" test "$(wc -l <<<"$out")" -eq 3
@@ -1020,7 +1027,8 @@ search_limit_and_line_truncation() {
 
 search_grep_fallback_many_matches() {
   local i
-  for i in $(seq -w 1 45); do mkf "bulk-$i" - "Bulk fact $i."; done
+  for i in $(seq -w 1 45); do mkf_file "bulk-$i" - "Bulk fact $i."; done
+  commit_fixture "$A" facts
   mkdir -p "$scratch/nosql2"
   printf '#!/bin/sh\nexit 1\n' >"$scratch/nosql2/sqlite3"
   chmod +x "$scratch/nosql2/sqlite3"
