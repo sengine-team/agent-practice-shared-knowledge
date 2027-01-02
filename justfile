@@ -22,7 +22,7 @@ ci:
 alias check := ci
 
 # Run the full gate inside the existing scratch directory
-_ci: _test diagrams-check agent-practice-docs (sprawl "--full" "--strict")
+_ci: _test diagrams-check agent-practice-docs (sprawl "--full" "--strict") (sprawl-perf "--name" "search-index-work")
 
 # Package the checked-in runtime and user manuals
 package:
@@ -41,7 +41,7 @@ _test-release:
 
 # Lint the Bash, then run every test suite
 test *args:
-    @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv _test {{args}}
+    @scripts/with-build-scratch.sh "{{ just_executable() }}" --no-dotenv _test {{ args }}
 
 # Run test-mcp before the Bash tests, which use knowledge-mcp/.venv
 _test *args: lint-bash test-semantic test-mcp _test-bash
@@ -224,7 +224,6 @@ _test-bash:
       exit 1
     fi
 
-
 # Re-render docs/diagrams/*.svg from their PlantUML sources
 diagrams:
     scripts/check-diagrams --write
@@ -255,6 +254,15 @@ sprawl-perf *args:
 [positional-arguments]
 sprawl-audit *args:
     @{{ SPRAWL }} audit "$@"
+
+# Scan test files statically for monolithic files, assertionless tests, sleep flakiness and tautologies.
+[positional-arguments]
+test-audit *args:
+    #!/bin/sh
+    set -eu
+    command -v audit-tests >/dev/null || { echo "install audit-tests (from agent-practice-builds)" >&2; exit 1; }
+    if [ "$#" -eq 0 ]; then set -- tests knowledge-semantic/tests knowledge-mcp/tests; fi
+    exec audit-tests "$@"
 
 # Remove this project's unlocked, marked scratch runs.
 clean:

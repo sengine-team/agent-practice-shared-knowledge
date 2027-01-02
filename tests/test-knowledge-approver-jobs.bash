@@ -143,7 +143,7 @@ check "a missing key leaves installed units in place" units_current
 check "reinstall keeps the carried checkout" grep -q '^Environment=KNOWLEDGE_REPO=/srv/facts$' "$carried"
 rm "$units"/knowledge-auto-approve.{service,timer}
 echo '# my edit' >>"$units/knowledge-nightly-review.service"
-sleep 1 # the saved copies are named by the second
+mv "$receipt"/approver-jobs-replaced/knowledge-nightly-review.service.* "$receipt/approver-jobs-replaced/knowledge-nightly-review.service.20200101-000000"
 install_cli --uninstall
 check "uninstall saves a unit edited by hand" grep -qx '# my edit' "$receipt"/approver-jobs-replaced/knowledge-nightly-review.service.*
 check "uninstall stops the timer that exists" test "$(grep disable "$SYSTEMCTL_LOG")" = '--user disable --now knowledge-nightly-review.timer'

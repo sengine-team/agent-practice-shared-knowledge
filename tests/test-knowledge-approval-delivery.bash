@@ -17,8 +17,7 @@ for tries in 0 5; do
   reject_pushes
   must_run_auto
   accept_pushes
-  sleep 1 # commit times are whole seconds
-  KNOWLEDGE_ROLE=owner "$ROOT/knowledge-sync/bin/knowledge-review" --repo "$A" approve 20261113-m1-rule >/dev/null 2>&1 || bad "approve by hand"
+  KNOWLEDGE_ROLE=owner ahead 2 "$ROOT/knowledge-sync/bin/knowledge-review" --repo "$A" approve 20261113-m1-rule >/dev/null 2>&1 || bad "approve by hand"
   must_run_auto
   check "failed push $tries: approval by hand is not called automatic" test \
     "$(alerts '^Auto-approved') $(alerts "$neutral") $(wc -c <"$A/.git/knowledge-auto-approve.pending")" = "0 1 0"
@@ -29,7 +28,7 @@ one_rule
 reject_pushes
 must_run_auto
 accept_pushes
-sleep 1
+awk '{ $4 -= 2; print }' "$A/.git/knowledge-auto-approve.pending" >"$A/.git/knowledge-auto-approve.pending.tmp" && mv -f "$A/.git/knowledge-auto-approve.pending.tmp" "$A/.git/knowledge-auto-approve.pending"
 kill_auto after push
 check "killed retry: landed without an alert" test "$(git -C "$server" show main:agents/AGENTS.md) $(alerts '^Auto-approved')" = "new line 0"
 must_run_auto

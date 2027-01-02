@@ -1,5 +1,6 @@
 {
   "graph_rule": 1,
+  "identity_origin": "eb5b0a3d9fea206d8959adb112d0cba7fbcacd19",
   "sections": {
     "adr-trace": {},
     "arch-api-break": {},
@@ -213,6 +214,62 @@
       }
     },
     "module-weight": {},
+    "perf": {
+      "search-index-work.cli.cold.awk_forks": {
+        "value": 2
+      },
+      "search-index-work.cli.cold.git_forks": {
+        "value": 8
+      },
+      "search-index-work.cli.cold.git_index_forks": {
+        "value": 2
+      },
+      "search-index-work.cli.cold.sqlite3_forks": {
+        "value": 2
+      },
+      "search-index-work.cli.index.awk_forks": {
+        "value": 1
+      },
+      "search-index-work.cli.index.git_forks": {
+        "value": 3
+      },
+      "search-index-work.cli.index.git_index_forks": {
+        "value": 0
+      },
+      "search-index-work.cli.index.sqlite3_forks": {
+        "value": 0
+      },
+      "search-index-work.cli.warm.awk_forks": {
+        "value": 1
+      },
+      "search-index-work.cli.warm.git_forks": {
+        "value": 6
+      },
+      "search-index-work.cli.warm.git_index_forks": {
+        "value": 0
+      },
+      "search-index-work.cli.warm.sqlite3_forks": {
+        "value": 2
+      },
+      "search-index-work.semantic.cold.embedded_facts": {
+        "value": 30
+      },
+      "search-index-work.semantic.cold.git_forks": {
+        "value": 3
+      },
+      "search-index-work.semantic.cold.matrix_loads": {
+        "value": 1
+      },
+      "search-index-work.semantic.edit.embedded_facts": {
+        "value": 1
+      },
+      "search-index-work.semantic.warm.embedded_facts": {
+        "value": 0
+      },
+      "search-index-work.semantic.warm.matrix_loads": {
+        "value": 0
+      }
+    },
     "private-access": {},
     "reimplementation": {},
     "schema-coexistence": {},

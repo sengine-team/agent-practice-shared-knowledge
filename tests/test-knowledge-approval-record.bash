@@ -138,8 +138,7 @@ reject_pushes
 for _ in {1..6}; do must_run_auto; done
 check "refused after retries" test "$(alerts '^Could not auto-approve 20261113-m1-rule')" -eq 1
 accept_pushes
-sleep 1 # the kept record ends this second
-KNOWLEDGE_ROLE=owner "$ROOT/knowledge-sync/bin/knowledge-review" --repo "$A" approve 20261113-m1-rule >/dev/null 2>&1 || bad "approve by hand"
+KNOWLEDGE_ROLE=owner ahead 2 "$ROOT/knowledge-sync/bin/knowledge-review" --repo "$A" approve 20261113-m1-rule >/dev/null 2>&1 || bad "approve by hand"
 must_run_auto
 check "an approval by hand is not called automatic" test "$(alerts '^Auto-approved')" -eq 0
 
@@ -161,7 +160,7 @@ git -C "$A" remote set-url origin "file://$scratch/nowhere.git"
 must_run_auto
 git -C "$A" remote set-url origin "file://$server"
 git -C "$server" update-ref refs/heads/main "$(git -C "$server" commit-tree -m elsewhere -p main 'main^{tree}')"
-sleep 1
+awk '{ $4 -= 2; print }' "$A/.git/knowledge-auto-approve.pending" >"$A/.git/knowledge-auto-approve.pending.tmp" && mv -f "$A/.git/knowledge-auto-approve.pending.tmp" "$A/.git/knowledge-auto-approve.pending"
 must_run_auto
 check "leftover approval pushed later: alerted" test \
   "$(git -C "$server" show main:agents/AGENTS.md) $(alerts "$neutral")" = "new line 1"

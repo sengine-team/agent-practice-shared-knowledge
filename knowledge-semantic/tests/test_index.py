@@ -1,16 +1,23 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import os
+import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from typing import TYPE_CHECKING
+from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
+from knowledge_semantic import facts as semantic_facts
 from knowledge_semantic.contracts import IndexNotReadyError, SearchFocus
 from knowledge_semantic.index import (
     Index,
@@ -26,9 +33,6 @@ from tests.fakes import (
     wait_until,
     write_fact,
 )
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def test_first_refresh_adds_all_and_records_commit(repo: Path, tmp_path: Path) -> None:
@@ -620,3 +624,73 @@ def test_alter_failure_with_the_column_still_missing_is_raised(
     monkeypatch.setattr("knowledge_semantic.database.write", locked)
     with pytest.raises(sqlite3.OperationalError, match="locked"):
         Index(path)
+
+
+def measure_search_index_work() -> dict[str, int]:
+    root = Path(__file__).resolve().parents[2]
+    cli = str(root / "knowledge-sync/bin/knowledge-remember")
+    counts: dict[str, int] = {}
+    with tempfile.TemporaryDirectory(prefix="knowledge-perf-") as tmp:
+        base, repo_dir, shims = Path(tmp), Path(tmp) / "repo", Path(tmp) / "shims"
+        repo_dir.mkdir()
+        shims.mkdir()
+        for a in (("init", "-q", "-b", "main"), ("config", "user.name", "P"), ("config", "user.email", "p@t")):  # fmt: skip
+            git(repo_dir, *a)
+        for i in range(30):
+            write_fact(repo_dir, f"fact-{i:02d}", f"{'marker-alpha ' if i < 5 else ''}Fact {i}.")  # fmt: skip
+        commit_all(repo_dir, "seed 30 facts")
+        log = base / "forks.log"
+        log.write_text("", encoding="utf-8")
+        for cmd in ("git", "awk", "sqlite3"):
+            real = shutil.which(cmd)
+            assert real is not None
+            shim = shims / cmd
+            shim.write_text(f"#!/usr/bin/env bash\nprintf '%s %s\\n' '{cmd}' \"${{1-}}\" >>'{log}'\nexec '{real}' \"$@\"\n")  # fmt: skip
+            shim.chmod(0o755)
+        cfg = base / "c.json"
+        cfg.write_text('{"version":1,"sync":{"mode":"off"}}\n')
+        env = {**os.environ, "PATH": f"{shims}:{os.environ.get('PATH', '')}", "HOME": str(base / "h"), "XDG_CONFIG_HOME": str(base / "c"), "XDG_STATE_HOME": str(base / "s"), "KNOWLEDGE_CONFIG": str(cfg)}  # fmt: skip
+        cases = (("cli.cold", ["search", "--keyword", "--all", "marker-alpha"], 5), ("cli.warm", ["search", "--keyword", "--all", "marker-alpha"], 5), ("cli.index", ["index", "--all"], 30))  # fmt: skip
+        for phase, args, want in cases:
+            out = subprocess.run([cli, "--repo", str(repo_dir), *args], env=env, check=True, capture_output=True, text=True).stdout  # fmt: skip
+            assert len(out.splitlines()) == want
+            forks: Counter[str] = Counter()
+            for line in log.read_text(encoding="utf-8").splitlines():
+                c, _, sub = line.strip().partition(" ")
+                forks[c] += bool(c)
+                forks["git_index"] += c == "git" and sub in {"ls-tree", "cat-file"}
+            log.write_text("", encoding="utf-8")
+            for k in ("git", "git_index", "awk", "sqlite3"):
+                counts[f"{phase}.{k}_forks"] = forks[k]
+        index, emb = Index(base / "semantic.sqlite"), FakeEmbedder()
+        with patch.object(
+            semantic_facts.subprocess, "run", wraps=semantic_facts.subprocess.run
+        ) as run_spy:
+            assert index.refresh(repo_dir, emb).added == 30
+            counts["semantic.cold.embedded_facts"] = len(emb.texts_embedded)
+            counts["semantic.cold.git_forks"] = run_spy.call_count
+            assert len(index.search("marker alpha", 5, emb).results) == 5
+            counts["semantic.cold.matrix_loads"] = index.matrix_loads
+            assert len(index.search("marker alpha", 5, emb).results) == 5
+            counts["semantic.warm.matrix_loads"] = index.matrix_loads - counts["semantic.cold.matrix_loads"]  # fmt: skip
+            emb.texts_embedded.clear()
+            assert index.refresh(repo_dir, emb).unchanged == 30
+            counts["semantic.warm.embedded_facts"] = len(emb.texts_embedded)
+            write_fact(repo_dir, "fact-00", "marker-alpha updated fact.")
+            commit_all(repo_dir, "update 1 fact")
+            assert index.refresh(repo_dir, emb).updated == 1
+            counts["semantic.edit.embedded_facts"] = len(emb.texts_embedded)
+    return {k: counts[k] for k in sorted(counts)}
+
+
+def test_search_index_work_budget() -> None:
+    m = measure_search_index_work()
+    assert (m["cli.cold.git_index_forks"], m["cli.warm.git_index_forks"], m["cli.index.awk_forks"]) == (2, 0, 1)  # fmt: skip
+    assert m["cli.warm.git_forks"] < m["cli.cold.git_forks"]
+    assert m["cli.warm.awk_forks"] < m["cli.cold.awk_forks"]
+    assert (m["semantic.cold.embedded_facts"], m["semantic.warm.embedded_facts"], m["semantic.edit.embedded_facts"]) == (30, 0, 1)  # fmt: skip
+    assert (m["semantic.cold.matrix_loads"], m["semantic.warm.matrix_loads"], m["semantic.cold.git_forks"]) == (1, 0, 3)  # fmt: skip
+
+
+if __name__ == "__main__":
+    print(json.dumps(measure_search_index_work()))

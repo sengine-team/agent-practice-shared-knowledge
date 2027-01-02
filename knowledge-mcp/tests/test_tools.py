@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import contextlib
 import os
+import select
 import signal
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -255,11 +257,29 @@ def _alive(pid: int) -> bool:
 
 def _gone(pid: int) -> bool:
     """True once the process is dead. A zombie is dead: it only awaits its parent's wait()."""
-    for _ in range(40):
+    if not _alive(pid):
+        return True
+    pidfd_open = getattr(os, "pidfd_open", None)
+    if pidfd_open is not None:
+        try:
+            fd = pidfd_open(pid)
+        except ProcessLookupError:
+            return True
+        except OSError:
+            pass
+        else:
+            try:
+                select.select([fd], [], [], 2.0)
+            finally:
+                os.close(fd)
+            return not _alive(pid)
+    deadline = time.monotonic() + 2.0
+    waiter = threading.Event()
+    while time.monotonic() < deadline:
         if not _alive(pid):
             return True
-        time.sleep(0.05)
-    return False
+        waiter.wait(0.05)
+    return not _alive(pid)
 
 
 def test_timeout_kills_the_process_group(

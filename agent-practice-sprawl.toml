@@ -40,6 +40,12 @@ runs = 2
 warmup = 0
 reason = "Track full CI wall time. A rise only warns, because machine load moves it. Seed it when the machine is quiet."
 
+[[perf]]
+name = "search-index-work"
+kind = "count"
+command = ["uv", "--directory", "knowledge-semantic", "run", "python", "-B", "-m", "tests.test_index"]
+reason = "Deterministic cold vs warm subprocess-fork, embedding, and matrix-load counts for knowledge-remember and knowledge-semantic."
+
 [[module]]
 name = "tests-remember"
 paths = []

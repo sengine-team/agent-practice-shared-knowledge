@@ -431,7 +431,7 @@ hook_uses_cli_project() {
   printf '#!/usr/bin/env bash\nif [ "$1" = project ]; then exit 1; fi\nexec "%s" "$@"\n' \
     "$spy/bin/knowledge-remember.real" >"$spy/bin/knowledge-remember"
   silent_case 'project fails' "$spy" "{\"cwd\": \"$proj\"}" KNOWLEDGE_REPO="$data"
-  printf '#!/usr/bin/env bash\nif [ "$1" = project ]; then sleep 30; fi\nexec "%s" "$@"\n' \
+  printf '#!/usr/bin/env bash\nif [ "$1" = project ]; then exec tail -f /dev/null; fi\nexec "%s" "$@"\n' \
     "$spy/bin/knowledge-remember.real" >"$spy/bin/knowledge-remember"
   hook "$spy" "{\"cwd\": \"$proj\"}" KNOWLEDGE_REPO="$data"
   check "${FUNCNAME[0]} hung project exit 0" test "$code" -eq 0

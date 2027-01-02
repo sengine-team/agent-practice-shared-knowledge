@@ -382,7 +382,7 @@ alert_falls_back_when_the_command_hangs() {
   recording_notify
   # shellcheck disable=SC2088 # Git expands the path when the alert reads it
   git -C "$B" config --local knowledge.alertCommand "~/hang"
-  printf '#!/usr/bin/env bash\nexec sleep 60\n' >"$HOME/hang"
+  printf '#!/usr/bin/env bash\nexec tail -f /dev/null\n' >"$HOME/hang"
   chmod +x "$HOME/hang"
   # shellcheck source=/dev/null
   . "$ROOT/knowledge-sync/lib/alert.sh"

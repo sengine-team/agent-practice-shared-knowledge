@@ -1179,9 +1179,9 @@ semantic_failure_case() { # semantic_failure_case NAME CURL_BODY [PATH_DIR]
 semantic_failures_fall_back_to_keywords() {
   "$REMEMBER" --repo "$A" fact zebra-tool --no-sync <<<"Zebra 2 is installed." >/dev/null 2>&1
   # A curl that ignores -m and hangs: the CLI's own timeout must stop it.
-  semantic_failure_case "${FUNCNAME[0]} hung curl" 'exec sleep 30'
+  semantic_failure_case "${FUNCNAME[0]} hung curl" 'exec tail -f /dev/null'
   # A fractional limit is honoured: a 0.5 s limit stops the hung curl well under the 3 s default.
-  MAX_MS=2500 KNOWLEDGE_SEMANTIC_TIMEOUT_OVERRIDE=0.5 semantic_failure_case "${FUNCNAME[0]} hung curl, fractional limit" 'exec sleep 30'
+  MAX_MS=2500 KNOWLEDGE_SEMANTIC_TIMEOUT_OVERRIDE=0.5 semantic_failure_case "${FUNCNAME[0]} hung curl, fractional limit" 'exec tail -f /dev/null'
   semantic_failure_case "${FUNCNAME[0]} non-JSON reply" 'echo "<html>502 Bad Gateway</html>"'
   # jq is now a required dependency for resolving the config.
   local nojq="$scratch/nojq-path"
