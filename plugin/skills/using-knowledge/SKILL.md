@@ -1,6 +1,6 @@
 ---
 name: using-knowledge
-description: Use before working on a machine, device, mount, account, home item or repo setup, and whenever you learn or check a fact worth sharing. Covers searching shared agent facts, writing a verified fact, proposing a rule, typed fact scopes, and the knowledge MCP tools.
+description: Use before working on a machine, device, mount, account, home item or repo setup, and whenever you learn or check a fact worth sharing. Covers searching shared agent facts, writing a verified fact, proposing a rule, typed fact scopes, and the knowledge MCP tools. Not for private vault secrets, passwords, API tokens, or identity documents (never store those in shared knowledge).
 ---
 
 # Using shared knowledge
@@ -56,7 +56,7 @@ knowledge-remember fact yazi-version --writer agent:claude --source 'yazi --vers
 ```
 
 - Write as your own agent name. Use `--writer` or set `KNOWLEDGE_WRITER` or `VAULT_WRITER`
-  to `agent:claude`, `agent:codex` or `agent:grok`. Never write as `me`.
+  to `agent:claude`, `agent:codex`, `agent:grok` or `agent:antigravity`. Never write as `me`.
 - Search first. If a fact already covers it, update that fact with `--update` instead of adding
   another. `--update` replaces the body and dates it today.
 - Inspect any slugs named in a duplicate warning. On new writes, the CLI flag
